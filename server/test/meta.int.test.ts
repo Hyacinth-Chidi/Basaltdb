@@ -25,3 +25,16 @@ it('applies migrations once, even when run concurrently', async () => {
   expect(t.rows.map(r => r.table_name)).toEqual(['admin_user','audit_log','basalt_migration','recovery_code','server','session','setting']);
   await pool.end();
 });
+
+it('runs Postgres with the required settings', async () => {
+  const pool = createPool(pg.endpoint, pg.user, pg.password, 'postgres');
+  try {
+    const show = async (name: string) => (await pool.query(`show ${name}`)).rows[0][name];
+    expect(await show('shared_preload_libraries')).toBe('pg_stat_statements');
+    expect(await show('password_encryption')).toBe('scram-sha-256');
+    expect(await show('data_directory')).toBe('/var/lib/postgresql/18/docker');
+    await pool.query('create extension if not exists pg_stat_statements');
+  } finally {
+    await pool.end();
+  }
+});
