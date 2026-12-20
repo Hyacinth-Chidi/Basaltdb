@@ -1,0 +1,135 @@
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-x" viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><polyline points="5 12.5 10 17.5 19 7.5"/></symbol>
+    <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7.5" ry="3"/><path d="M4.5 5.5v6.5c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3V5.5"/><path d="M4.5 12v6.5c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3V12"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="13 6 19 12 13 18"/></symbol>
+  </defs>
+</svg>
+
+<style>
+  .wrap { max-width: 1240px; margin: 0 auto; }
+  .mid { --mono: "JetBrains Mono","Cascadia Code",Consolas,monospace;
+    --bg:#0b0c10; --panel:#121419; --border:#23272f; --text:#d9dde5; --strong:#f3f5f8; --muted:#8a93a5; --faint:#5d6676;
+    --accent:#34d399; --on-accent:#03140c; --ok-bg:rgba(52,211,153,.12); --ok-fg:#4ade80; --warn:#fbbf24; --warn-bg:rgba(251,191,36,.10);
+    color: var(--text); font-family: "Inter","Segoe UI",system-ui,sans-serif; font-size: 13px; line-height: 1.45; text-align: left; }
+  .mid * { box-sizing: border-box; }
+  .mid .ic { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+  .mid .mono { font-family: var(--mono); }
+  .stage { background: radial-gradient(1000px 380px at 30% 0%, #11151b 0%, #07080a 70%); border: 1px solid #1a1d23; border-radius: 14px; padding: 28px; display: grid; grid-template-columns: 500px 1fr; gap: 36px; align-items: start; }
+  .modal { background: #111318; border: 1px solid #262a33; border-radius: 14px; box-shadow: 0 24px 60px rgba(0,0,0,.55); overflow: hidden; }
+  .m-h { padding: 18px 20px 6px; display: flex; justify-content: space-between; }
+  .m-h h4 { margin: 0; font-size: 16px; font-weight: 650; color: var(--strong); }
+  .m-h p { margin: 3px 0 0; color: var(--muted); font-size: 12.5px; }
+  .m-b { padding: 12px 20px 4px; display: flex; flex-direction: column; gap: 14px; }
+  .m-f { padding: 14px 20px; margin-top: 12px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 8px; background: #0f1115; }
+  .lbl { display: block; font-size: 12px; font-weight: 550; margin-bottom: 6px; }
+  .input { display: flex; align-items: center; padding: 9px 12px; border-radius: 8px; background: #0f1116; border: 1px solid #2a2f39; color: var(--strong); }
+  .hint { font-size: 11.5px; color: var(--muted); margin-top: 6px; }
+  .hint .mono { color: #7ee2b8; }
+  .vers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .ver { border: 1px solid #2a2f39; border-radius: 10px; padding: 10px 12px; background: #0f1115; position: relative; }
+  .ver .n { font-size: 18px; font-weight: 700; color: var(--strong); }
+  .ver .n small { font-size: 11px; font-weight: 500; color: var(--muted); margin-left: 2px; }
+  .ver .d { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .ver .tag { position: absolute; top: 9px; right: 9px; font-size: 10px; font-weight: 650; padding: 1px 6px; border-radius: 5px; }
+  .ver .tag.rec { background: var(--ok-bg); color: var(--ok-fg); }
+  .ver .tag.new { background: var(--warn-bg); color: var(--warn); }
+  .ver.on { border-color: var(--accent); background: rgba(52,211,153,.06); box-shadow: 0 0 0 3px rgba(52,211,153,.12); }
+  .addv { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 11.5px; color: var(--muted); }
+  .addv .ic { width: 13px; height: 13px; }
+  .opt-row { display: flex; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; background: #0f1115; }
+  .opt-row .t { font-weight: 550; color: var(--strong); font-size: 12.5px; }
+  .opt-row .dd { color: var(--muted); font-size: 11.5px; }
+  .sw { width: 30px; height: 17px; border-radius: 999px; background: var(--accent); position: relative; margin-left: auto; margin-top: 2px; flex-shrink: 0; }
+  .sw::after { content: ""; position: absolute; top: 2.5px; right: 2.5px; width: 12px; height: 12px; border-radius: 50%; background: #fff; }
+  .sw.off { background: #2a2f39; } .sw.off::after { right: auto; left: 2.5px; background: #8a93a5; }
+  .btn { display: inline-flex; align-items: center; gap: 6px; border-radius: 8px; padding: 7px 12px; font-weight: 550; font-size: 12.5px; border: 1px solid transparent; }
+  .btn.pri { background: var(--accent); color: var(--on-accent); }
+  .btn.ghost { border-color: #2a2f39; color: var(--text); }
+
+  .how h4 { margin: 0 0 4px; font-size: 15px; color: var(--strong); font-weight: 650; }
+  .how > p { margin: 0 0 16px; color: var(--muted); font-size: 12.5px; max-width: 560px; }
+  .srv { display: flex; flex-direction: column; gap: 10px; }
+  .srow { display: grid; grid-template-columns: 190px 24px 1fr; align-items: center; gap: 10px; }
+  .sbox { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); }
+  .sbox .ic { color: var(--accent); }
+  .sbox .t { font-weight: 650; color: var(--strong); }
+  .sbox .m { font-size: 11px; color: var(--muted); }
+  .arrow { color: var(--faint); }
+  .projs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .proj { padding: 4px 9px; border-radius: 7px; border: 1px solid var(--border); background: #0f1115; font-family: var(--mono); font-size: 11.5px; color: var(--text); }
+  .proj.new { border-color: rgba(52,211,153,.5); color: var(--ok-fg); }
+  .notes { margin-top: 18px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .note { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: #0f1115; }
+  .note b { color: var(--strong); font-weight: 600; display: block; margin-bottom: 2px; font-size: 12.5px; }
+  .note span { color: var(--muted); font-size: 11.8px; }
+</style>
+
+<div class="wrap">
+  <h2>Choosing a Postgres version for a new project</h2>
+  <p class="subtitle">The “Server” field becomes a version picker. Behind each version is one shared Postgres server, so this stays light and safe: no per-project containers, no Docker control.</p>
+
+  <div class="mid stage">
+    <div class="modal">
+      <div class="m-h">
+        <div><h4>New project</h4><p>A fresh, empty Postgres database with its own user and password.</p></div>
+        <svg class="ic" style="color:var(--faint)"><use href="#i-x"/></svg>
+      </div>
+      <div class="m-b">
+        <div>
+          <span class="lbl">Project name</span>
+          <div class="input">invoice-app</div>
+          <div class="hint">Database and user will both be called <span class="mono">invoice_app</span></div>
+        </div>
+        <div>
+          <span class="lbl">Postgres version</span>
+          <div class="vers">
+            <div class="ver"><div class="n">17</div><div class="d">Mature · 3 projects</div></div>
+            <div class="ver on"><span class="tag rec">Recommended</span><div class="n">18</div><div class="d">Stable · 2 projects</div></div>
+            <div class="ver"><span class="tag new">Newest</span><div class="n">19</div><div class="d">Released Nov 2026</div></div>
+          </div>
+          <div class="addv"><svg class="ic"><use href="#i-plus"/></svg>Need another version? Settings → Postgres versions shows the one line to add.</div>
+        </div>
+        <div class="opt-row">
+          <div><div class="t">Nightly backups</div><div class="dd">Saved off the VPS every night at 03:00, kept for 14 days</div></div>
+          <span class="sw"></span>
+        </div>
+        <div class="opt-row">
+          <div><div class="t">Allow connections from the internet</div><div class="dd">Only needed if this app is hosted outside your VPS (SSL required)</div></div>
+          <span class="sw off"></span>
+        </div>
+      </div>
+      <div class="m-f"><span class="btn ghost">Cancel</span><span class="btn pri">Create project</span></div>
+    </div>
+
+    <div class="how">
+      <h4>How it works behind the scenes</h4>
+      <p>Each version you turn on is one Postgres server. Every project of that version lives inside it, with its own database, user and password, exactly as before.</p>
+      <div class="srv">
+        <div class="srow">
+          <div class="sbox"><svg class="ic"><use href="#i-db"/></svg><div><div class="t">Postgres 17</div><div class="m">basalt-pg17</div></div></div>
+          <svg class="ic arrow"><use href="#i-arrow"/></svg>
+          <div class="projs"><span class="proj">blog-cms</span><span class="proj">chat-backend</span><span class="proj">shop-api</span></div>
+        </div>
+        <div class="srow">
+          <div class="sbox"><svg class="ic"><use href="#i-db"/></svg><div><div class="t">Postgres 18</div><div class="m">basalt-pg18</div></div></div>
+          <svg class="ic arrow"><use href="#i-arrow"/></svg>
+          <div class="projs"><span class="proj">analytics</span><span class="proj">auth-svc</span><span class="proj new">invoice-app (new)</span></div>
+        </div>
+        <div class="srow">
+          <div class="sbox"><svg class="ic"><use href="#i-db"/></svg><div><div class="t">Postgres 19</div><div class="m">basalt-pg19</div></div></div>
+          <svg class="ic arrow"><use href="#i-arrow"/></svg>
+          <div class="projs"><span class="proj" style="color:var(--faint);border-style:dashed">no projects yet</span></div>
+        </div>
+      </div>
+      <div class="notes">
+        <div class="note"><b>Cost</b><span>About 100–150 MB of memory per version you turn on, not per project. Turn on only the versions you use.</span></div>
+        <div class="note"><b>Fixed per project</b><span>A project keeps its version. Moving one to a newer version (backup → restore into the newer server) can come later as an “Upgrade” button.</span></div>
+        <div class="note"><b>Adding a version</b><span>One line in the settings file plus a restart, not a click in the browser. That's deliberate: a dashboard that can start containers effectively has root on your VPS.</span></div>
+        <div class="note"><b>Why 18 is “Recommended”</b><span>19 came out a month ago. For live apps I'd wait for a couple of bug-fix releases; then 19 becomes the default.</span></div>
+      </div>
+    </div>
+  </div>
+</div>

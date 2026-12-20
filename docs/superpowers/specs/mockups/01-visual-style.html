@@ -1,0 +1,441 @@
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7.5" ry="3"/><path d="M4.5 5.5v6.5c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3V5.5"/><path d="M4.5 12v6.5c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3V12"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><polyline points="7 10 12 15 17 10"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></symbol>
+    <symbol id="i-term" viewBox="0 0 24 24"><polyline points="5 16 10 11 5 6"/><line x1="12.5" y1="18" x2="19" y2="18"/></symbol>
+    <symbol id="i-table" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><line x1="3.5" y1="9.5" x2="20.5" y2="9.5"/><line x1="9.5" y1="9.5" x2="9.5" y2="19.5"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1.2"/><path d="M5 9v9.5a1.5 1.5 0 0 0 1.5 1.5h11a1.5 1.5 0 0 0 1.5-1.5V9"/><line x1="10" y1="13" x2="14" y2="13"/></symbol>
+    <symbol id="i-pulse" viewBox="0 0 24 24"><polyline points="21 12 17 12 14.5 19 9.5 5 7 12 3 12"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><line x1="5" y1="20" x2="5" y2="14"/><line x1="5" y1="10" x2="5" y2="4"/><line x1="12" y1="20" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="4"/><line x1="19" y1="20" x2="19" y2="16"/><line x1="19" y1="12" x2="19" y2="4"/><line x1="2.5" y1="14" x2="7.5" y2="14"/><line x1="9.5" y1="8" x2="14.5" y2="8"/><line x1="16.5" y1="16" x2="21.5" y2="16"/></symbol>
+    <symbol id="i-stack" viewBox="0 0 24 24"><polygon points="12 3 21 8 12 13 3 8 12 3"/><polyline points="3 12.5 12 17.5 21 12.5"/><polyline points="3 16.5 12 21.5 21 16.5"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="1.8"/><rect x="3" y="13" width="18" height="7" rx="1.8"/><line x1="7" y1="7.5" x2="7.01" y2="7.5"/><line x1="7" y1="16.5" x2="7.01" y2="16.5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="20.5" y1="20.5" x2="16" y2="16"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5"/></symbol>
+  </defs>
+</svg>
+
+<style>
+  .looks-wrap { max-width: 1320px; margin: 0 auto; }
+  .looks-wrap .lead { color: var(--text-secondary); font-size: .9rem; margin: -0.75rem 0 1.5rem; }
+  .cards.looks { grid-template-columns: 1fr; gap: 28px; }
+  .look .opt-head { display: flex; gap: 14px; align-items: flex-start; padding: 16px 20px; }
+  .look .opt-letter { width: 28px; height: 28px; border-radius: 7px; background: var(--bg-tertiary); color: var(--text-secondary); display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: .85rem; flex-shrink: 0; }
+  .look.selected .opt-letter { background: var(--accent); color: #fff; }
+  .look .opt-head h3 { margin: 0 0 2px; font-size: 1rem; }
+  .look .opt-head p { margin: 0; color: var(--text-secondary); font-size: .88rem; }
+  .look .stage { padding: 0 20px 20px; overflow-x: auto; }
+
+  /* ---------- dashboard mock (shared structure) ---------- */
+  .dash { --r: 10px; --mono: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+    display: grid; grid-template-columns: 214px 1fr; height: 600px; min-width: 980px;
+    border-radius: 12px; overflow: hidden; border: 1px solid var(--d-border);
+    background: var(--d-bg); color: var(--d-text);
+    font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif; font-size: 13px; line-height: 1.45; text-align: left;
+    box-shadow: 0 12px 32px rgba(0,0,0,.16); }
+  .dash * { box-sizing: border-box; }
+  .dash .mono { font-family: var(--mono); font-size: .95em; }
+  .dash .ic { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+
+  .dash .sb { background: var(--d-sb); border-right: 1px solid var(--d-sb-border); display: flex; flex-direction: column; padding: 14px 10px; color: var(--d-sb-text); }
+  .dash .brand { display: flex; align-items: center; gap: 9px; font-weight: 650; font-size: 14px; padding: 4px 8px 14px; color: var(--d-sb-strong); }
+  .dash .mark { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; background: var(--d-mark-bg); color: var(--d-mark-fg); }
+  .dash .mark .ic { width: 15px; height: 15px; stroke-width: 2; }
+  .dash .wn { font-size: 10px; font-weight: 500; color: var(--d-sb-muted); margin-left: auto; }
+  .dash .switch { display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin: 0 0 12px; border: 1px solid var(--d-sb-border); border-radius: 8px; background: var(--d-sb-raise); color: var(--d-sb-strong); font-weight: 550; }
+  .dash .switch .chev { margin-left: auto; width: 14px; height: 14px; color: var(--d-sb-muted); }
+  .dash .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--d-ok); box-shadow: 0 0 0 3px var(--d-ok-ring); flex-shrink: 0; }
+  .dash .navlabel { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--d-sb-muted); padding: 6px 10px; }
+  .dash nav a { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 7px; color: var(--d-sb-text); text-decoration: none; margin-bottom: 1px; }
+  .dash nav a.on { background: var(--d-sb-active-bg); color: var(--d-sb-active-fg); font-weight: 550; }
+  .dash nav a .count { margin-left: auto; font-size: 11px; color: var(--d-sb-muted); padding: 0 6px; border-radius: 5px; border: 1px solid var(--d-sb-border); }
+  .dash .sb-foot { margin-top: auto; border-top: 1px solid var(--d-sb-border); padding: 12px 10px 2px; display: flex; flex-direction: column; gap: 9px; font-size: 12px; }
+  .dash .sb-foot .row { display: flex; align-items: center; gap: 8px; color: var(--d-sb-muted); }
+  .dash .avatar { width: 22px; height: 22px; border-radius: 50%; background: var(--d-avatar); color: #fff; display: grid; place-items: center; font-size: 9.5px; font-weight: 700; }
+
+  .dash .mn { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+  .dash .tb { height: 50px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 22px; border-bottom: 1px solid var(--d-border); background: var(--d-top); }
+  .dash .crumb { color: var(--d-muted); }
+  .dash .crumb b { color: var(--d-text); font-weight: 600; }
+  .dash .tb-r { display: flex; align-items: center; gap: 10px; }
+  .dash .search { display: flex; align-items: center; gap: 8px; width: 250px; padding: 6px 10px; border: 1px solid var(--d-border); border-radius: 8px; color: var(--d-muted); background: var(--d-input); }
+  .dash kbd { margin-left: auto; font: 10.5px/1 var(--mono); padding: 3px 5px; border: 1px solid var(--d-border); border-radius: 4px; color: var(--d-muted); }
+  .dash .btn { display: inline-flex; align-items: center; gap: 6px; border-radius: 8px; padding: 7px 12px; font-weight: 550; font-size: 12.5px; border: 1px solid transparent; white-space: nowrap; }
+  .dash .btn.pri { background: var(--d-accent); color: var(--d-on-accent); }
+  .dash .btn.sec { background: var(--d-panel); border-color: var(--d-border); color: var(--d-text); }
+  .dash .btn.sm { padding: 5px 10px; font-size: 12px; }
+
+  .dash .content { padding: 20px 22px; display: flex; flex-direction: column; gap: 16px; overflow: hidden; }
+  .dash .ph { display: flex; align-items: flex-end; justify-content: space-between; }
+  .dash .ph h1 { font-size: 21px; font-weight: 650; letter-spacing: -.01em; margin: 0 0 4px; color: var(--d-strong); }
+  .dash .meta { display: flex; align-items: center; gap: 10px; color: var(--d-muted); font-size: 12.5px; }
+  .dash .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: var(--d-ok-bg); color: var(--d-ok-fg); }
+  .dash .pill .dot { width: 6px; height: 6px; box-shadow: none; }
+
+  .dash .panel { background: var(--d-panel); border: 1px solid var(--d-border); border-radius: var(--r); }
+  .dash .connect { padding: 14px 16px; }
+  .dash .c-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .dash .c-head h2 { font-size: 14px; margin: 0; font-weight: 600; color: var(--d-strong); }
+  .dash .seg { display: flex; padding: 3px; border-radius: 8px; background: var(--d-seg); border: 1px solid var(--d-border); font-size: 12px; }
+  .dash .seg span { padding: 4px 10px; border-radius: 6px; color: var(--d-muted); }
+  .dash .seg span.on { background: var(--d-seg-on); color: var(--d-text); font-weight: 550; box-shadow: 0 1px 2px rgba(0,0,0,.15); }
+  .dash .code { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 14px; border-radius: 8px; background: var(--d-code-bg); border: 1px solid var(--d-code-border); }
+  .dash .code code { font-family: var(--mono); font-size: 12.5px; color: var(--d-code-fg); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dash .code .ck { color: var(--d-code-key); }
+  .dash .code .cm { color: var(--d-code-muted); }
+  .dash .code .btn.sec { background: transparent; border-color: var(--d-code-btn-border); color: var(--d-code-fg); }
+  .dash .c-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; color: var(--d-muted); font-size: 12px; }
+  .dash .sw { width: 28px; height: 16px; border-radius: 999px; background: var(--d-accent); position: relative; display: inline-block; vertical-align: middle; margin-right: 8px; }
+  .dash .sw::after { content: ""; position: absolute; top: 2px; right: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; }
+  .dash .chips { display: flex; gap: 6px; align-items: center; }
+  .dash .chip { padding: 2px 8px; border-radius: 6px; border: 1px solid var(--d-border); font-size: 11.5px; color: var(--d-muted); }
+
+  .dash .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .dash .stat { padding: 12px 14px; }
+  .dash .stat .sk { color: var(--d-muted); font-size: 12px; margin-bottom: 4px; }
+  .dash .stat .sv { font-size: 19px; font-weight: 650; color: var(--d-strong); letter-spacing: -.01em; }
+  .dash .stat .sv small { font-size: 12px; font-weight: 500; color: var(--d-muted); }
+  .dash .bar { height: 5px; border-radius: 999px; background: var(--d-track); margin-top: 9px; overflow: hidden; }
+  .dash .bar i { display: block; height: 100%; background: var(--d-accent); border-radius: 999px; }
+  .dash .sub { margin-top: 7px; font-size: 11.5px; color: var(--d-muted); }
+  .dash .sub.ok { color: var(--d-ok-fg); }
+
+  .dash .lower { display: grid; grid-template-columns: 1.5fr 1fr; gap: 12px; }
+  .dash .p-h { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid var(--d-border); font-weight: 600; color: var(--d-strong); }
+  .dash .p-h a { font-weight: 500; color: var(--d-link); font-size: 12px; }
+  .dash table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .dash td { padding: 8px 14px; border-bottom: 1px solid var(--d-border-soft); }
+  .dash tr:last-child td { border-bottom: none; }
+  .dash td.num { text-align: right; color: var(--d-muted); font-variant-numeric: tabular-nums; }
+  .dash td .t { font-family: var(--mono); font-size: 12px; color: var(--d-text); }
+  .dash .bk { list-style: none; margin: 0; padding: 4px 0; }
+  .dash .bk li { display: flex; align-items: center; gap: 10px; padding: 7px 14px; }
+  .dash .bk .when { flex: 1; }
+  .dash .bk .size { color: var(--d-muted); font-variant-numeric: tabular-nums; }
+  .dash .okc { width: 16px; height: 16px; border-radius: 50%; background: var(--d-ok-bg); color: var(--d-ok-fg); display: grid; place-items: center; font-size: 10px; font-weight: 800; }
+
+  /* ---------- A: Midnight ---------- */
+  .t-midnight {
+    --d-bg:#0b0c10; --d-top:#0b0c10; --d-panel:#121419; --d-border:#23272f; --d-border-soft:#1b1e25;
+    --d-text:#d9dde5; --d-strong:#f3f5f8; --d-muted:#8a93a5;
+    --d-accent:#34d399; --d-on-accent:#03140c; --d-link:#4ade80;
+    --d-sb:#0e1014; --d-sb-border:#1f232b; --d-sb-text:#b8bfcc; --d-sb-strong:#eef1f5; --d-sb-muted:#6c7586; --d-sb-raise:#14171d;
+    --d-sb-active-bg:rgba(52,211,153,.10); --d-sb-active-fg:#4ade80;
+    --d-mark-bg:linear-gradient(135deg,#34d399,#059669); --d-mark-fg:#03140c;
+    --d-ok:#34d399; --d-ok-ring:rgba(52,211,153,.18); --d-ok-bg:rgba(52,211,153,.12); --d-ok-fg:#4ade80;
+    --d-input:#0f1116; --d-seg:#0e1014; --d-seg-on:#1d2129;
+    --d-code-bg:#08090c; --d-code-border:#23272f; --d-code-fg:#cfd5df; --d-code-key:#7ee2b8; --d-code-muted:#5d6676; --d-code-btn-border:#2a2f39;
+    --d-track:#1d2129; --d-avatar:#10b981;
+  }
+  /* ---------- B: Daylight ---------- */
+  .t-daylight {
+    --d-bg:#f7f7f9; --d-top:#ffffff; --d-panel:#ffffff; --d-border:#e4e5ea; --d-border-soft:#efeff3;
+    --d-text:#2a2d36; --d-strong:#111318; --d-muted:#6b7081;
+    --d-accent:#4f46e5; --d-on-accent:#ffffff; --d-link:#4f46e5;
+    --d-sb:#fbfbfc; --d-sb-border:#e8e9ee; --d-sb-text:#3d414c; --d-sb-strong:#111318; --d-sb-muted:#8b90a0; --d-sb-raise:#ffffff;
+    --d-sb-active-bg:#eef0ff; --d-sb-active-fg:#4338ca;
+    --d-mark-bg:linear-gradient(135deg,#6366f1,#4338ca); --d-mark-fg:#ffffff;
+    --d-ok:#16a34a; --d-ok-ring:rgba(22,163,74,.15); --d-ok-bg:#e8f7ee; --d-ok-fg:#15803d;
+    --d-input:#f7f7f9; --d-seg:#f2f2f5; --d-seg-on:#ffffff;
+    --d-code-bg:#f6f6f9; --d-code-border:#e4e5ea; --d-code-fg:#2a2d36; --d-code-key:#4338ca; --d-code-muted:#a0a4b2; --d-code-btn-border:#dcdde3;
+    --d-track:#eeeef2; --d-avatar:#6366f1;
+  }
+  /* ---------- C: Harbor ---------- */
+  .t-harbor {
+    --d-bg:#f3f5f9; --d-top:#ffffff; --d-panel:#ffffff; --d-border:#e2e7ef; --d-border-soft:#edf0f5;
+    --d-text:#253047; --d-strong:#0d1628; --d-muted:#66728a;
+    --d-accent:#0d9488; --d-on-accent:#ffffff; --d-link:#0f766e;
+    --d-sb:#0d1628; --d-sb-border:#1c2740; --d-sb-text:#b9c3d8; --d-sb-strong:#f1f5fb; --d-sb-muted:#6f7d99; --d-sb-raise:#132038;
+    --d-sb-active-bg:rgba(45,212,191,.13); --d-sb-active-fg:#5eead4;
+    --d-mark-bg:linear-gradient(135deg,#2dd4bf,#0d9488); --d-mark-fg:#05201d;
+    --d-ok:#10b981; --d-ok-ring:rgba(16,185,129,.18); --d-ok-bg:#e6f6f1; --d-ok-fg:#047857;
+    --d-input:#f3f5f9; --d-seg:#f0f3f8; --d-seg-on:#ffffff;
+    --d-code-bg:#0d1628; --d-code-border:#0d1628; --d-code-fg:#d7deea; --d-code-key:#5eead4; --d-code-muted:#5f6d8a; --d-code-btn-border:#2a3752;
+    --d-track:#e9edf4; --d-avatar:#0d9488;
+  }
+</style>
+
+<div class="looks-wrap">
+  <h2>Which look feels right for your dashboard?</h2>
+  <p class="subtitle">The same screen (a project's home page) in three styles. Click the one you like. Mixing is fine, e.g. “B, but with A's green”.</p>
+  <p class="lead">On this screen: switch between projects · copy the connection URL (for apps on this VPS or hosted elsewhere) · health at a glance · biggest tables · nightly backups. “Basalt” is only a placeholder name.</p>
+
+  <div class="cards looks">
+
+    <!-- ===================== A ===================== -->
+    <div class="card look" data-choice="a-midnight" onclick="toggleSelect(this)">
+      <div class="opt-head">
+        <span class="opt-letter">A</span>
+        <div><h3>Midnight</h3><p>Dark everywhere with a green accent. Calm for long sessions, the classic developer-tool look (closest to Neon's mood).</p></div>
+      </div>
+      <div class="stage">
+        <div class="dash t-midnight">
+          <aside class="sb">
+            <div class="brand"><span class="mark"><svg class="ic"><use href="#i-db"/></svg></span>Basalt<span class="wn">working name</span></div>
+            <div class="switch"><span class="dot"></span>shop-api<svg class="ic chev"><use href="#i-chev"/></svg></div>
+            <div class="navlabel">Project</div>
+            <nav>
+              <a class="on"><svg class="ic"><use href="#i-grid"/></svg>Overview</a>
+              <a><svg class="ic"><use href="#i-term"/></svg>SQL Editor</a>
+              <a><svg class="ic"><use href="#i-table"/></svg>Tables</a>
+              <a><svg class="ic"><use href="#i-box"/></svg>Backups</a>
+              <a><svg class="ic"><use href="#i-pulse"/></svg>Monitoring</a>
+              <a><svg class="ic"><use href="#i-sliders"/></svg>Settings</a>
+            </nav>
+            <div class="navlabel" style="margin-top:10px">Server</div>
+            <nav>
+              <a><svg class="ic"><use href="#i-stack"/></svg>All projects<span class="count">4</span></a>
+              <a><svg class="ic"><use href="#i-server"/></svg>Server health</a>
+            </nav>
+            <div class="sb-foot">
+              <div class="row"><span class="dot"></span>Postgres 17 · 31% disk used</div>
+              <div class="row"><span class="avatar">ME</span>You · 2FA on</div>
+            </div>
+          </aside>
+          <section class="mn">
+            <div class="tb">
+              <div class="crumb">Projects &nbsp;/&nbsp; <b>shop-api</b></div>
+              <div class="tb-r">
+                <div class="search"><svg class="ic"><use href="#i-search"/></svg>Search tables, queries…<kbd>Ctrl K</kbd></div>
+                <span class="btn pri"><svg class="ic"><use href="#i-plus"/></svg>New project</span>
+              </div>
+            </div>
+            <div class="content">
+              <div class="ph">
+                <div>
+                  <h1>shop-api</h1>
+                  <div class="meta"><span class="pill"><span class="dot"></span>Healthy</span>Created Nov 2, 2026 · 18 tables · user <span class="mono">shop_api</span></div>
+                </div>
+                <span class="btn sec"><svg class="ic"><use href="#i-term"/></svg>Open SQL Editor</span>
+              </div>
+              <div class="panel connect">
+                <div class="c-head">
+                  <h2>Connect your app</h2>
+                  <div class="seg"><span class="on">App on this VPS</span><span>App hosted elsewhere</span></div>
+                </div>
+                <div class="code">
+                  <code><span class="cm">postgresql://</span><span class="ck">shop_api</span>:<span class="cm">••••••••••••</span>@basalt-pg:5432/<span class="ck">shop_api</span></code>
+                  <span class="btn sec sm"><svg class="ic"><use href="#i-eye"/></svg>Show</span>
+                  <span class="btn pri sm"><svg class="ic"><use href="#i-copy"/></svg>Copy</span>
+                </div>
+                <div class="c-foot">
+                  <span><span class="sw"></span>Pooled connection (best when your app runs many copies)</span>
+                  <span class="chips">Copy as <span class="chip">.env</span><span class="chip">Prisma</span><span class="chip">Drizzle</span><span class="chip">psql</span></span>
+                </div>
+              </div>
+              <div class="stats">
+                <div class="panel stat"><div class="sk">Storage</div><div class="sv">142 MB</div><div class="bar"><i style="width:28%"></i></div></div>
+                <div class="panel stat"><div class="sk">Active connections</div><div class="sv">6 <small>/ 40</small></div><div class="bar"><i style="width:15%"></i></div></div>
+                <div class="panel stat"><div class="sk">Last backup</div><div class="sv">03:00 <small>today</small></div><div class="sub ok">✓ Stored off the VPS</div></div>
+                <div class="panel stat"><div class="sk">Slowest query · 24h</div><div class="sv">412 <small>ms</small></div><div class="sub">on <span class="mono">orders</span></div></div>
+              </div>
+              <div class="lower">
+                <div class="panel">
+                  <div class="p-h">Largest tables<a>Browse all →</a></div>
+                  <table>
+                    <tr><td><span class="t">orders</span></td><td class="num">1.2M rows</td><td class="num">88 MB</td></tr>
+                    <tr><td><span class="t">order_items</span></td><td class="num">3.4M rows</td><td class="num">31 MB</td></tr>
+                    <tr><td><span class="t">customers</span></td><td class="num">48,210 rows</td><td class="num">12 MB</td></tr>
+                  </table>
+                </div>
+                <div class="panel">
+                  <div class="p-h">Backups<a>Restore…</a></div>
+                  <ul class="bk">
+                    <li><span class="okc">✓</span><span class="when">Today, 03:00</span><span class="size">141 MB</span></li>
+                    <li><span class="okc">✓</span><span class="when">Yesterday, 03:00</span><span class="size">140 MB</span></li>
+                    <li><span class="okc">✓</span><span class="when">Dec 17, 03:00</span><span class="size">139 MB</span></li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================== B ===================== -->
+    <div class="card look" data-choice="b-daylight" onclick="toggleSelect(this)">
+      <div class="opt-head">
+        <span class="opt-letter">B</span>
+        <div><h3>Daylight</h3><p>Bright and minimal with an indigo accent. Very easy to read; the look of tools like Linear or Vercel in light mode.</p></div>
+      </div>
+      <div class="stage">
+        <div class="dash t-daylight">
+          <aside class="sb">
+            <div class="brand"><span class="mark"><svg class="ic"><use href="#i-db"/></svg></span>Basalt<span class="wn">working name</span></div>
+            <div class="switch"><span class="dot"></span>shop-api<svg class="ic chev"><use href="#i-chev"/></svg></div>
+            <div class="navlabel">Project</div>
+            <nav>
+              <a class="on"><svg class="ic"><use href="#i-grid"/></svg>Overview</a>
+              <a><svg class="ic"><use href="#i-term"/></svg>SQL Editor</a>
+              <a><svg class="ic"><use href="#i-table"/></svg>Tables</a>
+              <a><svg class="ic"><use href="#i-box"/></svg>Backups</a>
+              <a><svg class="ic"><use href="#i-pulse"/></svg>Monitoring</a>
+              <a><svg class="ic"><use href="#i-sliders"/></svg>Settings</a>
+            </nav>
+            <div class="navlabel" style="margin-top:10px">Server</div>
+            <nav>
+              <a><svg class="ic"><use href="#i-stack"/></svg>All projects<span class="count">4</span></a>
+              <a><svg class="ic"><use href="#i-server"/></svg>Server health</a>
+            </nav>
+            <div class="sb-foot">
+              <div class="row"><span class="dot"></span>Postgres 17 · 31% disk used</div>
+              <div class="row"><span class="avatar">ME</span>You · 2FA on</div>
+            </div>
+          </aside>
+          <section class="mn">
+            <div class="tb">
+              <div class="crumb">Projects &nbsp;/&nbsp; <b>shop-api</b></div>
+              <div class="tb-r">
+                <div class="search"><svg class="ic"><use href="#i-search"/></svg>Search tables, queries…<kbd>Ctrl K</kbd></div>
+                <span class="btn pri"><svg class="ic"><use href="#i-plus"/></svg>New project</span>
+              </div>
+            </div>
+            <div class="content">
+              <div class="ph">
+                <div>
+                  <h1>shop-api</h1>
+                  <div class="meta"><span class="pill"><span class="dot"></span>Healthy</span>Created Nov 2, 2026 · 18 tables · user <span class="mono">shop_api</span></div>
+                </div>
+                <span class="btn sec"><svg class="ic"><use href="#i-term"/></svg>Open SQL Editor</span>
+              </div>
+              <div class="panel connect">
+                <div class="c-head">
+                  <h2>Connect your app</h2>
+                  <div class="seg"><span class="on">App on this VPS</span><span>App hosted elsewhere</span></div>
+                </div>
+                <div class="code">
+                  <code><span class="cm">postgresql://</span><span class="ck">shop_api</span>:<span class="cm">••••••••••••</span>@basalt-pg:5432/<span class="ck">shop_api</span></code>
+                  <span class="btn sec sm"><svg class="ic"><use href="#i-eye"/></svg>Show</span>
+                  <span class="btn pri sm"><svg class="ic"><use href="#i-copy"/></svg>Copy</span>
+                </div>
+                <div class="c-foot">
+                  <span><span class="sw"></span>Pooled connection (best when your app runs many copies)</span>
+                  <span class="chips">Copy as <span class="chip">.env</span><span class="chip">Prisma</span><span class="chip">Drizzle</span><span class="chip">psql</span></span>
+                </div>
+              </div>
+              <div class="stats">
+                <div class="panel stat"><div class="sk">Storage</div><div class="sv">142 MB</div><div class="bar"><i style="width:28%"></i></div></div>
+                <div class="panel stat"><div class="sk">Active connections</div><div class="sv">6 <small>/ 40</small></div><div class="bar"><i style="width:15%"></i></div></div>
+                <div class="panel stat"><div class="sk">Last backup</div><div class="sv">03:00 <small>today</small></div><div class="sub ok">✓ Stored off the VPS</div></div>
+                <div class="panel stat"><div class="sk">Slowest query · 24h</div><div class="sv">412 <small>ms</small></div><div class="sub">on <span class="mono">orders</span></div></div>
+              </div>
+              <div class="lower">
+                <div class="panel">
+                  <div class="p-h">Largest tables<a>Browse all →</a></div>
+                  <table>
+                    <tr><td><span class="t">orders</span></td><td class="num">1.2M rows</td><td class="num">88 MB</td></tr>
+                    <tr><td><span class="t">order_items</span></td><td class="num">3.4M rows</td><td class="num">31 MB</td></tr>
+                    <tr><td><span class="t">customers</span></td><td class="num">48,210 rows</td><td class="num">12 MB</td></tr>
+                  </table>
+                </div>
+                <div class="panel">
+                  <div class="p-h">Backups<a>Restore…</a></div>
+                  <ul class="bk">
+                    <li><span class="okc">✓</span><span class="when">Today, 03:00</span><span class="size">141 MB</span></li>
+                    <li><span class="okc">✓</span><span class="when">Yesterday, 03:00</span><span class="size">140 MB</span></li>
+                    <li><span class="okc">✓</span><span class="when">Dec 17, 03:00</span><span class="size">139 MB</span></li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================== C ===================== -->
+    <div class="card look" data-choice="c-harbor" onclick="toggleSelect(this)">
+      <div class="opt-head">
+        <span class="opt-letter">C</span>
+        <div><h3>Harbor</h3><p>Dark navy menu, light work area, teal accent. Navigation and content are clearly separated, and the connection URL pops in a dark code box.</p></div>
+      </div>
+      <div class="stage">
+        <div class="dash t-harbor">
+          <aside class="sb">
+            <div class="brand"><span class="mark"><svg class="ic"><use href="#i-db"/></svg></span>Basalt<span class="wn">working name</span></div>
+            <div class="switch"><span class="dot"></span>shop-api<svg class="ic chev"><use href="#i-chev"/></svg></div>
+            <div class="navlabel">Project</div>
+            <nav>
+              <a class="on"><svg class="ic"><use href="#i-grid"/></svg>Overview</a>
+              <a><svg class="ic"><use href="#i-term"/></svg>SQL Editor</a>
+              <a><svg class="ic"><use href="#i-table"/></svg>Tables</a>
+              <a><svg class="ic"><use href="#i-box"/></svg>Backups</a>
+              <a><svg class="ic"><use href="#i-pulse"/></svg>Monitoring</a>
+              <a><svg class="ic"><use href="#i-sliders"/></svg>Settings</a>
+            </nav>
+            <div class="navlabel" style="margin-top:10px">Server</div>
+            <nav>
+              <a><svg class="ic"><use href="#i-stack"/></svg>All projects<span class="count">4</span></a>
+              <a><svg class="ic"><use href="#i-server"/></svg>Server health</a>
+            </nav>
+            <div class="sb-foot">
+              <div class="row"><span class="dot"></span>Postgres 17 · 31% disk used</div>
+              <div class="row"><span class="avatar">ME</span>You · 2FA on</div>
+            </div>
+          </aside>
+          <section class="mn">
+            <div class="tb">
+              <div class="crumb">Projects &nbsp;/&nbsp; <b>shop-api</b></div>
+              <div class="tb-r">
+                <div class="search"><svg class="ic"><use href="#i-search"/></svg>Search tables, queries…<kbd>Ctrl K</kbd></div>
+                <span class="btn pri"><svg class="ic"><use href="#i-plus"/></svg>New project</span>
+              </div>
+            </div>
+            <div class="content">
+              <div class="ph">
+                <div>
+                  <h1>shop-api</h1>
+                  <div class="meta"><span class="pill"><span class="dot"></span>Healthy</span>Created Nov 2, 2026 · 18 tables · user <span class="mono">shop_api</span></div>
+                </div>
+                <span class="btn sec"><svg class="ic"><use href="#i-term"/></svg>Open SQL Editor</span>
+              </div>
+              <div class="panel connect">
+                <div class="c-head">
+                  <h2>Connect your app</h2>
+                  <div class="seg"><span class="on">App on this VPS</span><span>App hosted elsewhere</span></div>
+                </div>
+                <div class="code">
+                  <code><span class="cm">postgresql://</span><span class="ck">shop_api</span>:<span class="cm">••••••••••••</span>@basalt-pg:5432/<span class="ck">shop_api</span></code>
+                  <span class="btn sec sm"><svg class="ic"><use href="#i-eye"/></svg>Show</span>
+                  <span class="btn pri sm"><svg class="ic"><use href="#i-copy"/></svg>Copy</span>
+                </div>
+                <div class="c-foot">
+                  <span><span class="sw"></span>Pooled connection (best when your app runs many copies)</span>
+                  <span class="chips">Copy as <span class="chip">.env</span><span class="chip">Prisma</span><span class="chip">Drizzle</span><span class="chip">psql</span></span>
+                </div>
+              </div>
+              <div class="stats">
+                <div class="panel stat"><div class="sk">Storage</div><div class="sv">142 MB</div><div class="bar"><i style="width:28%"></i></div></div>
+                <div class="panel stat"><div class="sk">Active connections</div><div class="sv">6 <small>/ 40</small></div><div class="bar"><i style="width:15%"></i></div></div>
+                <div class="panel stat"><div class="sk">Last backup</div><div class="sv">03:00 <small>today</small></div><div class="sub ok">✓ Stored off the VPS</div></div>
+                <div class="panel stat"><div class="sk">Slowest query · 24h</div><div class="sv">412 <small>ms</small></div><div class="sub">on <span class="mono">orders</span></div></div>
+              </div>
+              <div class="lower">
+                <div class="panel">
+                  <div class="p-h">Largest tables<a>Browse all →</a></div>
+                  <table>
+                    <tr><td><span class="t">orders</span></td><td class="num">1.2M rows</td><td class="num">88 MB</td></tr>
+                    <tr><td><span class="t">order_items</span></td><td class="num">3.4M rows</td><td class="num">31 MB</td></tr>
+                    <tr><td><span class="t">customers</span></td><td class="num">48,210 rows</td><td class="num">12 MB</td></tr>
+                  </table>
+                </div>
+                <div class="panel">
+                  <div class="p-h">Backups<a>Restore…</a></div>
+                  <ul class="bk">
+                    <li><span class="okc">✓</span><span class="when">Today, 03:00</span><span class="size">141 MB</span></li>
+                    <li><span class="okc">✓</span><span class="when">Yesterday, 03:00</span><span class="size">140 MB</span></li>
+                    <li><span class="okc">✓</span><span class="when">Dec 17, 03:00</span><span class="size">139 MB</span></li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>

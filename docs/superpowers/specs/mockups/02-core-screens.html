@@ -1,0 +1,460 @@
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7.5" ry="3"/><path d="M4.5 5.5v6.5c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3V5.5"/><path d="M4.5 12v6.5c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3V12"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><polyline points="7 10 12 15 17 10"/></symbol>
+    <symbol id="i-chevr" viewBox="0 0 24 24"><polyline points="10 7 15 12 10 17"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></symbol>
+    <symbol id="i-term" viewBox="0 0 24 24"><polyline points="5 16 10 11 5 6"/><line x1="12.5" y1="18" x2="19" y2="18"/></symbol>
+    <symbol id="i-table" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><line x1="3.5" y1="9.5" x2="20.5" y2="9.5"/><line x1="9.5" y1="9.5" x2="9.5" y2="19.5"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1.2"/><path d="M5 9v9.5a1.5 1.5 0 0 0 1.5 1.5h11a1.5 1.5 0 0 0 1.5-1.5V9"/><line x1="10" y1="13" x2="14" y2="13"/></symbol>
+    <symbol id="i-pulse" viewBox="0 0 24 24"><polyline points="21 12 17 12 14.5 19 9.5 5 7 12 3 12"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><line x1="5" y1="20" x2="5" y2="14"/><line x1="5" y1="10" x2="5" y2="4"/><line x1="12" y1="20" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="4"/><line x1="19" y1="20" x2="19" y2="16"/><line x1="19" y1="12" x2="19" y2="4"/><line x1="2.5" y1="14" x2="7.5" y2="14"/><line x1="9.5" y1="8" x2="14.5" y2="8"/><line x1="16.5" y1="16" x2="21.5" y2="16"/></symbol>
+    <symbol id="i-stack" viewBox="0 0 24 24"><polygon points="12 3 21 8 12 13 3 8 12 3"/><polyline points="3 12.5 12 17.5 21 12.5"/><polyline points="3 16.5 12 21.5 21 16.5"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="1.8"/><rect x="3" y="13" width="18" height="7" rx="1.8"/><line x1="7" y1="7.5" x2="7.01" y2="7.5"/><line x1="7" y1="16.5" x2="7.01" y2="16.5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="20.5" y1="20.5" x2="16" y2="16"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><polyline points="5 12.5 10 17.5 19 7.5"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><polygon points="7 4.5 19 12 7 19.5 7 4.5"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z"/><rect x="8" y="13" width="8" height="7"/><line x1="8" y1="4" x2="8" y2="8"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3.5 2.5 20h19z"/><line x1="12" y1="10" x2="12" y2="14"/><line x1="12" y1="17" x2="12.01" y2="17"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11"/><polyline points="7 10.5 12 15.5 17 10.5"/><line x1="5" y1="20" x2="19" y2="20"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></symbol>
+  </defs>
+</svg>
+
+<style>
+  .wrap { max-width: 1320px; margin: 0 auto; }
+  .wrap .lead { color: var(--text-secondary); font-size: .9rem; margin: -0.75rem 0 1.75rem; }
+  .sec-title { display: flex; align-items: baseline; gap: 10px; margin: 2.2rem 0 .35rem; }
+  .sec-title .n { font-size: .8rem; font-weight: 700; color: var(--accent); }
+  .sec-title h3 { margin: 0; }
+  .sec-note { color: var(--text-secondary); font-size: .88rem; margin: 0 0 1rem; max-width: 980px; }
+  .scroll { overflow-x: auto; padding-bottom: 6px; }
+
+  /* ---------- Midnight tokens ---------- */
+  .mid {
+    --mono: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+    --d-bg:#0b0c10; --d-top:#0b0c10; --d-panel:#121419; --d-border:#23272f; --d-border-soft:#1b1e25;
+    --d-text:#d9dde5; --d-strong:#f3f5f8; --d-muted:#8a93a5; --d-faint:#5d6676;
+    --d-accent:#34d399; --d-on-accent:#03140c; --d-link:#4ade80;
+    --d-sb:#0e1014; --d-sb-border:#1f232b; --d-sb-text:#b8bfcc; --d-sb-strong:#eef1f5; --d-sb-muted:#6c7586; --d-sb-raise:#14171d;
+    --d-sb-active-bg:rgba(52,211,153,.10); --d-sb-active-fg:#4ade80;
+    --d-ok:#34d399; --d-ok-ring:rgba(52,211,153,.18); --d-ok-bg:rgba(52,211,153,.12); --d-ok-fg:#4ade80;
+    --d-input:#0f1116; --d-input-border:#2a2f39; --d-seg:#0e1014; --d-seg-on:#1d2129;
+    --d-code-bg:#08090c; --d-code-fg:#cfd5df; --d-code-key:#7ee2b8; --d-code-muted:#5d6676;
+    --d-track:#1d2129; --d-danger:#f87171; --d-danger-bg:rgba(248,113,113,.10); --d-danger-strong:#ef4444;
+    --d-warn:#fbbf24; --d-warn-bg:rgba(251,191,36,.10);
+    color: var(--d-text); font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif; font-size: 13px; line-height: 1.45; text-align: left;
+  }
+  .mid * { box-sizing: border-box; }
+  .mid .mono { font-family: var(--mono); font-size: .95em; }
+  .mid .ic { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+  .mid .btn { display: inline-flex; align-items: center; gap: 6px; border-radius: 8px; padding: 7px 12px; font-weight: 550; font-size: 12.5px; border: 1px solid transparent; white-space: nowrap; }
+  .mid .btn.pri { background: var(--d-accent); color: var(--d-on-accent); }
+  .mid .btn.sec { background: var(--d-panel); border-color: var(--d-border); color: var(--d-text); }
+  .mid .btn.ghost { background: transparent; border-color: var(--d-input-border); color: var(--d-text); }
+  .mid .btn.danger { background: var(--d-danger-strong); color: #fff; opacity: .55; }
+  .mid .btn.sm { padding: 5px 10px; font-size: 12px; }
+  .mid .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--d-ok); box-shadow: 0 0 0 3px var(--d-ok-ring); flex-shrink: 0; display: inline-block; }
+  .mid .dot.off { background: #4b5363; box-shadow: none; }
+  .mid .panel { background: var(--d-panel); border: 1px solid var(--d-border); border-radius: 10px; }
+  .mid .badge { display: inline-flex; align-items: center; gap: 5px; padding: 1px 7px; border-radius: 6px; font-size: 11px; font-weight: 550; border: 1px solid var(--d-border); color: var(--d-muted); white-space: nowrap; }
+  .mid .badge.new { color: var(--d-ok-fg); background: var(--d-ok-bg); border-color: transparent; }
+  .mid .badge.ext { color: var(--d-warn); background: var(--d-warn-bg); border-color: transparent; }
+  .mid kbd { font: 10.5px/1 var(--mono); padding: 3px 5px; border: 1px solid var(--d-border); border-radius: 4px; color: var(--d-muted); }
+  .mid .seg { display: inline-flex; padding: 3px; border-radius: 8px; background: var(--d-seg); border: 1px solid var(--d-border); font-size: 12px; }
+  .mid .seg span { padding: 4px 10px; border-radius: 6px; color: var(--d-muted); }
+  .mid .seg span.on { background: var(--d-seg-on); color: var(--d-text); font-weight: 550; box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+  .mid .sw { width: 30px; height: 17px; border-radius: 999px; background: var(--d-accent); position: relative; display: inline-block; flex-shrink: 0; }
+  .mid .sw::after { content: ""; position: absolute; top: 2.5px; right: 2.5px; width: 12px; height: 12px; border-radius: 50%; background: #fff; }
+  .mid .sw.off { background: #2a2f39; }
+  .mid .sw.off::after { right: auto; left: 2.5px; background: #8a93a5; }
+
+  /* ---------- 1. create-project modals ---------- */
+  .backdrop { background: radial-gradient(1200px 400px at 50% 0%, #11151b 0%, #07080a 70%); border: 1px solid #1a1d23; border-radius: 14px; padding: 28px; display: grid; grid-template-columns: 1fr 1fr; gap: 28px; min-width: 980px; }
+  .step-label { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--d-muted); margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
+  .step-label b { width: 18px; height: 18px; border-radius: 50%; background: var(--d-ok-bg); color: var(--d-ok-fg); display: grid; place-items: center; font-size: 10.5px; }
+  .modal { background: #111318; border: 1px solid #262a33; border-radius: 14px; box-shadow: 0 24px 60px rgba(0,0,0,.55); overflow: hidden; }
+  .modal .m-h { padding: 18px 20px 6px; display: flex; align-items: flex-start; justify-content: space-between; }
+  .modal .m-h h4 { margin: 0; font-size: 16px; font-weight: 650; color: var(--d-strong); }
+  .modal .m-h p { margin: 3px 0 0; color: var(--d-muted); font-size: 12.5px; }
+  .modal .m-h .close { color: var(--d-faint); }
+  .modal .m-b { padding: 12px 20px 4px; display: flex; flex-direction: column; gap: 14px; }
+  .modal .m-f { padding: 14px 20px; margin-top: 12px; border-top: 1px solid var(--d-border); display: flex; justify-content: flex-end; gap: 8px; background: #0f1115; }
+  .field label { display: block; font-size: 12px; font-weight: 550; color: var(--d-text); margin-bottom: 6px; }
+  .input { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 8px; background: var(--d-input); border: 1px solid var(--d-input-border); color: var(--d-strong); }
+  .input.focus { border-color: var(--d-accent); box-shadow: 0 0 0 3px rgba(52,211,153,.15); }
+  .input .caret { width: 1.5px; height: 15px; background: var(--d-accent); margin-left: -6px; }
+  .input .chev { margin-left: auto; color: var(--d-muted); width: 14px; height: 14px; }
+  .hint { font-size: 11.5px; color: var(--d-muted); margin-top: 6px; }
+  .hint .mono { color: var(--d-code-key); }
+  .opt-row { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; border: 1px solid var(--d-border); border-radius: 9px; background: #0f1115; }
+  .opt-row .t { font-weight: 550; color: var(--d-strong); font-size: 12.5px; }
+  .opt-row .d { color: var(--d-muted); font-size: 11.5px; }
+  .opt-row .sw { margin-top: 2px; margin-left: auto; }
+  .ready-ic { width: 34px; height: 34px; border-radius: 10px; background: var(--d-ok-bg); color: var(--d-ok-fg); display: grid; place-items: center; margin-bottom: 10px; }
+  .ready-ic .ic { width: 19px; height: 19px; stroke-width: 2.4; }
+  .codebox { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; border-radius: 8px; background: var(--d-code-bg); border: 1px solid var(--d-border); }
+  .codebox code { font-family: var(--mono); font-size: 12px; color: var(--d-code-fg); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .codebox .ck { color: var(--d-code-key); } .codebox .cm { color: var(--d-code-muted); }
+  .snip-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--d-border); margin-bottom: 8px; }
+  .snip-tabs span { padding: 6px 10px; font-size: 12px; color: var(--d-muted); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .snip-tabs span.on { color: var(--d-strong); border-color: var(--d-accent); font-weight: 550; }
+  .snip { font-family: var(--mono); font-size: 11.8px; background: var(--d-code-bg); border: 1px solid var(--d-border); border-radius: 8px; padding: 10px 12px; color: var(--d-code-fg); white-space: pre; overflow: hidden; }
+  .snip .k { color: #a78bfa; } .snip .s { color: #fbbf24; }
+
+  /* ---------- 2. projects page (no sidebar) ---------- */
+  .page { background: var(--d-bg); border: 1px solid var(--d-border); border-radius: 12px; overflow: hidden; min-width: 980px; box-shadow: 0 12px 32px rgba(0,0,0,.2); }
+  .topnav { height: 54px; display: flex; align-items: center; gap: 26px; padding: 0 22px; border-bottom: 1px solid var(--d-border); background: #0d0f13; }
+  .brand { display: flex; align-items: center; gap: 9px; font-weight: 650; font-size: 14px; color: var(--d-strong); }
+  .mark { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; background: linear-gradient(135deg,#34d399,#059669); color: #03140c; }
+  .mark .ic { width: 15px; height: 15px; stroke-width: 2; }
+  .topnav nav { display: flex; gap: 4px; height: 100%; }
+  .topnav nav a { display: flex; align-items: center; padding: 0 12px; color: var(--d-muted); border-bottom: 2px solid transparent; font-weight: 500; }
+  .topnav nav a.on { color: var(--d-strong); border-color: var(--d-accent); }
+  .topnav .r { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+  .search { display: flex; align-items: center; gap: 8px; width: 240px; padding: 6px 10px; border: 1px solid var(--d-border); border-radius: 8px; color: var(--d-muted); background: var(--d-input); }
+  .search kbd { margin-left: auto; }
+  .avatar { width: 26px; height: 26px; border-radius: 50%; background: #10b981; color: #fff; display: grid; place-items: center; font-size: 10px; font-weight: 700; }
+  .pbody { padding: 22px 24px 24px; display: flex; flex-direction: column; gap: 16px; }
+  .phead { display: flex; align-items: flex-end; justify-content: space-between; }
+  .phead h1 { margin: 0 0 3px; font-size: 21px; font-weight: 650; color: var(--d-strong); }
+  .phead .meta { color: var(--d-muted); font-size: 12.5px; }
+  .srv { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .srv .panel { padding: 12px 14px; }
+  .srv .k { color: var(--d-muted); font-size: 12px; margin-bottom: 3px; display: flex; justify-content: space-between; }
+  .srv .v { font-size: 18px; font-weight: 650; color: var(--d-strong); }
+  .srv .v small { font-size: 12px; font-weight: 500; color: var(--d-muted); }
+  .bar { height: 5px; border-radius: 999px; background: var(--d-track); margin-top: 9px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--d-accent); border-radius: 999px; }
+  .ptable { width: 100%; border-collapse: collapse; }
+  .ptable th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--d-faint); font-weight: 600; padding: 10px 16px; border-bottom: 1px solid var(--d-border); }
+  .ptable td { padding: 11px 16px; border-bottom: 1px solid var(--d-border-soft); color: var(--d-text); white-space: nowrap; }
+  .ptable tr:last-child td { border-bottom: none; }
+  .ptable .pn { display: flex; align-items: center; gap: 10px; font-weight: 600; color: var(--d-strong); }
+  .ptable .num { font-variant-numeric: tabular-nums; color: var(--d-muted); }
+  .ptable .okt { color: var(--d-ok-fg); }
+  .ptable .go { color: var(--d-faint); text-align: right; }
+  .ptable tr.hl td { background: rgba(52,211,153,.04); }
+
+  /* ---------- 3. SQL editor ---------- */
+  .dash { display: grid; grid-template-columns: 200px 1fr; height: 640px; min-width: 1020px; border-radius: 12px; overflow: hidden; border: 1px solid var(--d-border); background: var(--d-bg); box-shadow: 0 12px 32px rgba(0,0,0,.2); }
+  .sb { background: var(--d-sb); border-right: 1px solid var(--d-sb-border); display: flex; flex-direction: column; padding: 14px 10px; color: var(--d-sb-text); }
+  .sb .brand { padding: 4px 8px 14px; }
+  .sb .switch { display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin: 0 0 12px; border: 1px solid var(--d-sb-border); border-radius: 8px; background: var(--d-sb-raise); color: var(--d-sb-strong); font-weight: 550; }
+  .sb .switch .chev { margin-left: auto; width: 14px; height: 14px; color: var(--d-sb-muted); }
+  .sb .navlabel { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--d-sb-muted); padding: 6px 10px; }
+  .sb nav a { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 7px; color: var(--d-sb-text); margin-bottom: 1px; }
+  .sb nav a.on { background: var(--d-sb-active-bg); color: var(--d-sb-active-fg); font-weight: 550; }
+  .mn { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+  .tb { height: 50px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 18px; border-bottom: 1px solid var(--d-border); }
+  .crumb { color: var(--d-muted); }
+  .crumb b { color: var(--d-text); font-weight: 600; }
+  .sqlgrid { flex: 1; display: grid; grid-template-columns: 228px 1fr; min-height: 0; }
+  .schema { border-right: 1px solid var(--d-border); background: #0d0f13; padding: 12px 10px; display: flex; flex-direction: column; gap: 4px; overflow: hidden; }
+  .schema .search { width: auto; margin-bottom: 8px; padding: 5px 9px; font-size: 12px; }
+  .schema .grp { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--d-faint); padding: 8px 6px 4px; display: flex; justify-content: space-between; }
+  .schema .tbl { display: flex; align-items: center; gap: 6px; padding: 5px 6px; border-radius: 6px; color: var(--d-text); font-family: var(--mono); font-size: 12px; }
+  .schema .tbl .ic { width: 13px; height: 13px; color: var(--d-faint); }
+  .schema .tbl .rc { margin-left: auto; font-family: "Inter","Segoe UI",sans-serif; font-size: 11px; color: var(--d-faint); }
+  .schema .tbl.open { background: #14171d; }
+  .schema .col { display: flex; justify-content: space-between; padding: 3px 6px 3px 26px; font-family: var(--mono); font-size: 11.5px; color: var(--d-muted); }
+  .schema .col i { font-style: normal; color: var(--d-faint); }
+  .schema .col .pk { color: var(--d-warn); }
+  .schema .saved { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 6px; color: var(--d-text); font-size: 12px; }
+  .schema .saved .ic { width: 13px; height: 13px; color: var(--d-faint); }
+  .edcol { display: flex; flex-direction: column; min-width: 0; }
+  .etabs { display: flex; align-items: stretch; height: 38px; border-bottom: 1px solid var(--d-border); background: #0d0f13; }
+  .etabs > span { display: flex; align-items: center; gap: 8px; padding: 0 14px; color: var(--d-muted); border-right: 1px solid var(--d-border); font-size: 12.5px; }
+  .etabs > span.on { background: var(--d-bg); color: var(--d-strong); box-shadow: inset 0 2px 0 var(--d-accent); }
+  .etabs .x { width: 12px; height: 12px; color: var(--d-faint); }
+  .etabs .mod { width: 7px; height: 7px; border-radius: 50%; background: var(--d-muted); }
+  .etabs .add { border-right: none; color: var(--d-faint); }
+  .etool { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--d-border); }
+  .etool .sp { flex: 1; }
+  .etool .db { display: flex; align-items: center; gap: 7px; padding: 5px 10px; border: 1px solid var(--d-border); border-radius: 7px; font-size: 12px; }
+  .etool .db .chev { width: 13px; height: 13px; color: var(--d-muted); }
+  .editor { display: grid; grid-template-columns: 40px 1fr; font-family: var(--mono); font-size: 12.8px; line-height: 21px; padding: 10px 0; border-bottom: 1px solid var(--d-border); }
+  .editor .ln { text-align: right; padding-right: 12px; color: #3f4654; user-select: none; white-space: pre; }
+  .editor pre { margin: 0; font: inherit; color: var(--d-text); white-space: pre; }
+  .editor .kw { color: #a78bfa; } .editor .fn { color: #60a5fa; } .editor .st { color: #fbbf24; } .editor .nu { color: #f472b6; } .editor .cmt { color: #5d6676; font-style: italic; }
+  .editor .cur { display: inline-block; width: 1.5px; height: 16px; background: var(--d-accent); vertical-align: -3px; }
+  .rhead { display: flex; align-items: center; gap: 12px; padding: 9px 14px; border-bottom: 1px solid var(--d-border); }
+  .rhead .t { font-weight: 600; color: var(--d-strong); }
+  .rhead .m { color: var(--d-muted); font-size: 12px; display: flex; align-items: center; gap: 6px; }
+  .rhead .sp { flex: 1; }
+  .rgrid { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 12px; }
+  .rgrid th { text-align: left; font-family: "Inter","Segoe UI",sans-serif; font-size: 11.5px; font-weight: 600; color: var(--d-muted); background: #0d0f13; padding: 7px 14px; border-bottom: 1px solid var(--d-border); border-right: 1px solid var(--d-border-soft); }
+  .rgrid th small { color: var(--d-faint); font-weight: 500; margin-left: 6px; font-family: var(--mono); }
+  .rgrid td { padding: 6px 14px; border-bottom: 1px solid var(--d-border-soft); border-right: 1px solid var(--d-border-soft); color: var(--d-text); }
+  .rgrid td.r { text-align: right; font-variant-numeric: tabular-nums; }
+  .rgrid .rn { color: var(--d-faint); width: 36px; text-align: right; }
+
+  /* ---------- 4. guard ---------- */
+  .guard-wrap { display: grid; grid-template-columns: 520px 1fr; gap: 28px; align-items: start; }
+  .guard .m-h { gap: 14px; justify-content: flex-start; }
+  .warn-ic { width: 36px; height: 36px; border-radius: 10px; background: var(--d-danger-bg); color: var(--d-danger); display: grid; place-items: center; flex-shrink: 0; }
+  .warn-ic .ic { width: 19px; height: 19px; stroke-width: 2.2; }
+  .impact { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .impact .panel { padding: 10px 12px; background: #0f1115; }
+  .impact .k { font-size: 11.5px; color: var(--d-muted); }
+  .impact .v { font-size: 15px; font-weight: 650; color: var(--d-strong); }
+  .impact .v.bad { color: var(--d-danger); }
+  .rules { color: var(--text-secondary); font-size: .9rem; }
+  .rules h4 { color: var(--text-primary); font-size: .95rem; margin: 0 0 .5rem; }
+  .rules ul { margin: 0 0 1rem 1.1rem; }
+  .rules li { margin-bottom: .3rem; }
+  .rules code { font-family: "Cascadia Code", Consolas, monospace; font-size: .85em; padding: 1px 5px; border-radius: 4px; background: var(--bg-tertiary); color: var(--text-primary); }
+</style>
+
+<div class="wrap">
+  <h2>Your core screens, in Midnight</h2>
+  <p class="subtitle">These aren't options to choose between. They're the screens I'm proposing for the things you do most. Tell me in the terminal what's wrong or missing.</p>
+  <p class="lead">Two levels: a <b>Projects</b> home where you land after login, and inside each project the left menu you already saw (Overview, SQL Editor, Tables, Backups, Monitoring, Settings).</p>
+
+  <!-- =============== 1. CREATE =============== -->
+  <div class="sec-title"><span class="n">1</span><h3>Create a project, copy its URL</h3></div>
+  <p class="sec-note">One short form. The dashboard creates the database and a user with a strong random password, sets up nightly backups, and hands you the URL right away.</p>
+  <div class="scroll">
+    <div class="mid backdrop">
+      <div>
+        <div class="step-label"><b>1</b>Name it</div>
+        <div class="modal">
+          <div class="m-h">
+            <div><h4>New project</h4><p>A fresh, empty Postgres database with its own user and password.</p></div>
+            <svg class="ic close"><use href="#i-x"/></svg>
+          </div>
+          <div class="m-b">
+            <div class="field">
+              <label>Project name</label>
+              <div class="input focus">invoice-app<span class="caret"></span></div>
+              <div class="hint">Database and user will both be called <span class="mono">invoice_app</span></div>
+            </div>
+            <div class="field">
+              <label>Server</label>
+              <div class="input"><span class="dot"></span>Main · basalt-pg · Postgres 17<svg class="ic chev"><use href="#i-chev"/></svg></div>
+            </div>
+            <div class="opt-row">
+              <div><div class="t">Nightly backups</div><div class="d">Saved off the VPS every night at 03:00, kept for 14 days</div></div>
+              <span class="sw"></span>
+            </div>
+            <div class="opt-row">
+              <div><div class="t">Allow connections from the internet</div><div class="d">Only needed if this app is hosted outside your VPS (SSL required)</div></div>
+              <span class="sw off"></span>
+            </div>
+          </div>
+          <div class="m-f"><span class="btn ghost">Cancel</span><span class="btn pri">Create project</span></div>
+        </div>
+      </div>
+
+      <div>
+        <div class="step-label"><b>2</b>Copy the URL</div>
+        <div class="modal">
+          <div class="m-h">
+            <div>
+              <div class="ready-ic"><svg class="ic"><use href="#i-check"/></svg></div>
+              <h4>invoice-app is ready</h4><p>Created in 1.4 s. You can find this URL again on the project's Overview page.</p>
+            </div>
+            <svg class="ic close"><use href="#i-x"/></svg>
+          </div>
+          <div class="m-b">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span style="font-weight:550;color:var(--d-strong);font-size:12.5px">Connection URL</span>
+              <span class="seg"><span class="on">App on this VPS</span><span>Hosted elsewhere</span></span>
+            </div>
+            <div class="codebox">
+              <code><span class="cm">postgresql://</span><span class="ck">invoice_app</span>:<span class="cm">••••••••••</span>@basalt-pg:5432/<span class="ck">invoice_app</span></code>
+              <span class="btn ghost sm"><svg class="ic"><use href="#i-eye"/></svg>Show</span>
+              <span class="btn pri sm"><svg class="ic"><use href="#i-copy"/></svg>Copy</span>
+            </div>
+            <div>
+              <div class="snip-tabs"><span class="on">.env</span><span>Prisma</span><span>Drizzle</span><span>Node (pg)</span><span>psql</span></div>
+              <div class="snip"><span class="k">DATABASE_URL</span>=<span class="s">"postgresql://invoice_app:••••••••••@basalt-pg:5432/invoice_app"</span></div>
+            </div>
+          </div>
+          <div class="m-f"><span class="btn ghost"><svg class="ic"><use href="#i-term"/></svg>Open SQL Editor</span><span class="btn pri">Go to project</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =============== 2. PROJECTS =============== -->
+  <div class="sec-title"><span class="n">2</span><h3>Projects: where you land after login</h3></div>
+  <p class="sec-note">A list rather than cards, so it stays tidy at 5 projects or 50. Server health sits on top. Databases from your existing Postgres container appear here too, with a badge showing where they live.</p>
+  <div class="scroll">
+    <div class="mid page">
+      <div class="topnav">
+        <div class="brand"><span class="mark"><svg class="ic"><use href="#i-db"/></svg></span>Basalt</div>
+        <nav><a class="on">Projects</a><a>Server health</a><a>Backups</a><a>Settings</a></nav>
+        <div class="r">
+          <div class="search"><svg class="ic"><use href="#i-search"/></svg>Search projects…<kbd>Ctrl K</kbd></div>
+          <span class="btn pri"><svg class="ic"><use href="#i-plus"/></svg>New project</span>
+          <span class="avatar">ME</span>
+        </div>
+      </div>
+      <div class="pbody">
+        <div class="phead">
+          <div><h1>Projects</h1><div class="meta">5 projects · 2 Postgres servers · all healthy</div></div>
+        </div>
+        <div class="srv">
+          <div class="panel"><div class="k">CPU <span>VPS</span></div><div class="v">12<small>%</small></div><div class="bar"><i style="width:12%"></i></div></div>
+          <div class="panel"><div class="k">Memory</div><div class="v">2.1 <small>/ 8 GB</small></div><div class="bar"><i style="width:26%"></i></div></div>
+          <div class="panel"><div class="k">Disk</div><div class="v">12.4 <small>/ 40 GB</small></div><div class="bar"><i style="width:31%"></i></div></div>
+          <div class="panel"><div class="k">Last night's backups</div><div class="v" style="color:var(--d-ok-fg)">4 / 4 <small>succeeded</small></div><div style="font-size:11.5px;color:var(--d-muted);margin-top:7px">invoice-app's first backup runs tonight</div></div>
+        </div>
+        <div class="panel" style="overflow:hidden">
+          <table class="ptable">
+            <tr><th>Project</th><th>Server</th><th>Size</th><th>Connections</th><th>Last backup</th><th>Created</th><th></th></tr>
+            <tr><td><span class="pn"><span class="dot"></span>shop-api</span></td><td><span class="mono" style="color:var(--d-muted)">basalt-pg</span></td><td class="num">142 MB</td><td class="num">6 / 40</td><td class="okt">✓ Today 03:00</td><td class="num">Nov 2</td><td class="go"><svg class="ic"><use href="#i-chevr"/></svg></td></tr>
+            <tr><td><span class="pn"><span class="dot"></span>chat-backend</span></td><td><span class="mono" style="color:var(--d-muted)">basalt-pg</span></td><td class="num">1.1 GB</td><td class="num">23 / 60</td><td class="okt">✓ Today 03:00</td><td class="num">Aug 30</td><td class="go"><svg class="ic"><use href="#i-chevr"/></svg></td></tr>
+            <tr><td><span class="pn"><span class="dot"></span>blog-cms</span></td><td><span class="mono" style="color:var(--d-muted)">basalt-pg</span></td><td class="num">58 MB</td><td class="num">2 / 20</td><td class="okt">✓ Today 03:00</td><td class="num">Oct 14</td><td class="go"><svg class="ic"><use href="#i-chevr"/></svg></td></tr>
+            <tr><td><span class="pn"><span class="dot"></span>legacy-crm <span class="badge ext">existing container</span></span></td><td><span class="mono" style="color:var(--d-muted)">pg-old</span></td><td class="num">320 MB</td><td class="num">4 / 40</td><td class="okt">✓ Today 03:00</td><td class="num">Connected Dec 19</td><td class="go"><svg class="ic"><use href="#i-chevr"/></svg></td></tr>
+            <tr class="hl"><td><span class="pn"><span class="dot"></span>invoice-app <span class="badge new">new</span></span></td><td><span class="mono" style="color:var(--d-muted)">basalt-pg</span></td><td class="num">7 MB</td><td class="num">0 / 40</td><td style="color:var(--d-muted)">Tonight 03:00</td><td class="num">Just now</td><td class="go"><svg class="ic"><use href="#i-chevr"/></svg></td></tr>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =============== 3. SQL EDITOR =============== -->
+  <div class="sec-title"><span class="n">3</span><h3>SQL Editor</h3></div>
+  <p class="sec-note">Your tables and their columns on the left, so you don't have to remember names. Tabs for several queries at once, saved queries you can re-run, a results grid you can export, and Ctrl + Enter to run.</p>
+  <div class="scroll">
+    <div class="mid dash">
+      <aside class="sb">
+        <div class="brand"><span class="mark"><svg class="ic"><use href="#i-db"/></svg></span>Basalt</div>
+        <div class="switch"><span class="dot"></span>shop-api<svg class="ic chev"><use href="#i-chev"/></svg></div>
+        <div class="navlabel">Project</div>
+        <nav>
+          <a><svg class="ic"><use href="#i-grid"/></svg>Overview</a>
+          <a class="on"><svg class="ic"><use href="#i-term"/></svg>SQL Editor</a>
+          <a><svg class="ic"><use href="#i-table"/></svg>Tables</a>
+          <a><svg class="ic"><use href="#i-box"/></svg>Backups</a>
+          <a><svg class="ic"><use href="#i-pulse"/></svg>Monitoring</a>
+          <a><svg class="ic"><use href="#i-sliders"/></svg>Settings</a>
+        </nav>
+        <div class="navlabel" style="margin-top:10px">Server</div>
+        <nav>
+          <a><svg class="ic"><use href="#i-stack"/></svg>All projects</a>
+          <a><svg class="ic"><use href="#i-server"/></svg>Server health</a>
+        </nav>
+      </aside>
+      <section class="mn">
+        <div class="tb">
+          <div class="crumb">Projects &nbsp;/&nbsp; shop-api &nbsp;/&nbsp; <b>SQL Editor</b></div>
+          <div class="seg"><span>Read-only</span><span class="on">Read &amp; write</span></div>
+        </div>
+        <div class="sqlgrid">
+          <div class="schema">
+            <div class="search"><svg class="ic"><use href="#i-search"/></svg>Filter tables…</div>
+            <div class="grp"><span>Tables</span><span>18</span></div>
+            <div class="tbl open"><svg class="ic"><use href="#i-chev"/></svg>orders<span class="rc">1.2M</span></div>
+            <div class="col"><span><span class="pk">id</span></span><i>bigint</i></div>
+            <div class="col"><span>customer_id</span><i>bigint</i></div>
+            <div class="col"><span>status</span><i>text</i></div>
+            <div class="col"><span>total_cents</span><i>int</i></div>
+            <div class="col"><span>created_at</span><i>timestamptz</i></div>
+            <div class="tbl"><svg class="ic"><use href="#i-chevr"/></svg>order_items<span class="rc">3.4M</span></div>
+            <div class="tbl"><svg class="ic"><use href="#i-chevr"/></svg>customers<span class="rc">48k</span></div>
+            <div class="tbl"><svg class="ic"><use href="#i-chevr"/></svg>products<span class="rc">3.1k</span></div>
+            <div class="tbl"><svg class="ic"><use href="#i-chevr"/></svg>sessions<span class="rc">912</span></div>
+            <div class="grp" style="margin-top:6px"><span>Saved queries</span><span>3</span></div>
+            <div class="saved"><svg class="ic"><use href="#i-save"/></svg>Revenue by day</div>
+            <div class="saved"><svg class="ic"><use href="#i-save"/></svg>Top customers</div>
+            <div class="saved"><svg class="ic"><use href="#i-save"/></svg>Stuck orders</div>
+          </div>
+          <div class="edcol">
+            <div class="etabs">
+              <span class="on">Revenue by day<svg class="ic x"><use href="#i-x"/></svg></span>
+              <span>Untitled 2<span class="mod"></span></span>
+              <span class="add"><svg class="ic" style="width:14px;height:14px"><use href="#i-plus"/></svg></span>
+            </div>
+            <div class="etool">
+              <span class="db"><span class="dot"></span>shop_api<svg class="ic chev"><use href="#i-chev"/></svg></span>
+              <span class="sp"></span>
+              <span class="btn ghost sm">Format</span>
+              <span class="btn ghost sm">Explain</span>
+              <span class="btn ghost sm"><svg class="ic"><use href="#i-save"/></svg>Save</span>
+              <span class="btn pri sm"><svg class="ic"><use href="#i-play"/></svg>Run <kbd style="border-color:rgba(3,20,12,.3);color:#03140c">Ctrl ↵</kbd></span>
+            </div>
+            <div class="editor">
+<div class="ln">1
+2
+3
+4
+5
+6
+7
+8</div><pre><span class="cmt">-- Revenue for the last 7 days</span>
+<span class="kw">SELECT</span> <span class="fn">date_trunc</span>(<span class="st">'day'</span>, created_at) <span class="kw">AS</span> day,
+       <span class="fn">count</span>(*)                       <span class="kw">AS</span> orders,
+       <span class="fn">sum</span>(total_cents) / <span class="nu">100.0</span>       <span class="kw">AS</span> revenue
+<span class="kw">FROM</span>   orders
+<span class="kw">WHERE</span>  created_at &gt; <span class="fn">now</span>() - <span class="kw">interval</span> <span class="st">'7 days'</span>
+<span class="kw">GROUP BY</span> <span class="nu">1</span>
+<span class="kw">ORDER BY</span> <span class="nu">1</span> <span class="kw">DESC</span>;<span class="cur"></span></pre>
+            </div>
+            <div class="rhead">
+              <span class="t">Results</span>
+              <span class="m"><span class="dot"></span>7 rows · 38 ms</span>
+              <span class="sp"></span>
+              <span class="btn ghost sm"><svg class="ic"><use href="#i-copy"/></svg>Copy as JSON</span>
+              <span class="btn ghost sm"><svg class="ic"><use href="#i-download"/></svg>Export CSV</span>
+            </div>
+            <table class="rgrid">
+              <tr><th class="rn">#</th><th>day<small>timestamptz</small></th><th>orders<small>bigint</small></th><th>revenue<small>numeric</small></th></tr>
+              <tr><td class="rn">1</td><td>2026-12-19 00:00</td><td class="r">312</td><td class="r">18,240.50</td></tr>
+              <tr><td class="rn">2</td><td>2026-12-18 00:00</td><td class="r">498</td><td class="r">29,115.00</td></tr>
+              <tr><td class="rn">3</td><td>2026-12-17 00:00</td><td class="r">455</td><td class="r">26,870.25</td></tr>
+              <tr><td class="rn">4</td><td>2026-12-16 00:00</td><td class="r">470</td><td class="r">27,402.10</td></tr>
+              <tr><td class="rn">5</td><td>2026-12-15 00:00</td><td class="r">521</td><td class="r">31,006.75</td></tr>
+              <tr><td class="rn">6</td><td>2026-12-14 00:00</td><td class="r">389</td><td class="r">22,940.00</td></tr>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- =============== 4. GUARD =============== -->
+  <div class="sec-title"><span class="n">4</span><h3>When a query could wipe live data</h3></div>
+  <p class="sec-note">The editor reads your query before running it. If it would wipe a whole table, it stops and shows you exactly what will happen.</p>
+  <div class="guard-wrap">
+    <div class="mid modal guard">
+      <div class="m-h">
+        <div class="warn-ic"><svg class="ic"><use href="#i-warn"/></svg></div>
+        <div><h4>This query deletes every row in <span class="mono">orders</span></h4><p>It's a <span class="mono">DELETE</span> with no <span class="mono">WHERE</span>, so nothing limits what it removes.</p></div>
+      </div>
+      <div class="m-b">
+        <div class="codebox"><code><span style="color:#a78bfa">DELETE FROM</span> orders;</code></div>
+        <div class="impact">
+          <div class="panel"><div class="k">Rows affected (estimate)</div><div class="v bad">1,204,332</div></div>
+          <div class="panel"><div class="k">Latest backup you could restore</div><div class="v">Today, 03:00</div></div>
+        </div>
+        <div class="field">
+          <label>Type <span class="mono" style="color:var(--d-code-key)">shop-api</span> to run it anyway</label>
+          <div class="input focus">shop-ap<span class="caret"></span></div>
+        </div>
+      </div>
+      <div class="m-f"><span class="btn ghost">Cancel</span><span class="btn danger">Delete 1.2M rows</span></div>
+    </div>
+    <div class="rules">
+      <h4>When it asks first</h4>
+      <ul>
+        <li><code>DROP</code> a table or database</li>
+        <li><code>TRUNCATE</code></li>
+        <li><code>DELETE</code> or <code>UPDATE</code> with no <code>WHERE</code></li>
+        <li><code>ALTER TABLE … DROP COLUMN</code></li>
+      </ul>
+      <h4>Everything else</h4>
+      <ul>
+        <li>Normal queries run straight away, with no extra clicks.</li>
+        <li>Flip a tab to <b>Read-only</b> (top right) when you're only exploring. Then nothing in that tab can change data.</li>
+        <li>Long queries stop on their own after 60 seconds, so one slow query can't freeze a live app.</li>
+      </ul>
+    </div>
+  </div>
+  <div style="height:2rem"></div>
+</div>
