@@ -1,0 +1,100 @@
+import fastifyCookie from '@fastify/cookie';
+import fastifyHelmet from '@fastify/helmet';
+import fastifyStatic from '@fastify/static';
+import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
+import type pg from 'pg';
+import { ZodError } from 'zod';
+import type { ServerView, VpsStats } from '@basalt/shared';
+import type { AdminRepo } from '../auth/admin-repo.js';
+import type { SessionStore } from '../auth/sessions.js';
+import type { LoginThrottle } from '../auth/throttle.js';
+import type { Config } from '../config.js';
+import { safeEqual } from '../crypto/tokens.js';
+import { SESSION_COOKIE, isSameOrigin } from './security.js';
+
+export interface ServerSource { probeAll(): Promise<ServerView[]> }
+export interface VpsSource { latest(): VpsStats }
+export interface AppDeps {
+  config: Config; meta: pg.Pool; admins: AdminRepo; sessions: SessionStore; throttle: LoginThrottle;
+  servers: ServerSource; vps: VpsSource;
+  /** Epoch milliseconds; routes use Math.floor(clock() / 1000) for TOTP. Defaults to Date.now. */
+  clock?: () => number;
+  logger?: FastifyServerOptions['logger'];
+}
+
+const CSP_DIRECTIVES = {
+  'default-src': ["'self'"],
+  'img-src': ["'self'", 'data:'],
+  'style-src': ["'self'", "'unsafe-inline'"],
+  'script-src': ["'self'"],
+  'font-src': ["'self'"],
+  'connect-src': ["'self'"],
+  'frame-ancestors': ["'none'"],
+  'base-uri': ["'none'"],
+  'form-action': ["'self'"],
+};
+
+const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const CLIENT_ERROR_CODES: Record<number, string> = {
+  400: 'bad_request', 401: 'unauthenticated', 403: 'forbidden', 404: 'not_found',
+  413: 'payload_too_large', 415: 'unsupported_media_type', 429: 'rate_limited',
+};
+const isApiPath = (url: string): boolean => /^\/api(?:[/?]|$)/.test(url);
+
+export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
+  const { config } = deps;
+  const app = Fastify({ trustProxy: config.trustProxy, logger: deps.logger ?? false });
+
+  await app.register(fastifyHelmet, {
+    contentSecurityPolicy: { useDefaults: false, directives: CSP_DIRECTIVES },
+  });
+  await app.register(fastifyCookie);
+
+  app.decorateRequest('session', null);
+  app.decorateRequest('sessionToken', null);
+
+  app.addHook('onRequest', async (req, reply) => {
+    if (!isApiPath(req.url)) return;
+    const token = req.cookies[SESSION_COOKIE] ?? null;
+    req.sessionToken = token;
+    req.session = token ? await deps.sessions.get(token) : null;
+
+    if (!WRITE_METHODS.has(req.method)) return;
+    if (!isSameOrigin(req.headers.origin, config.publicOrigin)) {
+      return reply.code(403).send({ error: 'bad_origin', message: 'Cross-origin request refused' });
+    }
+    if (req.session) {
+      const header = req.headers['x-csrf-token'];
+      if (typeof header !== 'string' || !safeEqual(header, req.session.csrfToken)) {
+        return reply.code(403).send({ error: 'csrf', message: 'Missing or invalid CSRF token' });
+      }
+    }
+  });
+
+  app.get('/api/healthz', async () => ({ ok: true }));
+
+  if (config.staticDir) {
+    await app.register(fastifyStatic, { root: config.staticDir });
+  }
+
+  app.setNotFoundHandler((req, reply) => {
+    if (config.staticDir && !isApiPath(req.url) && (req.method === 'GET' || req.method === 'HEAD')) {
+      return reply.sendFile('index.html');
+    }
+    return reply.code(404).send({ error: 'not_found', message: 'Not found' });
+  });
+
+  app.setErrorHandler((err: Error & { statusCode?: number }, req, reply) => {
+    if (err instanceof ZodError) {
+      return reply.code(400).send({ error: 'invalid_input', message: err.issues[0]?.message ?? 'Invalid input' });
+    }
+    const status = err.statusCode;
+    if (status !== undefined && status >= 400 && status < 500) {
+      return reply.code(status).send({ error: CLIENT_ERROR_CODES[status] ?? 'request_error', message: err.message });
+    }
+    req.log.error({ err: { name: err.name, message: err.message, stack: err.stack }, method: req.method, url: req.url }, 'unhandled error');
+    return reply.code(500).send({ error: 'internal', message: 'Something went wrong' });
+  });
+
+  return app;
+}
