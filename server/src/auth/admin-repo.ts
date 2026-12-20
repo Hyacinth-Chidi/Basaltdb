@@ -1,0 +1,119 @@
+import type pg from 'pg';
+import type { SetupState } from '@basalt/shared';
+import { open, seal } from '../crypto/secretbox.js';
+
+export interface AdminRow {
+  username: string;
+  passwordHash: string;
+  totpSecret: string;
+  totpLastStep: number | null;
+  setupCompletedAt: Date | null;
+}
+
+export class SetupAlreadyDoneError extends Error {
+  constructor() {
+    super('setup is already complete');
+    this.name = 'SetupAlreadyDoneError';
+  }
+}
+
+export class AdminRepo {
+  constructor(private readonly pool: pg.Pool, private readonly key: Buffer) {}
+
+  async get(): Promise<AdminRow | null> {
+    const r = await this.pool.query(
+      'select username, password_hash, totp_secret_enc, totp_last_step, setup_completed_at from admin_user where id = 1',
+    );
+    if (r.rowCount === 0) return null;
+    const row = r.rows[0];
+    return {
+      username: row.username,
+      passwordHash: row.password_hash,
+      totpSecret: open(this.key, row.totp_secret_enc),
+      totpLastStep: row.totp_last_step === null ? null : Number(row.totp_last_step),
+      setupCompletedAt: row.setup_completed_at,
+    };
+  }
+
+  async setupState(): Promise<SetupState> {
+    const r = await this.pool.query('select setup_completed_at from admin_user where id = 1');
+    if (r.rowCount === 0) return 'needed';
+    return r.rows[0].setup_completed_at === null ? 'in-progress' : 'done';
+  }
+
+  async startSetup(username: string, passwordHash: string, totpSecret: string): Promise<void> {
+    const enc = seal(this.key, totpSecret);
+    const client = await this.pool.connect();
+    try {
+      await client.query('begin');
+      // The WHERE makes the upsert a no-op (zero rows) once setup is complete, atomically.
+      const r = await client.query(
+        `insert into admin_user (id, username, password_hash, totp_secret_enc)
+         values (1, $1, $2, $3)
+         on conflict (id) do update
+           set username = excluded.username, password_hash = excluded.password_hash,
+               totp_secret_enc = excluded.totp_secret_enc, totp_last_step = null
+           where admin_user.setup_completed_at is null
+         returning id`,
+        [username, passwordHash, enc],
+      );
+      if (r.rowCount === 0) throw new SetupAlreadyDoneError();
+      await client.query('delete from recovery_code');
+      await client.query('commit');
+    } catch (e) {
+      await client.query('rollback').catch(() => undefined);
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+
+  async setRecoveryCodes(hashes: string[]): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('begin');
+      await client.query('delete from recovery_code');
+      if (hashes.length > 0) {
+        await client.query('insert into recovery_code (code_hash) select unnest($1::text[])', [hashes]);
+      }
+      await client.query('commit');
+    } catch (e) {
+      await client.query('rollback').catch(() => undefined);
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+
+  async completeSetup(): Promise<void> {
+    await this.pool.query('update admin_user set setup_completed_at = now() where id = 1 and setup_completed_at is null');
+  }
+
+  async setTotpLastStep(step: number): Promise<void> {
+    await this.pool.query('update admin_user set totp_last_step = $1 where id = 1', [step]);
+  }
+
+  async consumeRecoveryCode(hash: string): Promise<boolean> {
+    const r = await this.pool.query(
+      'update recovery_code set used_at = now() where code_hash = $1 and used_at is null returning id',
+      [hash],
+    );
+    return r.rowCount === 1;
+  }
+
+  async deleteAll(): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('begin');
+      await client.query('delete from admin_user');
+      await client.query('delete from recovery_code');
+      await client.query('delete from session');
+      await client.query('commit');
+    } catch (e) {
+      await client.query('rollback').catch(() => undefined);
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+}
