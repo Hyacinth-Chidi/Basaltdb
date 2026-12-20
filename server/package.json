@@ -12,6 +12,8 @@
   },
   "dependencies": {
     "@basalt/shared": "*",
+    "argon2": "^0.45.3",
+    "otplib": "^13.6.0",
     "pg": "^8.23.1"
   },
   "devDependencies": {
