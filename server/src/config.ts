@@ -1,0 +1,125 @@
+import { readFileSync } from 'node:fs';
+
+export interface PgEndpoint { host: string; port: number }
+export interface Config {
+  httpPort: number; publicOrigin: string; cookieSecure: boolean; trustProxy: boolean;
+  secretKey: Buffer; setupToken: string; pgAdminUser: string; pgAdminPassword: string;
+  pgVersions: number[]; pgPrimaryVersion: number; pgEndpoints: Record<number, PgEndpoint>;
+  metaDatabase: string; staticDir: string | null; diskPath: string; procRoot: string;
+}
+
+export class ConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ConfigError';
+  }
+}
+
+type Env = Record<string, string | undefined>;
+
+export function loadConfig(
+  env: Env,
+  readFile: (path: string) => string = (p) => readFileSync(p, 'utf8'),
+): Config {
+  const optional = (name: string): string | undefined => {
+    const v = env[name];
+    return v === undefined || v === '' ? undefined : v;
+  };
+  const secret = (name: string): string | undefined => {
+    const direct = optional(name);
+    if (direct !== undefined) return direct;
+    const file = optional(`${name}_FILE`);
+    if (file === undefined) return undefined;
+    try {
+      return readFile(file).trim();
+    } catch (e) {
+      throw new ConfigError(`${name}_FILE: cannot read ${file} (${(e as Error).message})`);
+    }
+  };
+  const required = (name: string, value: string | undefined): string => {
+    if (value === undefined || value === '') throw new ConfigError(`${name} is required`);
+    return value;
+  };
+  const bool = (name: string, def: boolean): boolean => {
+    const v = optional(name);
+    if (v === undefined) return def;
+    if (v === 'true') return true;
+    if (v === 'false') return false;
+    throw new ConfigError(`${name} must be "true" or "false"`);
+  };
+  const port = (name: string, v: string, what: string): number => {
+    if (!/^\d+$/.test(v) || Number(v) < 1 || Number(v) > 65535) {
+      throw new ConfigError(`${name}: ${what} must be a port between 1 and 65535`);
+    }
+    return Number(v);
+  };
+
+  const httpPort = port('BASALT_HTTP_PORT', optional('BASALT_HTTP_PORT') ?? '8080', 'value');
+
+  const publicOrigin = required('BASALT_PUBLIC_ORIGIN', optional('BASALT_PUBLIC_ORIGIN'));
+  if (publicOrigin.endsWith('/')) throw new ConfigError('BASALT_PUBLIC_ORIGIN must not end with a slash');
+  let origin: URL;
+  try {
+    origin = new URL(publicOrigin);
+  } catch {
+    throw new ConfigError('BASALT_PUBLIC_ORIGIN must be a valid URL such as https://db.example.com');
+  }
+  if (origin.protocol !== 'http:' && origin.protocol !== 'https:') {
+    throw new ConfigError('BASALT_PUBLIC_ORIGIN must start with http:// or https://');
+  }
+
+  const cookieSecure = bool('BASALT_COOKIE_SECURE', true);
+  if (cookieSecure && origin.protocol !== 'https:') {
+    throw new ConfigError(
+      'BASALT_COOKIE_SECURE=true needs an https:// BASALT_PUBLIC_ORIGIN (set BASALT_COOKIE_SECURE=false only for local development)',
+    );
+  }
+  const trustProxy = bool('BASALT_TRUST_PROXY', false);
+
+  const keyB64 = required('BASALT_SECRET_KEY', secret('BASALT_SECRET_KEY'));
+  const secretKey = Buffer.from(keyB64, 'base64');
+  if (secretKey.length !== 32) {
+    throw new ConfigError(`BASALT_SECRET_KEY must be base64 that decodes to exactly 32 bytes (got ${secretKey.length})`);
+  }
+
+  const setupToken = required('BASALT_SETUP_TOKEN', secret('BASALT_SETUP_TOKEN'));
+  if (setupToken.length < 16) throw new ConfigError('BASALT_SETUP_TOKEN must be at least 16 characters');
+
+  const pgAdminUser = optional('BASALT_PG_ADMIN_USER') ?? 'basalt_admin';
+  const pgAdminPassword = required('BASALT_PG_ADMIN_PASSWORD', secret('BASALT_PG_ADMIN_PASSWORD'));
+
+  const versionsRaw = required('BASALT_PG_VERSIONS', optional('BASALT_PG_VERSIONS'));
+  const parsed = versionsRaw.split(',').map((s) => s.trim());
+  if (parsed.some((s) => !/^\d+$/.test(s) || Number(s) < 13 || Number(s) > 99)) {
+    throw new ConfigError('BASALT_PG_VERSIONS must be a comma-separated list of major versions between 13 and 99');
+  }
+  const pgVersions = [...new Set(parsed.map(Number))].sort((a, b) => a - b);
+
+  const primaryRaw = required('BASALT_PG_PRIMARY_VERSION', optional('BASALT_PG_PRIMARY_VERSION'));
+  const pgPrimaryVersion = /^\d+$/.test(primaryRaw) ? Number(primaryRaw) : NaN;
+  if (!pgVersions.includes(pgPrimaryVersion)) {
+    throw new ConfigError(`BASALT_PG_PRIMARY_VERSION (${primaryRaw}) must be one of BASALT_PG_VERSIONS (${pgVersions.join(',')})`);
+  }
+
+  const pgEndpoints: Record<number, PgEndpoint> = {};
+  for (const m of pgVersions) {
+    const name = `BASALT_PG_ENDPOINT_${m}`;
+    const v = optional(name);
+    if (v === undefined) {
+      pgEndpoints[m] = { host: `basalt-pg${m}`, port: 5432 };
+      continue;
+    }
+    const i = v.lastIndexOf(':');
+    if (i <= 0) throw new ConfigError(`${name} must be host:port`);
+    pgEndpoints[m] = { host: v.slice(0, i), port: port(name, v.slice(i + 1), 'port') };
+  }
+
+  return {
+    httpPort, publicOrigin, cookieSecure, trustProxy, secretKey, setupToken,
+    pgAdminUser, pgAdminPassword, pgVersions, pgPrimaryVersion, pgEndpoints,
+    metaDatabase: optional('BASALT_META_DB') ?? 'basalt',
+    staticDir: optional('BASALT_STATIC_DIR') ?? null,
+    diskPath: optional('BASALT_DISK_PATH') ?? '/',
+    procRoot: optional('BASALT_PROC_ROOT') ?? '/proc',
+  };
+}
