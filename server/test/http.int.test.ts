@@ -42,6 +42,15 @@ it('requires the CSRF header on authenticated writes', async () => {
   expect((await t.app.inject({ method: 'POST', url: '/api/_t', headers: { cookie, 'x-csrf-token': 'wrong' } })).statusCode).toBe(403);
   expect((await t.app.inject({ method: 'POST', url: '/api/_t', headers: { cookie, 'x-csrf-token': session.csrfToken } })).statusCode).toBe(200);
 });
+it('gates writes sent to a percent-encoded /api path', async () => {
+  const evil = await t.app.inject({ method: 'POST', url: '/%61pi/_t', headers: { origin: 'https://evil.example' } });
+  expect(evil.statusCode).toBe(403);
+  expect(evil.json().error).toBe('bad_origin');
+  const { token } = await t.deps.sessions.create('admin', { ip: 'x', userAgent: 'ua' });
+  const noCsrf = await t.app.inject({ method: 'POST', url: '/%61pi/_t', headers: { cookie: `basalt_session=${token}` } });
+  expect(noCsrf.statusCode).toBe(403);
+  expect(noCsrf.json().error).toBe('csrf');
+});
 it('requires an admin session', async () => expect((await t.app.inject({ method: 'POST', url: '/api/_t' })).statusCode).toBe(401));
 it('rejects a setup session on admin routes', async () => {
   const { token, session } = await t.deps.sessions.create('setup', { ip: 'x', userAgent: 'ua' });

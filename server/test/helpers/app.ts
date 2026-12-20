@@ -46,6 +46,7 @@ export async function makeTestApp(opts: { staticDir?: string; trustProxy?: boole
       servers: { probeAll: async () => [] },
       vps: { latest: () => ({ cpuPercent: null, memTotalBytes: null, memUsedBytes: null, diskTotalBytes: null, diskUsedBytes: null, sampledAt: new Date(0).toISOString() }) },
       clock: () => clock.now(),
+      logger: false,
     };
     const app = await buildApp(deps);
     const p = pool;
