@@ -1,0 +1,27 @@
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { createPool, ensureMetaDatabase, runMigrations } from '../src/db/meta.js';
+import { startPg } from './helpers/pg.js';
+
+const MIGRATIONS_DIR = fileURLToPath(new URL('../src/db/migrations', import.meta.url));
+
+let pg: Awaited<ReturnType<typeof startPg>>;
+beforeAll(async () => { pg = await startPg(18); }, 120_000);
+afterAll(() => pg.stop());
+
+it('creates the meta database idempotently', async () => {
+  await ensureMetaDatabase(pg.endpoint, pg.user, pg.password, 'basalt');
+  await ensureMetaDatabase(pg.endpoint, pg.user, pg.password, 'basalt');
+  const pool = createPool(pg.endpoint, pg.user, pg.password, 'postgres');
+  const r = await pool.query("select count(*)::int as n from pg_database where datname = 'basalt'");
+  expect(r.rows[0].n).toBe(1); await pool.end();
+});
+it('applies migrations once, even when run concurrently', async () => {
+  const pool = createPool(pg.endpoint, pg.user, pg.password, 'basalt');
+  const [a, b] = await Promise.all([runMigrations(pool, MIGRATIONS_DIR), runMigrations(pool, MIGRATIONS_DIR)]);
+  expect([...a, ...b]).toEqual(['001_init.sql']);
+  expect(await runMigrations(pool, MIGRATIONS_DIR)).toEqual([]);
+  const t = await pool.query("select table_name from information_schema.tables where table_schema='public' order by 1");
+  expect(t.rows.map(r => r.table_name)).toEqual(['admin_user','audit_log','basalt_migration','recovery_code','server','session','setting']);
+  await pool.end();
+});
