@@ -1,0 +1,38 @@
+# Local development databases only. Bound to 127.0.0.1; credentials are dev-only.
+name: basalt-dev
+
+x-pg-command: &pg-command
+  - postgres
+  - -c
+  - shared_preload_libraries=pg_stat_statements
+  - -c
+  - password_encryption=scram-sha-256
+
+services:
+  dev-pg17:
+    image: postgres:17.12
+    command: *pg-command
+    environment:
+      POSTGRES_USER: basalt_admin
+      POSTGRES_PASSWORD: dev-admin-password
+      PGDATA: /var/lib/postgresql/17/docker
+    volumes:
+      - dev-pg17-data:/var/lib/postgresql
+    ports:
+      - "127.0.0.1:55417:5432"
+
+  dev-pg18:
+    image: postgres:18.7
+    command: *pg-command
+    environment:
+      POSTGRES_USER: basalt_admin
+      POSTGRES_PASSWORD: dev-admin-password
+      PGDATA: /var/lib/postgresql/18/docker
+    volumes:
+      - dev-pg18-data:/var/lib/postgresql
+    ports:
+      - "127.0.0.1:55418:5432"
+
+volumes:
+  dev-pg17-data:
+  dev-pg18-data:
