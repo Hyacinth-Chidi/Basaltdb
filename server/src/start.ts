@@ -10,8 +10,11 @@ import { VpsSampler } from './health/vps.js';
 import { HbaManager } from './hba/manager.js';
 import { FileHbaStore } from './hba/store.js';
 import { buildApp } from './http/app.js';
+import { ProjectRepo } from './projects/repo.js';
+import { ProjectService } from './projects/service.js';
 import { AdminPools } from './servers/admin-pools.js';
 import { ServerRegistry } from './servers/registry.js';
+import { SettingsRepo } from './settings/settings-repo.js';
 import { checkPrimaryVersion, checkSecretKey } from './startup/guards.js';
 
 const MIGRATIONS_DIR = fileURLToPath(new URL('./db/migrations', import.meta.url));
@@ -39,11 +42,11 @@ export async function startServer(
   try {
     await runMigrations(meta, MIGRATIONS_DIR);
     await checkSecretKey(meta, config.secretKey);
+    const repo = new ProjectRepo(meta, config.secretKey);
     const hba = new HbaManager({
       store: config.hbaDir === null ? null : new FileHbaStore(config.hbaDir),
       pools,
-      // Task 6 replaces this placeholder with the repo's list of projects that allow internet access.
-      listInternetProjects: async () => [],
+      listInternetProjects: (m) => repo.internetProjects(m),
       logger: stderrLogger,
     });
     const registry = new ServerRegistry(meta, config, {
@@ -51,6 +54,19 @@ export async function startServer(
       logger: stderrLogger,
     });
     await registry.syncManaged();
+    // Not exposed over HTTP yet; the project routes use it.
+    const projects = new ProjectService({
+      repo, settings: new SettingsRepo(meta), pools, hba, meta, config, registry, logger: stderrLogger,
+    });
+    await projects.recoverInterrupted().catch((e: unknown) => {
+      stderrLogger.error(`Startup recovery of interrupted projects failed: ${e instanceof Error ? e.message : String(e)}`);
+    });
+    const synced = await Promise.allSettled(config.pgVersions.map((m) => hba.ensureSynced(m)));
+    synced.forEach((r, i) => {
+      if (r.status === 'rejected') {
+        stderrLogger.error(`Could not sync pg_hba rules for Postgres ${config.pgVersions[i]}: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`);
+      }
+    });
     vps = new VpsSampler({ procRoot: config.procRoot, diskPath: config.diskPath });
     vps.start();
     app = await buildApp({

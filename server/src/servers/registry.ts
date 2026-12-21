@@ -54,6 +54,17 @@ export class ServerRegistry {
     }
   }
 
+  /** The enabled (not disabled) managed server for a major version, or null. */
+  async managedServer(major: number): Promise<{ id: number; name: string; majorVersion: number; status: ServerStatus } | null> {
+    const { rows } = await this.meta.query<{ id: number; name: string; major_version: number; status: ServerStatus }>(
+      `select id, name, major_version, status from server
+       where kind = 'managed' and major_version = $1 and status <> 'disabled'`,
+      [major],
+    );
+    const r = rows[0];
+    return r ? { id: r.id, name: r.name, majorVersion: r.major_version, status: r.status } : null;
+  }
+
   async probeAll(): Promise<ServerView[]> {
     const { rows } = await this.meta.query<ServerRow>(
       `select id, name, kind, major_version, host, port, is_primary, status, status_detail, last_checked_at
