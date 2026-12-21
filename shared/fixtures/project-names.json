@@ -1,0 +1,102 @@
+[
+  {
+    "name": "",
+    "ok": false,
+    "message": "Enter a name."
+  },
+  {
+    "name": "ab",
+    "ok": false,
+    "message": "Use 3–40 characters."
+  },
+  {
+    "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "ok": false,
+    "message": "Use 3–40 characters."
+  },
+  {
+    "name": "1app",
+    "ok": false,
+    "message": "Start with a letter."
+  },
+  {
+    "name": "-app",
+    "ok": false,
+    "message": "Start with a letter."
+  },
+  {
+    "name": "My_App",
+    "ok": false,
+    "message": "Use lowercase letters, digits and hyphens."
+  },
+  {
+    "name": "app.v2",
+    "ok": false,
+    "message": "Use lowercase letters, digits and hyphens."
+  },
+  {
+    "name": "app_v2",
+    "ok": false,
+    "message": "Use lowercase letters, digits and hyphens."
+  },
+  {
+    "name": "all",
+    "ok": false,
+    "message": "“all” is reserved. Pick another name."
+  },
+  {
+    "name": "postgres",
+    "ok": false,
+    "message": "“postgres” is reserved. Pick another name."
+  },
+  {
+    "name": "basalt-admin",
+    "ok": false,
+    "message": "“basalt-admin” is reserved. Pick another name."
+  },
+  {
+    "name": "pg-cache",
+    "ok": false,
+    "message": "“pg-cache” is reserved. Pick another name."
+  },
+  {
+    "name": "public",
+    "ok": false,
+    "message": "“public” is reserved. Pick another name."
+  },
+  {
+    "name": "replication",
+    "ok": false,
+    "message": "“replication” is reserved. Pick another name."
+  },
+  {
+    "name": "basalt",
+    "ok": false,
+    "message": "“basalt” is reserved. Pick another name."
+  },
+  {
+    "name": "template0",
+    "ok": false,
+    "message": "“template0” is reserved. Pick another name."
+  },
+  {
+    "name": "invoice-app",
+    "ok": true,
+    "dbName": "invoice_app"
+  },
+  {
+    "name": "abc",
+    "ok": true,
+    "dbName": "abc"
+  },
+  {
+    "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "ok": true,
+    "dbName": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+    "name": "a-b-c-1",
+    "ok": true,
+    "dbName": "a_b_c_1"
+  }
+]
