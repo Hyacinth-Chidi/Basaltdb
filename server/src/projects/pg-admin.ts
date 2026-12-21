@@ -2,6 +2,7 @@ import type pg from 'pg';
 import { quoteIdent } from '../db/meta.js';
 import { SCRAM_VERIFIER_RE } from './secrets.js';
 
+const MARKER_RE = /^basalt:project:[0-9]+$/;
 const IDENT_RE = /^[a-z][a-z0-9_]{2,39}$/;
 
 function ident(name: string): string {
@@ -18,21 +19,33 @@ export async function dbOrRoleExists(pool: pg.Pool, db: string, role: string): P
 }
 
 /**
- * Creates the login role, then its database. If a step fails it undoes only what this call made, so a database
- * or role that was already there is never dropped.
+ * Creates the login role (tagged with `marker` so crash recovery can tell it is ours), then its database.
+ * If a step fails it undoes only what this call made, so a database or role that was already there is never dropped.
  */
 export async function createRoleAndDatabase(
   pool: pg.Pool,
-  p: { db: string; role: string; verifier: string; connectionLimit: number },
+  p: { db: string; role: string; verifier: string; connectionLimit: number; marker: string },
 ): Promise<void> {
   const db = ident(p.db);
   const role = ident(p.role);
   if (!SCRAM_VERIFIER_RE.test(p.verifier)) throw new Error('invalid SCRAM verifier');
+  if (!MARKER_RE.test(p.marker)) throw new Error('invalid marker');
   if (!Number.isInteger(p.connectionLimit) || p.connectionLimit < -1) throw new Error('invalid connection limit');
-  await pool.query(
-    `CREATE ROLE ${role} WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS ` +
-    `CONNECTION LIMIT ${p.connectionLimit} PASSWORD '${p.verifier}'`,
-  );
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      `CREATE ROLE ${role} WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS ` +
+      `CONNECTION LIMIT ${p.connectionLimit} PASSWORD '${p.verifier}'`,
+    );
+    await client.query(`COMMENT ON ROLE ${role} IS '${p.marker}'`);
+    await client.query('COMMIT');
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
   try {
     await pool.query(`CREATE DATABASE ${db} OWNER ${role}`);
   } catch (e) {
@@ -54,6 +67,29 @@ export async function dropRoleAndDatabase(pool: pg.Pool, p: { db: string; role: 
   await pool.query(`DROP ROLE IF EXISTS ${role}`);
 }
 
+/**
+ * Crash recovery: drops only objects Basalt provably created. The role must carry `marker`, and the database is
+ * dropped only if that role owns it. Anything else is left untouched.
+ */
+export async function dropOwnedProject(
+  pool: pg.Pool,
+  p: { db: string; role: string; marker: string },
+): Promise<{ droppedRole: boolean; droppedDb: boolean }> {
+  const db = ident(p.db);
+  const role = ident(p.role);
+  if (!MARKER_RE.test(p.marker)) throw new Error('invalid marker');
+  const r = await pool.query<{ oid: number }>(
+    "select oid from pg_authid where rolname = $1 and shobj_description(oid, 'pg_authid') = $2",
+    [p.role, p.marker],
+  );
+  if (r.rowCount === 0) return { droppedRole: false, droppedDb: false };
+  const d = await pool.query('select 1 from pg_database where datname = $1 and datdba = $2', [p.db, r.rows[0]!.oid]);
+  const droppedDb = (d.rowCount ?? 0) > 0;
+  if (droppedDb) await pool.query(`DROP DATABASE ${db} WITH (FORCE)`);
+  await pool.query(`DROP ROLE ${role}`);
+  return { droppedRole: true, droppedDb };
+}
+
 /** Injectable so tests can override a single function. */
-export const pgAdmin = { dbOrRoleExists, createRoleAndDatabase, dropRoleAndDatabase };
+export const pgAdmin = { dbOrRoleExists, createRoleAndDatabase, dropRoleAndDatabase, dropOwnedProject };
 export type PgAdmin = typeof pgAdmin;

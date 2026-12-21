@@ -172,11 +172,63 @@ describe('ProjectService', () => {
       internetAccess: false, backupsEnabled: true, connectionLimit: 40, editorTimeoutSeconds: 60,
     });
     expect((await repo.listInterrupted()).map((r) => r.id)).toContain(row.id);
-    await pgAdmin.createRoleAndDatabase(pools.get(18), { db: 'stuck_app', role: 'stuck_app', verifier: scramVerifier('x'), connectionLimit: 5 });
+    await pgAdmin.createRoleAndDatabase(pools.get(18), { db: 'stuck_app', role: 'stuck_app', verifier: scramVerifier('x'), connectionLimit: 5, marker: `basalt:project:${row.id}` });
     await service.recoverInterrupted();
     expect((await pools.get(18).query("select 1 from pg_roles where rolname = 'stuck_app'")).rowCount).toBe(0);
     expect((await pools.get(18).query("select 1 from pg_database where datname = 'stuck_app'")).rowCount).toBe(0);
     expect((await meta.query('select 1 from project where id = $1', [row.id])).rowCount).toBe(0);
+  });
+
+  const stuckRow = async (name: string, status: 'creating' | 'deleting' = 'creating') => {
+    const server = (await registry.managedServer(18))!;
+    const db = name.replaceAll('-', '_');
+    const row = await repo.insertCreating({
+      name, displayName: name, serverId: server.id, dbName: db, roleName: db,
+      internetAccess: false, backupsEnabled: true, connectionLimit: 40, editorTimeoutSeconds: 60,
+    });
+    if (status !== 'creating') await repo.setStatus(row.id, status);
+    return { row, db };
+  };
+  const exists = async (kind: 'db' | 'role', name: string): Promise<boolean> =>
+    ((await pools.get(18).query(kind === 'db' ? 'select 1 from pg_database where datname = $1' : 'select 1 from pg_roles where rolname = $1', [name])).rowCount ?? 0) > 0;
+
+  it('recovery leaves a database and role it did not create', async () => {
+    const { row, db } = await stuckRow('taken-rec');
+    await pools.get(18).query(`create role ${db}`);
+    await pools.get(18).query(`create database ${db} owner ${db}`);
+    await service.recoverInterrupted();
+    expect(await exists('db', db)).toBe(true);
+    expect(await exists('role', db)).toBe(true);
+    expect((await meta.query('select 1 from project where id = $1', [row.id])).rowCount).toBe(0);
+  });
+
+  it('recovery drops a role created before the crash', async () => {
+    const { row, db } = await stuckRow('half-role');
+    await pools.get(18).query(`create role ${db}`);
+    await pools.get(18).query(`comment on role ${db} is 'basalt:project:${row.id}'`);
+    await service.recoverInterrupted();
+    expect(await exists('role', db)).toBe(false);
+    expect((await meta.query('select 1 from project where id = $1', [row.id])).rowCount).toBe(0);
+  });
+
+  it('recovery finishes an interrupted delete', async () => {
+    await service.create({ name: 'mid-delete', majorVersion: 18, backupsEnabled: true, internetAccess: false }, ctx);
+    const row = (await repo.getReady('mid-delete'))!;
+    await repo.setStatus(row.id, 'deleting');
+    await service.recoverInterrupted();
+    expect(await exists('db', 'mid_delete')).toBe(false);
+    expect(await exists('role', 'mid_delete')).toBe(false);
+    expect((await meta.query('select 1 from project where id = $1', [row.id])).rowCount).toBe(0);
+  });
+
+  it('a marked role does not make a foreign database droppable', async () => {
+    const { row, db } = await stuckRow('foreign-db');
+    await pools.get(18).query(`create role ${db}`);
+    await pools.get(18).query(`comment on role ${db} is 'basalt:project:${row.id}'`);
+    await pools.get(18).query(`create database ${db}`);
+    await service.recoverInterrupted();
+    expect(await exists('db', db)).toBe(true);
+    expect(await exists('role', db)).toBe(false);
   });
 
   it('delete drops database and role after the typed name matches', async () => {

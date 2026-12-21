@@ -81,6 +81,7 @@ export class ProjectService {
     try {
       await this.admin.createRoleAndDatabase(pool, {
         db: dbName, role: dbName, verifier: scramVerifier(password), connectionLimit: defaults.connectionLimit,
+        marker: `basalt:project:${row.id}`,
       });
       created = true;
       await repo.markReady(row.id, password);
@@ -119,7 +120,11 @@ export class ProjectService {
     const { repo, pools, hba } = this.o;
     for (const p of await repo.listInterrupted()) {
       try {
-        await this.admin.dropRoleAndDatabase(pools.get(p.majorVersion), { db: p.dbName, role: p.roleName });
+        const pool = pools.get(p.majorVersion);
+        const done = await this.admin.dropOwnedProject(pool, { db: p.dbName, role: p.roleName, marker: `basalt:project:${p.id}` });
+        if (!done.droppedRole && !done.droppedDb && await this.admin.dbOrRoleExists(pool, p.dbName, p.roleName)) {
+          this.logger.warn(`Left “${p.dbName}” untouched on Postgres ${p.majorVersion}: Basalt didn’t create it`);
+        }
         if (p.internetAccess) await hba.sync(p.majorVersion);
         await repo.delete(p.id);
         this.logger.warn(`Removed interrupted project “${p.name}” (was ${p.status}) from Postgres ${p.majorVersion}`);
