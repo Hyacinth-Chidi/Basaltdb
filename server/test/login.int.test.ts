@@ -1,0 +1,150 @@
+import { generate } from 'otplib';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { cookieFrom, makeTestApp } from './helpers/app.js';
+
+type TestApp = Awaited<ReturnType<typeof makeTestApp>>;
+const PW = 'correct horse battery';
+let t: TestApp;
+let proxied: TestApp;
+let secret: string;
+let codes: string[];
+let proxiedSecret: string;
+
+/** Completes first-run setup through the API; the setup code consumes the current TOTP step. */
+async function completeSetup(a: TestApp): Promise<{ secret: string; codes: string[] }> {
+  const s = await a.app.inject({
+    method: 'POST', url: '/api/setup/start',
+    payload: { setupToken: a.deps.config.setupToken, username: 'owner', password: PW },
+  });
+  const cookie = cookieFrom(s);
+  const info = (await a.app.inject({ method: 'GET', url: '/api/auth/session', headers: { cookie } })).json();
+  const h = { cookie, 'x-csrf-token': info.csrfToken };
+  const totpSecret = s.json().totpSecret as string;
+  const code = await generate({ secret: totpSecret, epoch: Math.floor(a.clock.now() / 1000) });
+  const v = await a.app.inject({ method: 'POST', url: '/api/setup/verify-totp', headers: h, payload: { code } });
+  await a.app.inject({ method: 'POST', url: '/api/setup/finish', headers: h, payload: { savedRecoveryKit: true } });
+  return { secret: totpSecret, codes: v.json().recoveryCodes };
+}
+
+beforeAll(async () => {
+  [t, proxied] = await Promise.all([makeTestApp(), makeTestApp({ trustProxy: true })]);
+  await Promise.all([t.app.ready(), proxied.app.ready()]);
+  ({ secret, codes } = await completeSetup(t));
+  proxiedSecret = (await completeSetup(proxied)).secret;
+}, 180_000);
+afterAll(async () => { await t?.close(); await proxied?.close(); });
+
+/** Setup already spent the current TOTP step, so every fresh TOTP login moves to the next one first. */
+async function freshCode(a: TestApp, s: string): Promise<string> {
+  a.clock.advance(30_000);
+  return generate({ secret: s, epoch: Math.floor(a.clock.now() / 1000) });
+}
+const login = (code: string, ip = '9.9.9.9', password = PW, username = 'owner') =>
+  t.app.inject({ method: 'POST', url: '/api/auth/login', remoteAddress: ip, payload: { username, password, code } });
+const GENERIC = { error: 'invalid_credentials', message: 'Wrong username, password or code.' };
+
+describe('login', () => {
+  it('refuses login before setup is done', async () => {
+    const early = await makeTestApp();
+    try {
+      await early.app.ready();
+      const r = await early.app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'owner', password: PW, code: '123456' } });
+      expect(r.statusCode).toBe(409);
+      expect(r.json().error).toBe('setup_needed');
+    } finally { await early.close(); }
+  }, 120_000);
+
+  it('logs in with a TOTP code and rejects its replay', async () => {
+    const code = await freshCode(t, secret);
+    const ok = await login(code);
+    expect(ok.statusCode).toBe(200);
+    expect(ok.headers['set-cookie']).toMatch(/basalt_session=.*HttpOnly.*SameSite=Lax/i);
+    expect(ok.json().csrfToken).toEqual(expect.any(String));
+    expect((await login(code)).json().error).toBe('invalid_credentials');
+  });
+
+  it('gives one generic error for every wrong part', async () => {
+    const good = await freshCode(t, secret);
+    for (const r of [
+      await login('000000'),
+      await login(good, '9.9.9.8', 'wrong password!!'),
+      await login(good, '9.9.9.8', PW, 'nobody'),
+    ]) {
+      expect(r.statusCode).toBe(401);
+      expect(r.json()).toEqual(GENERIC);
+    }
+  });
+
+  it('accepts each recovery code once', async () => {
+    expect((await login(codes[0].toUpperCase(), '7.7.7.7')).statusCode).toBe(200);
+    expect((await login(codes[0], '7.7.7.6')).statusCode).toBe(401);
+  });
+
+  it('revokes the presented session on login (no fixation)', async () => {
+    const first = await login(codes[3], '5.5.5.1');
+    const old = cookieFrom(first);
+    const second = await t.app.inject({
+      method: 'POST', url: '/api/auth/login', remoteAddress: '5.5.5.1', headers: { cookie: old, 'x-csrf-token': first.json().csrfToken },
+      payload: { username: 'owner', password: PW, code: codes[4] },
+    });
+    expect(second.statusCode).toBe(200);
+    const info = (c: string) => t.app.inject({ method: 'GET', url: '/api/auth/session', headers: { cookie: c } });
+    expect((await info(old)).json().authenticated).toBe(false);
+    expect((await info(cookieFrom(second))).json().authenticated).toBe(true);
+  });
+
+  it('blocks an IP after 5 failures', async () => {
+    for (let i = 0; i < 5; i++) await login('000000', '6.6.6.6');
+    expect((await login(await freshCode(t, secret), '6.6.6.6')).statusCode).toBe(429);
+    expect((await login('000000', '6.6.6.6')).json().error).toBe('too_many_attempts');
+  });
+
+  it('throttle keys on forwarded client IP', async () => {
+    const send = (xff: string, code: string) => proxied.app.inject({
+      method: 'POST', url: '/api/auth/login', remoteAddress: '172.18.0.5', headers: { 'x-forwarded-for': xff },
+      payload: { username: 'owner', password: PW, code },
+    });
+    for (let i = 0; i < 5; i++) await send('203.0.113.1', '000000');
+    expect((await send('203.0.113.1', await freshCode(proxied, proxiedSecret))).statusCode).toBe(429);
+    expect((await send('203.0.113.2', await freshCode(proxied, proxiedSecret))).statusCode).toBe(200);
+  });
+});
+
+describe('logout', () => {
+  it('logs out and logs out others', async () => {
+    const hdr = (r: { cookies: Array<{ name: string; value: string }>; json(): { csrfToken: string } }) =>
+      ({ cookie: cookieFrom(r), 'x-csrf-token': r.json().csrfToken });
+    const post = (url: string, headers: object) => t.app.inject({ method: 'POST', url, headers });
+
+    const a = await login(codes[5], '4.4.4.1');
+    const ha = hdr(a);
+    await post('/api/auth/logout-others', ha); // drop leftovers from earlier tests
+    const b = await login(codes[6], '4.4.4.2');
+    const hb = hdr(b);
+
+    const others = await post('/api/auth/logout-others', ha);
+    expect(others.statusCode).toBe(200);
+    expect(others.json()).toEqual({ revoked: 1 });
+    expect((await post('/api/auth/logout', hb)).statusCode).toBe(401);
+
+    const out = await post('/api/auth/logout', ha);
+    expect(out.statusCode).toBe(204);
+    expect(out.headers['set-cookie']).toMatch(/basalt_session=;/);
+    expect((await post('/api/auth/logout', ha)).statusCode).toBe(401);
+  });
+});
+
+describe('audit', () => {
+  it('writes audit rows without secrets', async () => {
+    const rows = (await t.deps.meta.query("select action, detail::text d from audit_log where action like 'auth.%'")).rows;
+    const actions = new Set(rows.map((r) => r.action));
+    for (const a of ['auth.login_failed', 'auth.login', 'auth.logout_others']) expect(actions.has(a)).toBe(true);
+    const all = rows.map((r) => r.d ?? '').join();
+    expect(all).not.toContain(PW);
+    expect(all).not.toContain('wrong password!!');
+    expect(all).not.toContain(secret);
+    for (const c of codes) expect(all).not.toContain(c);
+    expect(rows.find((r) => r.action === 'auth.login_failed')!.d).toContain('"username"');
+    expect(rows.filter((r) => r.action === 'auth.login').map((r) => r.d)).toContain('{"method": "recovery_code"}');
+  });
+});
