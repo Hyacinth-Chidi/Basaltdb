@@ -1,0 +1,12 @@
+**/node_modules
+**/dist
+.git
+.superpowers
+.claude
+test-results
+playwright-report
+e2e
+docs
+deploy/.env
+server/.env.dev
+*.log

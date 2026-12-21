@@ -1,0 +1,125 @@
+# Basalt production stack. Run from deploy/ after `bash init.sh`.
+#
+# Network layout (keep it; it is a security boundary):
+#   internal   basalt-app <-> basalt-pg*   (project bridge; only Basalt's own containers)
+#   edge       caddy <-> basalt-app        (project bridge; the only path to the dashboard)
+#   basalt_net basalt-pg* only             (external, created by init.sh; your app containers join it and
+#                                           reach Postgres at basalt-pg<major>:5432)
+# basalt-app is deliberately NOT on basalt_net: user apps must not reach the dashboard's port 8080 directly,
+# or they could spoof X-Forwarded-For to dodge the login throttle. Caddy is the one trusted proxy hop.
+#
+# Drift guard: the basalt-pg<major> services/profiles must match COMPOSE_PG_VERSIONS in web/src/lib/servers.ts,
+# and their image tags must match PG_IMAGES in server/test/helpers/images.ts (server/test/compose.test.ts checks).
+name: basalt
+
+x-pg-command: &pg-command
+  - postgres
+  - -c
+  - shared_preload_libraries=pg_stat_statements
+  - -c
+  - password_encryption=scram-sha-256
+
+services:
+  basalt-pg17:
+    image: postgres:17.12
+    profiles: [pg17]
+    restart: unless-stopped
+    command: *pg-command
+    environment:
+      POSTGRES_USER: basalt_admin
+      POSTGRES_PASSWORD: ${BASALT_PG_ADMIN_PASSWORD:?run init.sh first}
+      PGDATA: /var/lib/postgresql/17/docker
+    volumes:
+      - pg17_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U basalt_admin -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    networks: [internal, basalt_net]
+
+  basalt-pg18:
+    image: postgres:18.7
+    profiles: [pg18]
+    restart: unless-stopped
+    command: *pg-command
+    environment:
+      POSTGRES_USER: basalt_admin
+      POSTGRES_PASSWORD: ${BASALT_PG_ADMIN_PASSWORD:?run init.sh first}
+      PGDATA: /var/lib/postgresql/18/docker
+    volumes:
+      - pg18_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U basalt_admin -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    networks: [internal, basalt_net]
+
+  basalt-pg19:
+    image: postgres:19.0
+    profiles: [pg19]
+    restart: unless-stopped
+    command: *pg-command
+    environment:
+      POSTGRES_USER: basalt_admin
+      POSTGRES_PASSWORD: ${BASALT_PG_ADMIN_PASSWORD:?run init.sh first}
+      PGDATA: /var/lib/postgresql/19/docker
+    volumes:
+      - pg19_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U basalt_admin -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    networks: [internal, basalt_net]
+
+  # No depends_on on the pg services (profiles may disable them); the server waits for Postgres itself.
+  basalt-app:
+    build: ..
+    restart: unless-stopped
+    environment:
+      BASALT_PUBLIC_ORIGIN: ${BASALT_PUBLIC_ORIGIN:?set BASALT_PUBLIC_ORIGIN in .env}
+      BASALT_TRUST_PROXY: "true"
+      BASALT_PG_VERSIONS: ${BASALT_PG_VERSIONS:?set BASALT_PG_VERSIONS in .env}
+      BASALT_PG_PRIMARY_VERSION: ${BASALT_PG_PRIMARY_VERSION:?set BASALT_PG_PRIMARY_VERSION in .env}
+      BASALT_SECRET_KEY: ${BASALT_SECRET_KEY:?run init.sh first}
+      BASALT_SETUP_TOKEN: ${BASALT_SETUP_TOKEN:?run init.sh first}
+      BASALT_PG_ADMIN_PASSWORD: ${BASALT_PG_ADMIN_PASSWORD:?run init.sh first}
+      BASALT_DISK_PATH: /pgdata-probe
+    volumes:
+      # Read-only view of the primary's volume so the disk card shows the Postgres volume's filesystem.
+      - pg${BASALT_PG_PRIMARY_VERSION}_data:/pgdata-probe:ro
+    networks: [internal, edge]
+
+  caddy:
+    image: caddy:2.11.9
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      BASALT_DOMAIN: ${BASALT_DOMAIN:?set BASALT_DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [edge]
+
+networks:
+  internal:
+  edge:
+  basalt_net:
+    external: true
+    name: basalt_net
+
+volumes:
+  pg17_data:
+  pg18_data:
+  pg19_data:
+  caddy_data:
+  caddy_config:
