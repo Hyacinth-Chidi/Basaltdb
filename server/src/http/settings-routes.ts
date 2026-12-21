@@ -10,7 +10,7 @@ const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9](
 
 const publicHostBody = z.object({
   publicHost: z.string().nullable().transform((v) => (v === null ? null : v.trim().toLowerCase()))
-    .refine((v) => v === null || isIP(v) !== 0 || HOSTNAME.test(v), 'Enter a hostname or an IP address'),
+    .refine((v) => v === null || isIP(v) === 4 || (isIP(v) === 0 && HOSTNAME.test(v)), 'Use a hostname or an IPv4 address. Basalt’s database ports are IPv4-only for now.'),
 });
 
 const defaultsBody = z.object({
