@@ -1,12 +1,21 @@
 # Basalt production stack. Run from deploy/ after `bash init.sh`.
 #
 # Network layout (keep it; it is a security boundary):
-#   internal   basalt-app <-> basalt-pg*   (project bridge; only Basalt's own containers)
+#   internal   basalt-app <-> basalt-pg*   (project bridge, fixed subnet BASALT_INTERNAL_SUBNET; only Basalt's own
+#                                           containers; basalt-app has the fixed address BASALT_APP_INTERNAL_IP)
 #   edge       caddy <-> basalt-app        (project bridge; the only path to the dashboard)
 #   basalt_net basalt-pg* only             (external, created by init.sh; your app containers join it and
 #                                           reach Postgres at basalt-pg<major>:5432)
 # basalt-app is deliberately NOT on basalt_net: user apps must not reach the dashboard's port 8080 directly,
 # or they could spoof X-Forwarded-For to dodge the login throttle. Caddy is the one trusted proxy hop.
+#
+# Postgres access (also a security boundary): every basalt-pg<major> starts through pg/entrypoint.sh, which
+# creates its self-signed TLS certificate on first start and rewrites a fixed pg_hba.conf at every start. Over TCP,
+# basalt_admin may connect only from BASALT_APP_INTERNAL_IP, and project roles only into their own database from
+# basalt_net (BASALT_NET_SUBNET), or over TLS from anywhere once the dashboard lists them in the internet rules
+# (basalt/internet.conf in the pg<major>_hba volume, which basalt-app mounts at /basalt/hba/<major>). Each server
+# is published on 0.0.0.0:BASALT_PG_PORT_<major> (IPv4 only); anything pg_hba.conf doesn't allow is rejected.
+# BASALT_NET_SUBNET and BASALT_NET_GATEWAY are detected by init.sh from basalt_net, never guessed.
 #
 # Drift guard: the basalt-pg<major> services/profiles must match COMPOSE_PG_VERSIONS in web/src/lib/servers.ts,
 # and their image tags must match PG_IMAGES in server/test/helpers/images.ts (server/test/compose.test.ts checks).
@@ -18,19 +27,35 @@ x-pg-command: &pg-command
   - shared_preload_libraries=pg_stat_statements
   - -c
   - password_encryption=scram-sha-256
+  - -c
+  - ssl=on
+  - -c
+  - ssl_cert_file=/var/lib/postgresql/basalt-tls/server.crt
+  - -c
+  - ssl_key_file=/var/lib/postgresql/basalt-tls/server.key
+  - -c
+  - hba_file=/etc/basalt/hba/pg_hba.conf
 
 services:
   basalt-pg17:
     image: postgres:17.12
     profiles: [pg17]
     restart: unless-stopped
+    entrypoint: ["sh", "/basalt/pg-entrypoint.sh"]
     command: *pg-command
     environment:
       POSTGRES_USER: basalt_admin
       POSTGRES_PASSWORD: ${BASALT_PG_ADMIN_PASSWORD:?run init.sh first}
       PGDATA: /var/lib/postgresql/17/docker
+      BASALT_APP_INTERNAL_IP: ${BASALT_APP_INTERNAL_IP:-10.213.47.10}
+      BASALT_NET_SUBNET: ${BASALT_NET_SUBNET:?run init.sh first}
+      BASALT_NET_GATEWAY: ${BASALT_NET_GATEWAY:?run init.sh first}
     volumes:
       - pg17_data:/var/lib/postgresql
+      - pg17_hba:/etc/basalt/hba
+      - ./pg/entrypoint.sh:/basalt/pg-entrypoint.sh:ro
+    ports:
+      - "0.0.0.0:${BASALT_PG_PORT_17:-5417}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U basalt_admin -d postgres"]
       interval: 10s
@@ -43,13 +68,21 @@ services:
     image: postgres:18.7
     profiles: [pg18]
     restart: unless-stopped
+    entrypoint: ["sh", "/basalt/pg-entrypoint.sh"]
     command: *pg-command
     environment:
       POSTGRES_USER: basalt_admin
       POSTGRES_PASSWORD: ${BASALT_PG_ADMIN_PASSWORD:?run init.sh first}
       PGDATA: /var/lib/postgresql/18/docker
+      BASALT_APP_INTERNAL_IP: ${BASALT_APP_INTERNAL_IP:-10.213.47.10}
+      BASALT_NET_SUBNET: ${BASALT_NET_SUBNET:?run init.sh first}
+      BASALT_NET_GATEWAY: ${BASALT_NET_GATEWAY:?run init.sh first}
     volumes:
       - pg18_data:/var/lib/postgresql
+      - pg18_hba:/etc/basalt/hba
+      - ./pg/entrypoint.sh:/basalt/pg-entrypoint.sh:ro
+    ports:
+      - "0.0.0.0:${BASALT_PG_PORT_18:-5418}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U basalt_admin -d postgres"]
       interval: 10s
@@ -62,13 +95,21 @@ services:
     image: postgres:19.0
     profiles: [pg19]
     restart: unless-stopped
+    entrypoint: ["sh", "/basalt/pg-entrypoint.sh"]
     command: *pg-command
     environment:
       POSTGRES_USER: basalt_admin
       POSTGRES_PASSWORD: ${BASALT_PG_ADMIN_PASSWORD:?run init.sh first}
       PGDATA: /var/lib/postgresql/19/docker
+      BASALT_APP_INTERNAL_IP: ${BASALT_APP_INTERNAL_IP:-10.213.47.10}
+      BASALT_NET_SUBNET: ${BASALT_NET_SUBNET:?run init.sh first}
+      BASALT_NET_GATEWAY: ${BASALT_NET_GATEWAY:?run init.sh first}
     volumes:
       - pg19_data:/var/lib/postgresql
+      - pg19_hba:/etc/basalt/hba
+      - ./pg/entrypoint.sh:/basalt/pg-entrypoint.sh:ro
+    ports:
+      - "0.0.0.0:${BASALT_PG_PORT_19:-5419}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U basalt_admin -d postgres"]
       interval: 10s
@@ -90,10 +131,24 @@ services:
       BASALT_SETUP_TOKEN: ${BASALT_SETUP_TOKEN:?run init.sh first}
       BASALT_PG_ADMIN_PASSWORD: ${BASALT_PG_ADMIN_PASSWORD:?run init.sh first}
       BASALT_DISK_PATH: /pgdata-probe
+      BASALT_PG_PORT_17: ${BASALT_PG_PORT_17:-5417}
+      BASALT_PG_PORT_18: ${BASALT_PG_PORT_18:-5418}
+      BASALT_PG_PORT_19: ${BASALT_PG_PORT_19:-5419}
+      BASALT_HBA_DIR: /basalt/hba
+      BASALT_NET_SUBNET: ${BASALT_NET_SUBNET:?run init.sh first}
+      BASALT_NET_GATEWAY: ${BASALT_NET_GATEWAY:?run init.sh first}
     volumes:
       # Read-only view of the primary's volume so the disk card shows the Postgres volume's filesystem.
       - pg${BASALT_PG_PRIMARY_VERSION}_data:/pgdata-probe:ro
-    networks: [internal, edge]
+      # Each server's pg_hba directory; the dashboard writes only basalt/internet.conf in it.
+      - pg17_hba:/basalt/hba/17
+      - pg18_hba:/basalt/hba/18
+      - pg19_hba:/basalt/hba/19
+    networks:
+      # Fixed address: rule 1 of every pg_hba.conf lets basalt_admin in from this address only.
+      internal:
+        ipv4_address: ${BASALT_APP_INTERNAL_IP:-10.213.47.10}
+      edge: {}
 
   caddy:
     image: caddy:2.11.9
@@ -114,6 +169,9 @@ services:
 
 networks:
   internal:
+    ipam:
+      config:
+        - subnet: ${BASALT_INTERNAL_SUBNET:-10.213.47.0/28}
   edge:
   basalt_net:
     external: true
@@ -123,5 +181,8 @@ volumes:
   pg17_data:
   pg18_data:
   pg19_data:
+  pg17_hba:
+  pg18_hba:
+  pg19_hba:
   caddy_data:
   caddy_config:
