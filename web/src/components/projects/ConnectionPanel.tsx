@@ -25,9 +25,12 @@ interface ConnectionPanelProps {
 }
 
 /** Connection URL and snippets (mockup 02 §1 step 2). The password only ever lives in this component's state. */
-export function ConnectionPanel({ info: initialInfo, password, projectName }: ConnectionPanelProps) {
+export function ConnectionPanel({ info: infoProp, password, projectName }: ConnectionPanelProps) {
   const queryClient = useQueryClient();
-  const [info, setInfo] = useState(initialInfo);
+  // The prop is the truth. A just-turned-on connection shows at once, but only until the prop itself changes
+  // (the project query refetching on a page; a fresh `info` object clears it).
+  const [override, setOverride] = useState<{ base: ConnectionInfo; value: ConnectionInfo } | null>(null);
+  const info = override !== null && override.base === infoProp ? override.value : infoProp;
   const [mode, setMode] = useState<Mode>('vps');
   const [tab, setTab] = useState<keyof ConnectionSnippets>('env');
   const [revealed, setRevealed] = useState<string | null>(password ?? null);
@@ -78,7 +81,7 @@ export function ConnectionPanel({ info: initialInfo, password, projectName }: Co
         method: 'PATCH',
         body: { internetAccess: true },
       });
-      setInfo(updated.connection);
+      setOverride({ base: infoProp, value: updated.connection });
       queryClient.setQueryData(['project', projectName], updated);
       void queryClient.invalidateQueries({ queryKey: ['project', projectName] });
       void queryClient.invalidateQueries({ queryKey: ['projects'] });

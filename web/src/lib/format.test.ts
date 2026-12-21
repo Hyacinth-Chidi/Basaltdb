@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatBytes, formatConnections, formatGb, formatPercent, formatUptime, initials, plural, usageRatio } from './format';
+import { formatBytes, formatConnections, formatDate, formatGb, formatPercent, formatUptime, initials, plural, usageRatio } from './format';
 
 const GIB = 1024 ** 3;
 
@@ -117,4 +117,8 @@ describe('formatBytes', () => {
     expect(formatBytes(142 * 1024 ** 2)).toBe('142 MB');
     expect(formatBytes(1.1 * 1024 ** 3)).toBe('1.1 GB');
   });
+});
+
+describe('formatDate', () => {
+  it('writes month, day and year', () => expect(formatDate('2026-11-02T12:00:00Z')).toBe('Nov 2, 2026'));
 });

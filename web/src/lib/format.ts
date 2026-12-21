@@ -74,3 +74,8 @@ export function formatBytes(bytes: number | null): string {
   const text = value >= 10 || i === 0 ? String(Math.round(value)) : value.toFixed(1).replace(/\.0$/, '');
   return `${text} ${units[i]}`;
 }
+
+/** A calendar date for headers: "Nov 2, 2026". */
+export function formatDate(iso: string): string {
+  return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}

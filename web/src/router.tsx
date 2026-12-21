@@ -15,8 +15,11 @@ import { sessionQuery } from './api/queries';
 import { resolveGate } from './auth/gate';
 import { APP_NAME } from './brand';
 import { GlobalLayout } from './components/shell/GlobalLayout';
+import { ProjectLayout } from './components/shell/ProjectLayout';
 import { Button, EmptyState, Toaster, toast } from './components/ui';
 import { LoginPage } from './pages/LoginPage';
+import { OverviewPage } from './pages/project/OverviewPage';
+import { ProjectSettingsPage } from './pages/project/ProjectSettingsPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { ServerHealthPage } from './pages/ServerHealthPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -126,12 +129,21 @@ const settingsRoute = createRoute({
   path: '/settings',
   component: SettingsPage,
 });
+// A project's own pages: the sidebar layout, not the global top nav.
+const projectRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/projects/$name',
+  component: ProjectLayout,
+});
+const projectOverviewRoute = createRoute({ getParentRoute: () => projectRoute, path: '/', component: OverviewPage });
+const projectSettingsRoute = createRoute({ getParentRoute: () => projectRoute, path: 'settings', component: ProjectSettingsPage });
 
 const routeTree = rootRoute.addChildren([
   indexRoute,
   setupRoute,
   loginRoute,
   globalLayoutRoute.addChildren([projectsRoute, serverHealthRoute, settingsRoute]),
+  projectRoute.addChildren([projectOverviewRoute, projectSettingsRoute]),
 ]);
 
 export const router = createRouter({

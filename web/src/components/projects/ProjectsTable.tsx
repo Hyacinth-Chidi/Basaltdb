@@ -2,10 +2,9 @@ import type { ProjectSummary } from '@basalt/shared';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { ChevronRight } from 'lucide-react';
 import { NO_VALUE, formatBytes } from '../../lib/format';
-import { formatConnections, isNew } from '../../lib/health';
+import { formatProjectConnections, isNew } from '../../lib/health';
 import { Badge, Panel } from '../ui';
 import { HealthPill } from './HealthPill';
-import { projectTarget } from './project-link';
 
 const HEAD = 'px-3.5 py-2.5 text-left text-2xs font-semibold tracking-[0.06em] text-faint uppercase';
 const CELL = 'px-3.5 py-3';
@@ -41,14 +40,15 @@ export function ProjectsTable({ projects }: { projects: ProjectSummary[] }) {
           {projects.map((p) => (
             <tr
               key={p.name}
-              onClick={() => void navigate(projectTarget(p.name))}
+              onClick={() => void navigate({ to: '/projects/$name', params: { name: p.name } })}
               className="cursor-pointer border-b border-border-soft last:border-b-0 hover:bg-white/[0.03]"
             >
               <td className={CELL}>
                 <span className="inline-flex items-center gap-2.5">
                   <HealthPill health={p.health} />
                   <Link
-                    {...projectTarget(p.name)}
+                    to="/projects/$name"
+                    params={{ name: p.name }}
                     onClick={(e) => e.stopPropagation()}
                     className="font-semibold text-strong hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                   >
@@ -59,7 +59,7 @@ export function ProjectsTable({ projects }: { projects: ProjectSummary[] }) {
               </td>
               <td className={`${CELL} text-muted`}>Postgres {p.majorVersion}</td>
               <td className={`${CELL} text-muted`}>{formatBytes(p.sizeBytes)}</td>
-              <td className={`${CELL} text-muted`}>{formatConnections(p.connections, p.connectionLimit)}</td>
+              <td className={`${CELL} text-muted`}>{formatProjectConnections(p.connections, p.connectionLimit)}</td>
               <td className={`${CELL} text-muted`}>{NO_VALUE}</td>
               <td className={`${CELL} text-muted`}>{formatCreated(p.createdAt, now)}</td>
               <td className="pr-3 text-faint">

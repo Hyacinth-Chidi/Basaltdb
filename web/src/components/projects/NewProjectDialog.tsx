@@ -8,7 +8,6 @@ import { useNewProjectOptions } from '../../api/queries';
 import { validateProjectName } from '../../lib/project-name';
 import { Button, Dialog, Field, Input, Switch } from '../ui';
 import { ConnectionPanel } from './ConnectionPanel';
-import { projectTarget } from './project-link';
 import { VersionCards } from './VersionCards';
 
 function OptionRow({ title, description, children }: { title: string; description: string; children: React.ReactNode }) {
@@ -97,7 +96,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
               variant="primary"
               onClick={() => {
                 close();
-                void navigate(projectTarget(projectName));
+                void navigate({ to: '/projects/$name', params: { name: projectName } });
               }}
             >
               Go to project

@@ -1,0 +1,349 @@
+import type { PasswordResponse, ProjectDetail, UpdateProjectRequest } from '@basalt/shared';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useNavigate, useParams } from '@tanstack/react-router';
+import { useState, type FormEvent, type ReactNode } from 'react';
+import { ApiError, api } from '../../api/client';
+import { useProject } from '../../api/queries';
+import { ConnectionPanel } from '../../components/projects/ConnectionPanel';
+import { Button, Dialog, Field, Input, PageHeader, Panel, Switch, toast } from '../../components/ui';
+
+const FALLBACK = "Couldn't save. Try again.";
+const messageOf = (e: unknown, fallback: string): string => (e instanceof ApiError ? e.message : fallback);
+
+/** One PATCH for a settings section; on success the project and the projects list refresh. */
+function useUpdateProject(name: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: UpdateProjectRequest) => api<ProjectDetail>(`/api/projects/${encodeURIComponent(name)}`, { method: 'PATCH', body }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(['project', name], updated);
+      void queryClient.invalidateQueries({ queryKey: ['project', name] });
+      void queryClient.invalidateQueries({ queryKey: ['projects'] });
+    },
+  });
+}
+
+function Section({ title, description, children }: { title: string; description?: ReactNode; children: ReactNode }) {
+  return (
+    <Panel>
+      <div className="border-b border-border px-4 py-2.5">
+        <h2 className="text-lg font-semibold text-strong">{title}</h2>
+        {description != null && <p className="mt-0.5 text-md text-muted">{description}</p>}
+      </div>
+      <div className="flex flex-col gap-3.5 px-4 py-3.5">{children}</div>
+    </Panel>
+  );
+}
+
+/** Parses a whole number in range; null when it isn't one. */
+function wholeNumber(text: string, min: number, max: number): number | null {
+  if (!/^\d+$/.test(text.trim())) return null;
+  const n = Number(text);
+  return n >= min && n <= max ? n : null;
+}
+
+function DisplayNameSection({ project }: { project: ProjectDetail }) {
+  const update = useUpdateProject(project.name);
+  const [value, setValue] = useState(project.displayName);
+  const [error, setError] = useState<string | null>(null);
+  const trimmed = value.trim();
+  const dirty = trimmed !== project.displayName;
+
+  function save(e: FormEvent): void {
+    e.preventDefault();
+    setError(null);
+    update.mutate({ displayName: trimmed }, { onSuccess: () => toast('Saved'), onError: (err) => setError(messageOf(err, FALLBACK)) });
+  }
+
+  return (
+    <Section title="Display name" description="The name shown in the dashboard. The database name never changes.">
+      <form onSubmit={save} className="flex flex-col gap-3.5">
+        <Field label="Display name" hint="1–60 characters." error={error}>
+          <Input value={value} maxLength={60} onChange={(e) => setValue(e.target.value)} />
+        </Field>
+        <Field label="Database name">
+          <Input mono readOnly value={project.dbName} />
+        </Field>
+        <div>
+          <Button type="submit" variant="primary" disabled={!dirty || trimmed === ''} loading={update.isPending}>
+            Save
+          </Button>
+        </div>
+      </form>
+    </Section>
+  );
+}
+
+function PasswordSection({ project }: { project: ProjectDetail }) {
+  const [open, setOpen] = useState(false);
+  // The new password lives here only while the dialog is open; closing drops it.
+  const [password, setPassword] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const reset = useMutation({
+    mutationFn: () => api<PasswordResponse>(`/api/projects/${encodeURIComponent(project.name)}/reset-password`, { method: 'POST' }),
+    onSuccess: (r) => setPassword(r.password),
+    onError: (e) => setError(messageOf(e, "Couldn't reset the password.")),
+  });
+
+  function close(): void {
+    setOpen(false);
+    setPassword(null);
+    setError(null);
+    reset.reset();
+  }
+
+  return (
+    <Section title="Password" description="Make a new password for this project’s user.">
+      <div>
+        <Button variant="secondary" onClick={() => setOpen(true)}>
+          Reset password
+        </Button>
+      </div>
+      <Dialog
+        open={open}
+        onClose={close}
+        dismissable={!reset.isPending}
+        title={password === null ? 'Reset password' : 'New password'}
+        widthClass={password === null ? 'max-w-[460px]' : 'max-w-[640px]'}
+        footer={
+          password === null ? (
+            <>
+              <Button variant="ghost" onClick={close} disabled={reset.isPending}>
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                loading={reset.isPending}
+                onClick={() => {
+                  setError(null);
+                  reset.mutate();
+                }}
+              >
+                Reset password
+              </Button>
+            </>
+          ) : (
+            <Button variant="primary" onClick={close}>
+              Done
+            </Button>
+          )
+        }
+      >
+        {password === null ? (
+          <>
+            <p>The old password stops working immediately. Update DATABASE_URL in every app that uses this project.</p>
+            {error !== null && (
+              <p role="alert" className="mt-3 text-md text-danger-soft">
+                {error}
+              </p>
+            )}
+          </>
+        ) : (
+          <ConnectionPanel info={project.connection} password={password} projectName={project.name} />
+        )}
+      </Dialog>
+    </Section>
+  );
+}
+
+function LimitsSection({ project }: { project: ProjectDetail }) {
+  const update = useUpdateProject(project.name);
+  const [limit, setLimit] = useState(String(project.connectionLimit));
+  const [timeout, setTimeoutText] = useState(String(project.editorTimeoutSeconds));
+  const [error, setError] = useState<string | null>(null);
+  const limitN = wholeNumber(limit, 1, 500);
+  const timeoutN = wholeNumber(timeout, 1, 600);
+  const dirty = limitN !== project.connectionLimit || timeoutN !== project.editorTimeoutSeconds;
+
+  function save(e: FormEvent): void {
+    e.preventDefault();
+    if (limitN === null || timeoutN === null) return;
+    setError(null);
+    update.mutate(
+      { connectionLimit: limitN, editorTimeoutSeconds: timeoutN },
+      { onSuccess: () => toast('Saved'), onError: (err) => setError(messageOf(err, FALLBACK)) },
+    );
+  }
+
+  return (
+    <Section title="Limits">
+      <form onSubmit={save} className="flex flex-col gap-3.5">
+        <div className="grid grid-cols-2 gap-3.5">
+          <Field label="Connection limit" hint="1–500 connections at once." error={limitN === null ? 'Enter a whole number from 1 to 500.' : undefined}>
+            <Input inputMode="numeric" value={limit} onChange={(e) => setLimit(e.target.value)} />
+          </Field>
+          <Field
+            label="Editor query timeout (seconds)"
+            hint="1–600 seconds."
+            error={timeoutN === null ? 'Enter a whole number from 1 to 600.' : undefined}
+          >
+            <Input inputMode="numeric" value={timeout} onChange={(e) => setTimeoutText(e.target.value)} />
+          </Field>
+        </div>
+        {error !== null && (
+          <p role="alert" className="text-md text-danger-soft">
+            {error}
+          </p>
+        )}
+        <div>
+          <Button type="submit" variant="primary" disabled={!dirty || limitN === null || timeoutN === null} loading={update.isPending}>
+            Save
+          </Button>
+        </div>
+      </form>
+    </Section>
+  );
+}
+
+function InternetSection({ project }: { project: ProjectDetail }) {
+  const update = useUpdateProject(project.name);
+  return (
+    <Section title="Internet access">
+      <Switch
+        label="Allow connections from the internet (TLS and password required)."
+        checked={update.isPending ? (update.variables?.internetAccess ?? project.internetAccess) : project.internetAccess}
+        disabled={update.isPending}
+        onChange={(checked) =>
+          update.mutate({ internetAccess: checked }, { onError: (e) => toast(messageOf(e, "Couldn't change internet access.")) })
+        }
+      />
+    </Section>
+  );
+}
+
+function BackupsSection({ project }: { project: ProjectDetail }) {
+  const toggle = useUpdateProject(project.name);
+  const save = useUpdateProject(project.name);
+  const [days, setDays] = useState(String(project.retentionDays));
+  const [error, setError] = useState<string | null>(null);
+  const daysN = wholeNumber(days, 1, 365);
+
+  function submit(e: FormEvent): void {
+    e.preventDefault();
+    if (daysN === null) return;
+    setError(null);
+    save.mutate({ retentionDays: daysN }, { onSuccess: () => toast('Saved'), onError: (err) => setError(messageOf(err, FALLBACK)) });
+  }
+
+  return (
+    <Section title="Backups" description="Stored now; backups themselves arrive in a later update.">
+      <Switch
+        label="Back up this project"
+        checked={toggle.isPending ? (toggle.variables?.backupsEnabled ?? project.backupsEnabled) : project.backupsEnabled}
+        disabled={toggle.isPending}
+        onChange={(checked) =>
+          toggle.mutate({ backupsEnabled: checked }, { onError: (e) => toast(messageOf(e, "Couldn't change backups.")) })
+        }
+      />
+      <form onSubmit={submit} className="flex flex-col gap-3.5">
+        <div className="max-w-[260px]">
+          <Field label="Retention (days)" hint="1–365 days." error={error ?? (daysN === null ? 'Enter a whole number from 1 to 365.' : undefined)}>
+            <Input inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} />
+          </Field>
+        </div>
+        <div>
+          <Button type="submit" variant="primary" disabled={daysN === null || daysN === project.retentionDays} loading={save.isPending}>
+            Save
+          </Button>
+        </div>
+      </form>
+    </Section>
+  );
+}
+
+function DangerSection({ project }: { project: ProjectDetail }) {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const remove = useMutation({
+    mutationFn: () =>
+      api<void>(`/api/projects/${encodeURIComponent(project.name)}`, { method: 'DELETE', body: { confirmName: typed } }),
+    onSuccess: async () => {
+      // Leave first: removing the queries under a mounted project page would refetch a project that is gone.
+      await navigate({ to: '/projects' });
+      queryClient.removeQueries({ queryKey: ['project', project.name] });
+      void queryClient.invalidateQueries({ queryKey: ['projects'] });
+      toast(`Deleted ${project.name}`);
+    },
+    onError: (e) => setError(messageOf(e, "Couldn't delete the project.")),
+  });
+
+  function close(): void {
+    setOpen(false);
+    setTyped('');
+    setError(null);
+  }
+
+  return (
+    <Panel className="border-danger/40">
+      <div className="border-b border-danger/40 px-4 py-2.5">
+        <h2 className="text-lg font-semibold text-danger-soft">Danger zone</h2>
+      </div>
+      <div className="flex items-center justify-between gap-6 px-4 py-3.5">
+        <p className="text-md text-muted">Delete this project’s database and user for good.</p>
+        <Button variant="danger" onClick={() => setOpen(true)}>
+          Delete project
+        </Button>
+      </div>
+      <Dialog
+        open={open}
+        onClose={close}
+        dismissable={!remove.isPending}
+        title="Delete project"
+        footer={
+          <>
+            <Button variant="ghost" onClick={close} disabled={remove.isPending}>
+              Cancel
+            </Button>
+            <Button variant="danger" disabled={typed !== project.name} loading={remove.isPending} onClick={() => remove.mutate()}>
+              Delete
+            </Button>
+          </>
+        }
+      >
+        <form
+          className="flex flex-col gap-3.5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (typed === project.name && !remove.isPending) remove.mutate();
+          }}
+        >
+          <p>
+            This permanently deletes the database <code className="font-mono text-code-key">{project.dbName}</code> and its user. There is
+            no backup yet.
+          </p>
+          <Field label={`Type ${project.name} to confirm`} error={error}>
+            <Input
+              data-autofocus
+              mono
+              autoComplete="off"
+              spellCheck={false}
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+            />
+          </Field>
+        </form>
+      </Dialog>
+    </Panel>
+  );
+}
+
+/** A project's settings: each section saves on its own. */
+export function ProjectSettingsPage() {
+  const { name } = useParams({ strict: false }) as { name: string };
+  const project = useProject(name).data;
+  if (!project) return null;
+  return (
+    <>
+      <PageHeader title="Settings" meta={project.displayName} />
+      <DisplayNameSection project={project} />
+      <PasswordSection project={project} />
+      <LimitsSection project={project} />
+      <InternetSection project={project} />
+      <BackupsSection project={project} />
+      <DangerSection project={project} />
+    </>
+  );
+}

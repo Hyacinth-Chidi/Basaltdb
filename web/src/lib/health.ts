@@ -1,3 +1,4 @@
+import type { ProjectHealth } from '@basalt/shared';
 import { NO_VALUE } from './format';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -8,6 +9,13 @@ export function isNew(createdAt: string, now: Date = new Date()): boolean {
 }
 
 /** "3 / 40"; "— / 40" while the current count is unknown. */
-export function formatConnections(current: number | null, limit: number): string {
+export function formatProjectConnections(current: number | null, limit: number): string {
   return `${current === null ? NO_VALUE : current} / ${limit}`;
+}
+
+const HEALTH_LABELS: Record<ProjectHealth, string> = { healthy: 'Healthy', warning: 'Warning', unreachable: 'Unreachable' };
+
+/** The word for a health state (screen readers, tooltips, the Overview pill). */
+export function healthLabel(health: ProjectHealth): string {
+  return HEALTH_LABELS[health];
 }

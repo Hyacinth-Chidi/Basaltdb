@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatConnections, isNew } from './health';
+import { formatProjectConnections, healthLabel, isNew } from './health';
 
 describe('isNew', () => {
   const now = new Date('2026-12-21T12:00:00Z');
@@ -12,7 +12,15 @@ describe('isNew', () => {
   });
 });
 
-describe('formatConnections', () => {
-  it('joins current and limit', () => expect(formatConnections(3, 40)).toBe('3 / 40'));
-  it('shows a dash for an unknown count', () => expect(formatConnections(null, 40)).toBe('— / 40'));
+describe('formatProjectConnections', () => {
+  it('joins current and limit', () => expect(formatProjectConnections(3, 40)).toBe('3 / 40'));
+  it('shows a dash for an unknown count', () => expect(formatProjectConnections(null, 40)).toBe('— / 40'));
+});
+
+describe('healthLabel', () => {
+  it('names each state', () => {
+    expect(healthLabel('healthy')).toBe('Healthy');
+    expect(healthLabel('warning')).toBe('Warning');
+    expect(healthLabel('unreachable')).toBe('Unreachable');
+  });
 });
