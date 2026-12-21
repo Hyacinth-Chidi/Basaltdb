@@ -60,3 +60,17 @@ export function initials(username: string | null): string {
   const letters = parts.length >= 2 ? `${parts[0]![0]}${parts[1]![0]}` : (parts[0] ?? '').slice(0, 2);
   return letters.toUpperCase();
 }
+
+/** Bytes in the unit that reads best, binary like `formatGb`: "7 MB", "142 MB", "1.1 GB". */
+export function formatBytes(bytes: number | null): string {
+  if (bytes === null) return NO_VALUE;
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let value = bytes;
+  let i = 0;
+  while (value >= 1024 && i < units.length - 1) {
+    value /= 1024;
+    i++;
+  }
+  const text = value >= 10 || i === 0 ? String(Math.round(value)) : value.toFixed(1).replace(/\.0$/, '');
+  return `${text} ${units[i]}`;
+}

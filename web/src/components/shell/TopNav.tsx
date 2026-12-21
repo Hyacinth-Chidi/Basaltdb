@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
 import { APP_NAME } from '../../brand';
+import { useOpenNewProject } from '../projects/NewProjectProvider';
 import { BrandMark, Button } from '../ui';
 import { AccountMenu } from './AccountMenu';
 
@@ -12,6 +13,7 @@ const LINKS = [
 
 /** The global pages' top bar (mockup 02 §2): brand, page links, New project and the account menu. */
 export function TopNav() {
+  const openNewProject = useOpenNewProject();
   return (
     <header className="h-[54px] shrink-0 border-b border-border bg-topnav">
       <div className="mx-auto flex h-full w-full max-w-[1280px] items-center gap-[26px] px-6">
@@ -31,7 +33,7 @@ export function TopNav() {
           ))}
         </nav>
         <div className="ml-auto flex items-center gap-2.5">
-          <Button variant="primary" disabled title="Arrives in the next update">
+          <Button variant="primary" onClick={openNewProject}>
             <Plus aria-hidden="true" />
             New project
           </Button>

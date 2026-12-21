@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatConnections, formatGb, formatPercent, formatUptime, initials, plural, usageRatio } from './format';
+import { formatBytes, formatConnections, formatGb, formatPercent, formatUptime, initials, plural, usageRatio } from './format';
 
 const GIB = 1024 ** 3;
 
@@ -106,5 +106,15 @@ describe('initials', () => {
   it('is empty for no name', () => {
     expect(initials(null)).toBe('');
     expect(initials('')).toBe('');
+  });
+});
+
+describe('formatBytes', () => {
+  it('picks the unit', () => {
+    expect(formatBytes(null)).toBe('—');
+    expect(formatBytes(512)).toBe('512 B');
+    expect(formatBytes(7 * 1024 ** 2)).toBe('7 MB');
+    expect(formatBytes(142 * 1024 ** 2)).toBe('142 MB');
+    expect(formatBytes(1.1 * 1024 ** 3)).toBe('1.1 GB');
   });
 });

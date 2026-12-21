@@ -111,7 +111,7 @@ test.describe.serial('M1: first-run setup and login', () => {
       test.setTimeout(90_000); // loginWithTotp may wait for a fresh 30 s TOTP step
       await loginWithTotp(page, { username: USERNAME, password: PW, secret });
       await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible();
-      await expect(page.getByText('No projects yet')).toBeVisible();
+      await expect(page.getByText('Create your first project')).toBeVisible();
       await expect(page.getByText('Postgres servers', { exact: true })).toBeVisible();
       await expect(page.getByText('2 Postgres servers · 2 online')).toBeVisible();
       await shot(page, 'projects');
