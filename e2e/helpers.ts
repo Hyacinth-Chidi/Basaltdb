@@ -36,13 +36,3 @@ export async function loginWithTotp(
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page).toHaveURL(/\/projects$/);
 }
-
-/** Logs out through the API (the browser context's cookies are shared), then checks the gate sends us to /login. */
-export async function logout(page: Page): Promise<void> {
-  const session = await page.request.get('/api/auth/session');
-  const { csrfToken } = (await session.json()) as { csrfToken: string };
-  const res = await page.request.post('/api/auth/logout', { headers: { 'x-csrf-token': csrfToken } });
-  expect(res.status()).toBe(204);
-  await page.goto('/');
-  await expect(page).toHaveURL(/\/login$/);
-}

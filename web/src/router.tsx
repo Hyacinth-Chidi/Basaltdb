@@ -14,8 +14,12 @@ import { ApiError } from './api/client';
 import { sessionQuery } from './api/queries';
 import { resolveGate } from './auth/gate';
 import { APP_NAME } from './brand';
-import { Button, EmptyState, PageHeader, Toaster } from './components/ui';
+import { GlobalLayout } from './components/shell/GlobalLayout';
+import { Button, EmptyState, Toaster } from './components/ui';
 import { LoginPage } from './pages/LoginPage';
+import { ProjectsPage } from './pages/ProjectsPage';
+import { ServerHealthPage } from './pages/ServerHealthPage';
+import { SettingsPage } from './pages/SettingsPage';
 import { SetupPage } from './pages/SetupPage';
 
 export const queryClient = new QueryClient({
@@ -49,15 +53,6 @@ function RootLayout() {
       <Outlet />
       <Toaster />
     </>
-  );
-}
-
-// Placeholder: the real pages arrive in Task 13.
-function PagePlaceholder({ title }: { title: string }) {
-  return (
-    <main className="mx-auto w-full max-w-[1280px] px-6 py-[22px]">
-      <PageHeader title={title} meta="This page arrives in the next update." />
-    </main>
   );
 }
 
@@ -110,29 +105,33 @@ const loginRoute = createRoute({
   path: '/login',
   component: LoginPage,
 });
-const projectsRoute = createRoute({
+// The signed-in global pages share the top nav (a pathless layout route).
+const globalLayoutRoute = createRoute({
   getParentRoute: () => rootRoute,
+  id: 'global',
+  component: GlobalLayout,
+});
+const projectsRoute = createRoute({
+  getParentRoute: () => globalLayoutRoute,
   path: '/projects',
-  component: () => <PagePlaceholder title="Projects" />,
+  component: ProjectsPage,
 });
 const serverHealthRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => globalLayoutRoute,
   path: '/server-health',
-  component: () => <PagePlaceholder title="Server health" />,
+  component: ServerHealthPage,
 });
 const settingsRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => globalLayoutRoute,
   path: '/settings',
-  component: () => <PagePlaceholder title="Settings" />,
+  component: SettingsPage,
 });
 
 const routeTree = rootRoute.addChildren([
   indexRoute,
   setupRoute,
   loginRoute,
-  projectsRoute,
-  serverHealthRoute,
-  settingsRoute,
+  globalLayoutRoute.addChildren([projectsRoute, serverHealthRoute, settingsRoute]),
 ]);
 
 export const router = createRouter({

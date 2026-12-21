@@ -2,6 +2,7 @@ export { Badge } from './Badge';
 export { BrandMark } from './BrandMark';
 export { Button, type ButtonProps, type ButtonVariant } from './Button';
 export { Checkbox } from './Checkbox';
+export { CodeBlock } from './CodeBlock';
 export { CopyButton } from './CopyButton';
 export { EmptyState } from './EmptyState';
 export { Field } from './Field';

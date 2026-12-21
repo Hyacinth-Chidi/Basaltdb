@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import { SETUP_TOKEN, loginWithTotp, logout, nextTotpCode } from './helpers';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { SETUP_TOKEN, loginWithTotp, nextTotpCode } from './helpers';
 
 const USERNAME = 'owner';
 const PW = 'correct horse battery staple';
@@ -57,13 +57,78 @@ test.describe.serial('M1: first-run setup and login', () => {
     await expect(page.getByText('Wrong username, password or code.')).toBeVisible();
 
     await loginWithTotp(page, { username: USERNAME, password: PW, secret });
-    // Task 13 adds the user menu; until then log out through the API.
-    await logout(page);
+    await page.getByRole('button', { name: /account menu/i }).click();
+    await page.getByRole('menuitem', { name: 'Log out' }).click();
+    await expect(page).toHaveURL(/\/login$/);
 
     await page.getByLabel('Username').fill(USERNAME);
     await page.getByLabel('Password').fill(PW);
     await page.getByLabel('Code').fill(codes[0]!);
     await page.getByRole('button', { name: 'Sign in' }).click();
     await expect(page).toHaveURL(/\/projects$/);
+  });
+
+  // One signed-in page for the whole group: every TOTP login can wait up to 30 s for a fresh step,
+  // so the group logs in once and its tests run in order against the same page (ruling R17).
+  test.describe('signed-in pages', () => {
+    let context: BrowserContext;
+    let page: Page;
+    const others: BrowserContext[] = [];
+
+    test.beforeAll(async ({ browser }) => {
+      context = await browser.newContext();
+      page = await context.newPage();
+    });
+
+    test.afterAll(async () => {
+      for (const other of others) await other.close();
+      await context.close();
+    });
+
+    test('shows the Projects empty state and server strip', async () => {
+      test.setTimeout(90_000); // loginWithTotp may wait for a fresh 30 s TOTP step
+      await loginWithTotp(page, { username: USERNAME, password: PW, secret });
+      await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible();
+      await expect(page.getByText('No projects yet')).toBeVisible();
+      await expect(page.getByText('Postgres servers', { exact: true })).toBeVisible();
+      await expect(page.getByText('2 Postgres servers · 2 online')).toBeVisible();
+    });
+
+    test('lists both dev servers as online on Server health', async () => {
+      await page.getByRole('link', { name: 'Server health' }).click();
+      await expect(page.getByRole('heading', { name: 'Server health' })).toBeVisible();
+      await expect(page.getByRole('row', { name: /basalt-pg17.*Postgres 17.*Online/ })).toBeVisible();
+      await expect(page.getByRole('row', { name: /basalt-pg18.*Postgres 18.*primary.*Online/ })).toBeVisible();
+    });
+
+    test('logs out other sessions from Settings', async ({ browser }) => {
+      test.setTimeout(90_000); // the second login may wait for a fresh 30 s TOTP step
+      await page.getByRole('link', { name: 'Settings' }).click();
+      await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+      await expect(page.getByText('BASALT_PG_VERSIONS=17,18,19')).toBeVisible();
+
+      // Earlier tests left sessions behind (setup's, the recovery-code login's): clear them first,
+      // so the count below is exactly the one session this test opens.
+      await page.getByRole('button', { name: 'Log out other sessions' }).click();
+      const cleared = page.getByText(/^Logged out \d+ other sessions?$/);
+      await expect(cleared).toBeVisible();
+      await expect(cleared).toBeHidden(); // so it can't be mistaken for the toast checked below
+
+      const other = await browser.newContext();
+      others.push(other);
+      const p2 = await other.newPage();
+      await loginWithTotp(p2, { username: USERNAME, password: PW, secret });
+
+      await page.getByRole('button', { name: 'Log out other sessions' }).click();
+      await expect(page.getByText('Logged out 1 other session', { exact: true })).toBeVisible();
+      await p2.reload();
+      await expect(p2).toHaveURL(/\/login$/);
+    });
+
+    test('logs out from the avatar menu', async () => {
+      await page.getByRole('button', { name: /account menu/i }).click();
+      await page.getByRole('menuitem', { name: 'Log out' }).click();
+      await expect(page).toHaveURL(/\/login$/);
+    });
   });
 });

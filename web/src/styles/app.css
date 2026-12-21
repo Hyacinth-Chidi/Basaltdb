@@ -29,6 +29,7 @@
   --color-raise: #171a20;        /* hover on panels, toasts */
   --color-off: #4b5363;          /* "turned off" status */
   --color-topnav: #0d0f13;
+  --color-avatar: #10b981;       /* the account avatar in the top nav */
   --color-code: #08090c;
   --color-code-text: #cfd5df;
   --color-code-key: #7ee2b8;
