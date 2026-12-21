@@ -35,6 +35,23 @@ describe('auth primitives', () => {
     expect((await verifyTotp(secret, now, (r as { timeStep: number }).timeStep, t)).ok).toBe(false); // replay
     expect((await verifyTotp(secret, '12345', null, t)).ok).toBe(false);
   });
+  it('accepts the next step (phone clock fast), rejects two steps ahead, and still rejects replays', async () => {
+    const secret = newTotpSecret(); const t = 1_800_000_000;
+    const next = await generate({ secret, epoch: t + 30 }); const far = await generate({ secret, epoch: t + 60 });
+    const r = await verifyTotp(secret, next, null, t);
+    expect(r.ok).toBe(true);
+    expect((await verifyTotp(secret, far, null, t)).ok).toBe(false);
+    expect((await verifyTotp(secret, next, (r as { timeStep: number }).timeStep, t)).ok).toBe(false);
+  });
+  it('returns not-ok (does not throw) when the stored last step is ahead of the clock', async () => {
+    const secret = newTotpSecret(); const t = 1_800_000_000;
+    const code = await generate({ secret, epoch: t });
+    const ahead = Math.floor(t / 30) + 5;
+    expect(await verifyTotp(secret, code, ahead, t)).toEqual({ ok: false });
+  });
+  it('still throws on a corrupt secret instead of masking it', async () => {
+    await expect(verifyTotp('', '123456', null, 1_800_000_000)).rejects.toThrow();
+  });
   it('builds an otpauth URI with the issuer', () => expect(totpUri(newTotpSecret(), 'owner')).toMatch(/^otpauth:\/\/totp\/.*issuer=Basalt/));
   it('makes 10 unique well-formed recovery codes', () => { const c = generateRecoveryCodes(); expect(c).toHaveLength(10); expect(new Set(c).size).toBe(10); c.forEach(x => expect(x).toMatch(/^[a-hjkmnp-z2-9]{5}-[a-hjkmnp-z2-9]{5}$/)); });
   it('normalizes typed codes', () => { expect(normalizeRecoveryCode(' ABCDE FGHJK ')).toBe('abcde-fghjk'); expect(hashRecoveryCode('ABCDEFGHJK')).toBe(hashRecoveryCode('abcde-fghjk')); });

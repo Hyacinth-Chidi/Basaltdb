@@ -63,6 +63,31 @@ describe('login', () => {
     expect((await login(code)).json().error).toBe('invalid_credentials');
   });
 
+  it('accepts a code from the next step (phone clock slightly fast)', async () => {
+    const code = await generate({ secret, epoch: Math.floor(t.clock.now() / 1000) + 60 }); // one step past the next fresh step
+    t.clock.advance(30_000);
+    expect((await login(code, '9.9.9.8')).statusCode).toBe(200);
+  });
+
+  it('rejects a code two steps ahead', async () => {
+    const code = await generate({ secret, epoch: Math.floor(t.clock.now() / 1000) + 90 });
+    t.clock.advance(30_000);
+    expect((await login(code, '9.9.9.7')).json().error).toBe('invalid_credentials');
+  });
+
+  it('answers 401, not 500, when the stored last step is ahead of the server clock (clock stepped back)', async () => {
+    const before = (await t.deps.meta.query('select totp_last_step from admin_user where id = 1')).rows[0].totp_last_step;
+    const code = await freshCode(t, secret);
+    await t.deps.meta.query('update admin_user set totp_last_step = $1 where id = 1', [Math.floor(t.clock.now() / 30_000) + 5]);
+    try {
+      const r = await login(code, '9.9.9.6');
+      expect(r.statusCode).toBe(401);
+      expect(r.json()).toEqual(GENERIC);
+    } finally {
+      await t.deps.meta.query('update admin_user set totp_last_step = $1 where id = 1', [before]);
+    }
+  });
+
   it('gives one generic error for every wrong part', async () => {
     const good = await freshCode(t, secret);
     for (const r of [

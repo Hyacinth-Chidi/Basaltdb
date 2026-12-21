@@ -10,9 +10,8 @@ const currentStep = (): number => Math.floor(Date.now() / 1000 / STEP_SECONDS);
 // The server refuses a TOTP code whose 30 s step was already used, so remember the last step we spent.
 let lastUsedStep = -1;
 
-// The server accepts the current or previous step only, never a future one. If the server's clock lags
-// ours even slightly, a code made in the first instant of a new step is a "future" code to it, so
-// wait until we are this many seconds into the step before generating.
+// The server accepts the previous, current or next step (±30 s). The margin is no longer needed for a lagging
+// server clock, but it is harmless: wait until we are this many seconds into the step before generating.
 const STEP_MARGIN_SECONDS = 3;
 const secondsIntoStep = (): number => (Date.now() / 1000) % STEP_SECONDS;
 
