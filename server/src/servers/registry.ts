@@ -54,6 +54,7 @@ export class ServerRegistry {
 
   private async probeRow(row: ServerRow): Promise<ServerView> {
     const base = {
+      projectCount: 0, publishedPort: null,
       id: row.id, name: row.name, kind: row.kind, majorVersion: row.major_version, isPrimary: row.is_primary,
       host: row.host, port: row.port,
     };

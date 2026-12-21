@@ -10,6 +10,7 @@ import type { SessionStore } from '../auth/sessions.js';
 import type { LoginThrottle } from '../auth/throttle.js';
 import type { Config } from '../config.js';
 import { safeEqual } from '../crypto/tokens.js';
+import { AppError } from '../errors.js';
 import { registerAuthRoutes } from './auth-routes.js';
 import { SESSION_COOKIE, isSameOrigin } from './security.js';
 import { registerServerRoutes } from './server-routes.js';
@@ -102,6 +103,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
 
   app.setErrorHandler((err: Error & { statusCode?: number }, req, reply) => {
+    if (err instanceof AppError) {
+      return reply.code(err.status).send({ error: err.code, message: err.message });
+    }
     if (err instanceof ZodError) {
       return reply.code(400).send({ error: 'invalid_input', message: err.issues[0]?.message ?? 'Invalid input' });
     }

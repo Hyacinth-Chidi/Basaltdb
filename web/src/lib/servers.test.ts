@@ -6,6 +6,7 @@ function server(name: string, status: ServerStatus, kind: ServerView['kind'] = '
   return {
     id: 1, name, kind, majorVersion, isPrimary: false, host: name, port: 5432, status, statusDetail: null,
     versionString: null, uptimeSeconds: null, connections: null, maxConnections: null, sharedBuffers: null, lastCheckedAt: null,
+    projectCount: 0, publishedPort: null,
   };
 }
 

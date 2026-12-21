@@ -5,6 +5,7 @@ export interface Config {
   httpPort: number; publicOrigin: string; cookieSecure: boolean; trustProxy: boolean;
   secretKey: Buffer; setupToken: string; pgAdminUser: string; pgAdminPassword: string;
   pgVersions: number[]; pgPrimaryVersion: number; pgEndpoints: Record<number, PgEndpoint>;
+  pgPublishedPorts: Record<number, number>; hbaDir: string | null; netSubnet: string | null; netGateway: string | null;
   metaDatabase: string; staticDir: string | null; diskPath: string; procRoot: string;
 }
 
@@ -114,9 +115,33 @@ export function loadConfig(
     pgEndpoints[m] = { host: v.slice(0, i), port: port(name, v.slice(i + 1), 'port') };
   }
 
+  const pgPublishedPorts: Record<number, number> = {};
+  for (const m of pgVersions) {
+    const name = `BASALT_PG_PORT_${m}`;
+    const v = optional(name);
+    pgPublishedPorts[m] = v === undefined ? 5400 + m : port(name, v, 'value');
+  }
+
+  const ipv4 = (v: string): boolean => {
+    const parts = v.split('.');
+    return parts.length === 4 && parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255);
+  };
+  const netSubnet = optional('BASALT_NET_SUBNET') ?? null;
+  if (netSubnet !== null) {
+    const [addr = '', bits = '', ...rest] = netSubnet.split('/');
+    if (rest.length > 0 || !ipv4(addr) || !/^\d{1,2}$/.test(bits) || Number(bits) > 32) {
+      throw new ConfigError('BASALT_NET_SUBNET must be an IPv4 CIDR such as 172.30.0.0/24');
+    }
+  }
+  const netGateway = optional('BASALT_NET_GATEWAY') ?? null;
+  if (netGateway !== null && !ipv4(netGateway)) {
+    throw new ConfigError('BASALT_NET_GATEWAY must be an IPv4 address such as 172.30.0.1');
+  }
+
   return {
     httpPort, publicOrigin, cookieSecure, trustProxy, secretKey, setupToken,
     pgAdminUser, pgAdminPassword, pgVersions, pgPrimaryVersion, pgEndpoints,
+    pgPublishedPorts, hbaDir: optional('BASALT_HBA_DIR') ?? null, netSubnet, netGateway,
     metaDatabase: optional('BASALT_META_DB') ?? 'basalt',
     staticDir: optional('BASALT_STATIC_DIR') ?? null,
     diskPath: optional('BASALT_DISK_PATH') ?? '/',

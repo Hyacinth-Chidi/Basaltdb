@@ -17,7 +17,8 @@ export function testConfig(pgc: TestPg, overrides: Partial<Config> = {}): Config
     httpPort: 0, publicOrigin: 'https://db.test', cookieSecure: true, trustProxy: false,
     secretKey: TEST_KEY, setupToken: 't'.repeat(32),
     pgAdminUser: pgc.user, pgAdminPassword: pgc.password,
-    pgVersions: [18], pgPrimaryVersion: 18, pgEndpoints: { 18: pgc.endpoint },
+    pgVersions: [18], pgPrimaryVersion: 18, pgEndpoints: { 18: pgc.endpoint }, pgPublishedPorts: { 18: 5418 },
+    hbaDir: null, netSubnet: null, netGateway: null,
     metaDatabase: 'basalt', staticDir: null, diskPath: '/', procRoot: '/proc',
     ...overrides,
   };

@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, it } from 'vitest';
+import { AppError } from '../src/errors.js';
 import { requireAdmin } from '../src/http/security.js';
 import { makeTestApp } from './helpers/app.js';
 
@@ -15,6 +16,7 @@ beforeAll(async () => {
   writeFileSync(join(staticDir, 'index.html'), '<!doctype html><title>Basalt</title>');
   [t, spa] = await Promise.all([makeTestApp(), makeTestApp({ staticDir })]);
   t.app.post('/api/_t', { preHandler: requireAdmin }, async () => ({ ok: true }));
+  t.app.get('/api/_apperr', async () => { throw new AppError(409, 'name_taken', 'x'); });
   await t.app.ready();
   await spa.app.ready();
 }, 180_000);
@@ -79,4 +81,10 @@ it('marks every /api response no-store, but not static assets', async () => {
   const page = await spa.app.inject({ method: 'GET', url: '/index.html' });
   expect(page.statusCode).toBe(200);
   expect(page.headers['cache-control']).not.toBe('no-store');
+});
+
+it('maps a thrown AppError to its status and JSON body', async () => {
+  const r = await t.app.inject({ method: 'GET', url: '/api/_apperr' });
+  expect(r.statusCode).toBe(409);
+  expect(r.json()).toEqual({ error: 'name_taken', message: 'x' });
 });

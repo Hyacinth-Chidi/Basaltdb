@@ -19,10 +19,10 @@ it('creates the meta database idempotently', async () => {
 it('applies migrations once, even when run concurrently', async () => {
   const pool = createPool(pg.endpoint, pg.user, pg.password, 'basalt');
   const [a, b] = await Promise.all([runMigrations(pool, MIGRATIONS_DIR), runMigrations(pool, MIGRATIONS_DIR)]);
-  expect([...a, ...b]).toEqual(['001_init.sql']);
+  expect([...a, ...b]).toEqual(['001_init.sql', '002_projects.sql']);
   expect(await runMigrations(pool, MIGRATIONS_DIR)).toEqual([]);
   const t = await pool.query("select table_name from information_schema.tables where table_schema='public' order by 1");
-  expect(t.rows.map(r => r.table_name)).toEqual(['admin_user','audit_log','basalt_migration','recovery_code','server','session','setting']);
+  expect(t.rows.map(r => r.table_name)).toEqual(['admin_user','audit_log','basalt_migration','project','recovery_code','server','session','setting']);
   await pool.end();
 });
 
@@ -54,4 +54,21 @@ it('survives an idle client being terminated (pool error does not crash the proc
     warn.mockRestore();
     await pool.end(); await admin.end();
   }
+});
+
+it('migration 002 creates project with the spec defaults', async () => {
+  const pool = createPool(pg.endpoint, pg.user, pg.password, 'basalt');
+  const s = await pool.query("insert into server (name, kind, major_version, host, port) values ('pg-t', 'managed', 18, 'h', 5432) returning id");
+  const r = await pool.query(
+    "insert into project (name, display_name, server_id, db_name, role_name) values ('p1', 'P1', $1, 'p1', 'p1') returning *", [s.rows[0].id]);
+  expect(r.rows[0]).toMatchObject({
+    internet_access: false, backups_enabled: true, retention_days: 14, connection_limit: 40,
+    editor_timeout_seconds: 60, source: 'created', status: 'creating', password_enc: null,
+  });
+  await expect(pool.query(
+    "insert into project (name, display_name, server_id, db_name, role_name) values ('p2', 'P2', $1, 'p1', 'p2')", [s.rows[0].id])).rejects.toThrow(/unique/);
+  const c = await pool.query(
+    "select table_name, column_name from information_schema.columns where column_name in ('hmac','totp_pending_enc','totp_pending_at') order by 2");
+  expect(c.rows.map(x => `${x.table_name}.${x.column_name}`)).toEqual(['recovery_code.hmac', 'admin_user.totp_pending_at', 'admin_user.totp_pending_enc']);
+  await pool.end();
 });

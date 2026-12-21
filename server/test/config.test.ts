@@ -46,4 +46,27 @@ describe('loadConfig', () => {
   it('allows an http origin when cookies are not secure', () => {
     expect(loadConfig({ ...base, BASALT_PUBLIC_ORIGIN: 'http://localhost:5173', BASALT_COOKIE_SECURE: 'false' }).cookieSecure).toBe(false);
   });
+  it('defaults published ports to 5400 + major for each enabled version', () => {
+    expect(loadConfig({ ...base, BASALT_PG_VERSIONS: '17,18' }).pgPublishedPorts).toEqual({ 17: 5417, 18: 5418 });
+  });
+  it('reads BASALT_PG_PORT_<major> overrides and rejects a non-port', () => {
+    expect(loadConfig({ ...base, BASALT_PG_VERSIONS: '18', BASALT_PG_PORT_18: '6543' }).pgPublishedPorts).toEqual({ 18: 6543 });
+    expect(() => loadConfig({ ...base, BASALT_PG_VERSIONS: '18', BASALT_PG_PORT_18: '70000' })).toThrow(/BASALT_PG_PORT_18/);
+  });
+  it('leaves hbaDir, netSubnet and netGateway null when unset', () => {
+    const c = loadConfig(base);
+    expect(c.hbaDir).toBeNull();
+    expect(c.netSubnet).toBeNull();
+    expect(c.netGateway).toBeNull();
+  });
+  it('reads hbaDir, netSubnet and netGateway', () => {
+    const c = loadConfig({ ...base, BASALT_HBA_DIR: '/hba', BASALT_NET_SUBNET: '172.30.0.0/24', BASALT_NET_GATEWAY: '172.30.0.1' });
+    expect([c.hbaDir, c.netSubnet, c.netGateway]).toEqual(['/hba', '172.30.0.0/24', '172.30.0.1']);
+  });
+  it.each(['10.0.0.0', '10.0.0.0/33', '300.0.0.0/8', 'fe80::/64'])('rejects BASALT_NET_SUBNET %s', (v) => {
+    expect(() => loadConfig({ ...base, BASALT_NET_SUBNET: v })).toThrow(/BASALT_NET_SUBNET/);
+  });
+  it.each(['172.30.0', '172.30.0.256', '::1', 'host'])('rejects BASALT_NET_GATEWAY %s', (v) => {
+    expect(() => loadConfig({ ...base, BASALT_NET_GATEWAY: v })).toThrow(/BASALT_NET_GATEWAY/);
+  });
 });
