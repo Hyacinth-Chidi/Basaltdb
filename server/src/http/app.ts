@@ -10,10 +10,14 @@ import type { SessionStore } from '../auth/sessions.js';
 import type { LoginThrottle } from '../auth/throttle.js';
 import type { Config } from '../config.js';
 import { safeEqual } from '../crypto/tokens.js';
+import { registerAuthRoutes } from './auth-routes.js';
 import { SESSION_COOKIE, isSameOrigin } from './security.js';
+import { registerSetupRoutes } from './setup-routes.js';
 
 export interface ServerSource { probeAll(): Promise<ServerView[]> }
 export interface VpsSource { latest(): VpsStats }
+/** AppDeps with the defaults resolved once, handed to route modules. */
+export type RouteDeps = AppDeps & { clock: () => number };
 export interface AppDeps {
   config: Config; meta: pg.Pool; admins: AdminRepo; sessions: SessionStore; throttle: LoginThrottle;
   servers: ServerSource; vps: VpsSource;
@@ -43,6 +47,7 @@ const isApiPath = (url: string): boolean => /^\/api(?:[/?]|$)/.test(url);
 
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const { config } = deps;
+  const routeDeps: RouteDeps = { ...deps, clock: deps.clock ?? Date.now };
   const app = Fastify({ trustProxy: config.trustProxy, logger: deps.logger ?? true });
 
   await app.register(fastifyHelmet, {
@@ -71,6 +76,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
 
   app.get('/api/healthz', async () => ({ ok: true }));
+  registerAuthRoutes(app, routeDeps);
+  registerSetupRoutes(app, routeDeps);
 
   if (config.staticDir) {
     await app.register(fastifyStatic, { root: config.staticDir });

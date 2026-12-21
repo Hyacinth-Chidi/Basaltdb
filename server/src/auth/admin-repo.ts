@@ -85,6 +85,11 @@ export class AdminRepo {
     }
   }
 
+  async hasRecoveryCodes(): Promise<boolean> {
+    const r = await this.pool.query('select 1 from recovery_code limit 1');
+    return (r.rowCount ?? 0) > 0;
+  }
+
   async completeSetup(): Promise<void> {
     await this.pool.query('update admin_user set setup_completed_at = now() where id = 1 and setup_completed_at is null');
   }

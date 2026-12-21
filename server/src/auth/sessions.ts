@@ -91,4 +91,9 @@ export class SessionStore {
     const r = await this.pool.query('delete from session where id_hash <> $1', [sha256Hex(token)]);
     return r.rowCount ?? 0;
   }
+
+  async revokeAll(): Promise<number> {
+    const r = await this.pool.query('delete from session');
+    return r.rowCount ?? 0;
+  }
 }

@@ -23,6 +23,13 @@ export function testConfig(pgc: TestPg, overrides: Partial<Config> = {}): Config
   };
 }
 
+/** The `basalt_session=<token>` pair from a response's set-cookie, ready for a request `cookie` header. */
+export function cookieFrom(res: { cookies: Array<{ name: string; value: string }> }): string {
+  const c = res.cookies.find((x) => x.name === 'basalt_session');
+  if (!c) throw new Error('no basalt_session cookie in response');
+  return `${c.name}=${c.value}`;
+}
+
 export interface TestClock { now(): number; advance(ms: number): void }
 
 export interface TestApp {
@@ -38,8 +45,9 @@ export async function makeTestApp(opts: { staticDir?: string; trustProxy?: boole
     pool = createPool(container.endpoint, container.user, container.password, 'basalt');
     await runMigrations(pool, MIGRATIONS_DIR);
     const config = testConfig(container, { staticDir: opts.staticDir ?? null, trustProxy: opts.trustProxy ?? false });
-    let offset = 0;
-    const clock: TestClock = { now: () => Date.now() + offset, advance: (ms) => { offset += ms; } };
+    // Frozen: a ticking clock could cross a 30 s TOTP boundary between code generation and verification.
+    let t = Date.now();
+    const clock: TestClock = { now: () => t, advance: (ms) => { t += ms; } };
     const deps: AppDeps = {
       config, meta: pool, admins: new AdminRepo(pool, config.secretKey), sessions: new SessionStore(pool),
       throttle: new LoginThrottle(),
