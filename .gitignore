@@ -1,7 +1,8 @@
 node_modules/
 dist/
 .superpowers/
-deploy/.env
+deploy/.env*
+!deploy/.env.example
 server/.env.dev
 test-results/
 playwright-report/

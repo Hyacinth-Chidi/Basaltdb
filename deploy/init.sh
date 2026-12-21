@@ -8,29 +8,49 @@ if [ ! -f .env ]; then
   echo "Created .env from .env.example"
 fi
 
-# fill_secret NAME COMMAND...: sets NAME=<output of COMMAND> only if NAME is currently empty or missing.
+tmp=""
+trap 'if [ -n "$tmp" ]; then rm -f "$tmp"; fi' EXIT
+
+# line_numbers NAME: line numbers of every `NAME=` line in .env.
+line_numbers() { grep -nE "^${1}=" .env | cut -d: -f1 || true; }
+
+# A managed key that appears twice is ambiguous (which one is real?), so refuse before changing anything.
+check_unique() {
+  local name="$1" lines
+  lines="$(line_numbers "$name" | tr '\n' ' ')"
+  if [ "$(printf '%s' "$lines" | wc -w)" -gt 1 ]; then
+    echo "ERROR: ${name} appears more than once in .env (lines: ${lines% }). Remove the extra line(s) and run again; nothing was changed." >&2
+    exit 1
+  fi
+}
+
+# fill_secret NAME COMMAND...: sets NAME=<output of COMMAND> only if NAME is missing or empty (NAME=, NAME="" or NAME='').
+# Any other value is left untouched; only that one line is rewritten.
 fill_secret() {
   local name="$1"; shift
-  local current
-  current="$(grep -E "^${name}=" .env | head -n1 | cut -d= -f2- || true)"
-  if [ -n "$current" ]; then
-    return 0
+  local lineno current value
+  lineno="$(line_numbers "$name")"
+  if [ -n "$lineno" ]; then
+    current="$(sed -n "${lineno}p" .env | cut -d= -f2- | tr -d '\r')"
+    case "$current" in
+      ''|'""'|"''") ;;
+      *) return 0 ;;
+    esac
   fi
-  local value
   value="$("$@")"
-  local tmp
   tmp="$(mktemp .env.XXXXXX)"
-  if grep -qE "^${name}=" .env; then
-    while IFS= read -r line || [ -n "$line" ]; do
-      if [[ "$line" == "${name}="* ]]; then printf '%s=%s\n' "$name" "$value"; else printf '%s\n' "$line"; fi
-    done < .env > "$tmp"
+  if [ -n "$lineno" ]; then
+    awk -v n="$lineno" -v line="${name}=${value}" 'NR == n { print line; next } { print }' .env > "$tmp"
   else
     cat .env > "$tmp"
     printf '%s=%s\n' "$name" "$value" >> "$tmp"
   fi
   mv "$tmp" .env
+  tmp=""
   echo "Generated ${name}"
 }
+
+for key in BASALT_SECRET_KEY BASALT_PG_ADMIN_PASSWORD BASALT_SETUP_TOKEN; do check_unique "$key"; done
 
 fill_secret BASALT_SECRET_KEY openssl rand -base64 32
 fill_secret BASALT_PG_ADMIN_PASSWORD openssl rand -hex 24
