@@ -6,6 +6,7 @@ import { HbaNotReadyError, type HbaStore } from './store.js';
 export interface HbaLogger {
   info(msg: string): void;
   warn(msg: string): void;
+  error(msg: string): void;
 }
 
 type InternetProject = { dbName: string; roleName: string };
@@ -54,15 +55,24 @@ export class HbaManager {
     return this.serialised(major, async () => {
       const content = this.render(await this.list(major));
       const prev = await store.read(major);
-      await store.write(major, content);
       const pool = this.pools.get(major);
-      const { rows } = await pool.query<{ file_name: string; line_number: number; error: string }>(
-        'select file_name, line_number, error from pg_hba_file_rules where error is not null',
-      );
-      if (rows.length > 0) {
-        await store.write(major, prev ?? renderInternetRules([]));
-        const first = rows[0]!;
-        throw new AppError(500, 'hba_failed', `Postgres ${major} rejected the generated access rules: ${first.error}`);
+      try {
+        await store.write(major, content);
+        const { rows } = await pool.query<{ file_name: string; line_number: number; error: string }>(
+          'select file_name, line_number, error from pg_hba_file_rules where error is not null',
+        );
+        if (rows.length > 0) {
+          throw new AppError(500, 'hba_failed', `Postgres ${major} rejected the generated access rules: ${rows[0]!.error}`);
+        }
+      } catch (e) {
+        // An unvalidated file must not stay on the volume: a malformed pg_hba stops Postgres from restarting.
+        await store.write(major, prev ?? renderInternetRules([])).catch((restoreErr: unknown) => {
+          this.logger.error(
+            `Could not restore the previous pg_hba internet rules for Postgres ${major} (basalt/internet.conf); ` +
+            `the file may be invalid and must be fixed by hand: ${restoreErr instanceof Error ? restoreErr.message : String(restoreErr)}`,
+          );
+        });
+        throw e;
       }
       await pool.query('select pg_reload_conf()');
     });

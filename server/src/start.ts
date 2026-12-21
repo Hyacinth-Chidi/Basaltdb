@@ -19,6 +19,7 @@ const MIGRATIONS_DIR = fileURLToPath(new URL('./db/migrations', import.meta.url)
 const stderrLogger = {
   info: (msg: string) => void process.stderr.write(`${msg}\n`),
   warn: (msg: string) => void process.stderr.write(`warn: ${msg}\n`),
+  error: (msg: string) => void process.stderr.write(`error: ${msg}\n`),
 };
 
 export interface RunningServer { app: FastifyInstance; url: string; close(): Promise<void> }

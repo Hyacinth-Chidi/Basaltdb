@@ -5,7 +5,7 @@ import { renderInternetRules } from '../src/hba/render.js';
 import { AdminPools } from '../src/servers/admin-pools.js';
 import { ContainerHbaStore, startManagedPg, type ManagedPg } from './helpers/managed-pg.js';
 
-const logger = { info: () => {}, warn: () => {} };
+const logger = { info: () => {}, warn: () => {}, error: () => {} };
 const projects = [{ dbName: 'app_a', roleName: 'app_a' }];
 
 describe('HbaManager', () => {
@@ -48,6 +48,40 @@ describe('HbaManager', () => {
     expect(await ruleCount()).toBe(1);
   });
 
+  it('restores the previous file when the validation query fails', async () => {
+    const before = await store.read(18);
+    const failing = {
+      get: () => ({
+        query: async () => { throw new Error('connection reset'); },
+      }),
+    } as unknown as AdminPools;
+    const hba = new HbaManager({ store, pools: failing, listInternetProjects: async () => [], logger });
+    await expect(hba.sync(18)).rejects.toThrow('connection reset');
+    expect(await store.read(18)).toBe(before);
+  });
+
+  it('surfaces the original error when the restore also fails', async () => {
+    const errors: string[] = [];
+    let writes = 0;
+    const flaky = {
+      read: () => store.read(18),
+      write: async (m: number, c: string) => {
+        if (++writes === 2) throw new Error('disk full');
+        await store.write(m, c);
+      },
+    };
+    const hba = new HbaManager({
+      store: flaky, pools, listInternetProjects: async () => projects,
+      logger: { ...logger, error: (m) => errors.push(m) },
+      render: () => 'hostssl app_a app_a all nonsense-method\n',
+    });
+    await expect(hba.sync(18)).rejects.toMatchObject({ code: 'hba_failed' });
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('Postgres 18');
+    // Put a valid file back for the tests that follow.
+    await new HbaManager({ store, pools, listInternetProjects: async () => projects, logger }).sync(18);
+  });
+
   it('serialises concurrent syncs', async () => {
     // The first sync's project lookup is slow, so unserialised syncs would finish in the opposite order.
     let calls = 0;
@@ -67,7 +101,7 @@ describe('HbaManager', () => {
     const infos: string[] = [];
     const hba = new HbaManager({
       store: null, pools, listInternetProjects: async () => { throw new Error('must not be called'); },
-      logger: { info: (m) => infos.push(m), warn: () => {} },
+      logger: { info: (m) => infos.push(m), warn: () => {}, error: () => {} },
     });
     await hba.sync(18);
     await hba.ensureSynced(18);
