@@ -1,5 +1,6 @@
 import { generate } from 'otplib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { sha256Hex } from '../src/crypto/tokens.js';
 import { cookieFrom, makeTestApp } from './helpers/app.js';
 
 type TestApp = Awaited<ReturnType<typeof makeTestApp>>;
@@ -42,6 +43,21 @@ async function freshCode(a: TestApp, s: string): Promise<string> {
 const login = (code: string, ip = '9.9.9.9', password = PW, username = 'owner') =>
   t.app.inject({ method: 'POST', url: '/api/auth/login', remoteAddress: ip, payload: { username, password, code } });
 const GENERIC = { error: 'invalid_credentials', message: 'Wrong username, password or code.' };
+
+describe('background requests', () => {
+  it('a background request does not move last_seen_at', async () => {
+    const a = await t.adminSession();
+    const lastSeen = async () => (await t.deps.meta.query<{ t: Date }>('select last_seen_at as t from session where id_hash = $1', [sha256Hex(a.token)])).rows[0]!.t.getTime();
+    const before = await lastSeen();
+    t.clock.advance(5 * 60_000);
+    const bg = await t.app.inject({ method: 'GET', url: '/api/auth/session', headers: { ...a.headers, 'x-basalt-background': '1' } });
+    expect(bg.json().authenticated).toBe(true);
+    expect(await lastSeen()).toBe(before);
+    const normal = await t.app.inject({ method: 'GET', url: '/api/auth/session', headers: a.headers });
+    expect(normal.json().authenticated).toBe(true);
+    expect(await lastSeen()).toBe(before + 5 * 60_000);
+  });
+});
 
 describe('login', () => {
   it('refuses login before setup is done', async () => {

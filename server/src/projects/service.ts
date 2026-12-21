@@ -55,6 +55,19 @@ export class ProjectService {
     this.logger = opts.logger ?? { info: () => {}, warn: () => {}, error: () => {} };
   }
 
+  async listReady(): Promise<ProjectRow[]> {
+    return this.o.repo.listReady();
+  }
+
+  /** The ready project, or a 404 AppError. */
+  async getReady(name: string): Promise<ProjectRow> {
+    return this.ready(name);
+  }
+
+  async countByServer(): Promise<Map<number, number>> {
+    return this.o.repo.countByServer();
+  }
+
   async create(req: CreateProjectRequest, ctx: { ip: string }): Promise<{ project: ProjectRow; password: string }> {
     const { repo, settings, pools, hba, meta, registry } = this.o;
     const checked = validateProjectName(req.name);

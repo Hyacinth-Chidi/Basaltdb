@@ -12,6 +12,7 @@ import { FileHbaStore } from './hba/store.js';
 import { buildApp } from './http/app.js';
 import { ProjectRepo } from './projects/repo.js';
 import { ProjectService } from './projects/service.js';
+import { ProjectStats } from './projects/stats.js';
 import { AdminPools } from './servers/admin-pools.js';
 import { ServerRegistry } from './servers/registry.js';
 import { SettingsRepo } from './settings/settings-repo.js';
@@ -55,10 +56,8 @@ export async function startServer(
       logger: stderrLogger,
     });
     await registry.syncManaged();
-    // Not exposed over HTTP yet; the project routes use it.
-    projects = new ProjectService({
-      repo, settings: new SettingsRepo(meta), pools, hba, meta, config, registry, logger: stderrLogger,
-    });
+    const settings = new SettingsRepo(meta);
+    projects = new ProjectService({ repo, settings, pools, hba, meta, config, registry, logger: stderrLogger });
     await projects.recoverInterrupted().catch((e: unknown) => {
       stderrLogger.error(`Startup recovery of interrupted projects failed: ${e instanceof Error ? e.message : String(e)}`);
     });
@@ -73,6 +72,7 @@ export async function startServer(
     app = await buildApp({
       config, meta, admins: new AdminRepo(meta, config.secretKey), sessions: new SessionStore(meta),
       throttle: new LoginThrottle(), servers: registry, vps,
+      projects, settings, stats: new ProjectStats({ pools, registry, vps }),
       ...(opts.logger === undefined ? {} : { logger: opts.logger }),
     });
     await app.listen({ host: '0.0.0.0', port: config.httpPort });

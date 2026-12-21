@@ -4,25 +4,34 @@ import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import type pg from 'pg';
 import { ZodError } from 'zod';
-import type { ServerView, VpsStats } from '@basalt/shared';
+import type { ServerStatus, ServerView, VpsStats } from '@basalt/shared';
 import type { AdminRepo } from '../auth/admin-repo.js';
 import type { SessionStore } from '../auth/sessions.js';
 import type { LoginThrottle } from '../auth/throttle.js';
 import type { Config } from '../config.js';
 import { safeEqual } from '../crypto/tokens.js';
 import { AppError } from '../errors.js';
+import type { ProjectService } from '../projects/service.js';
+import type { ProjectStats } from '../projects/stats.js';
+import type { SettingsRepo } from '../settings/settings-repo.js';
 import { registerAuthRoutes } from './auth-routes.js';
+import { registerProjectRoutes } from './project-routes.js';
 import { SESSION_COOKIE, isSameOrigin } from './security.js';
 import { registerServerRoutes } from './server-routes.js';
+import { registerSettingsRoutes } from './settings-routes.js';
 import { registerSetupRoutes } from './setup-routes.js';
 
-export interface ServerSource { probeAll(): Promise<ServerView[]> }
+export interface ServerSource {
+  probeAll(): Promise<ServerView[]>;
+  listManaged(): Promise<Array<{ id: number; name: string; majorVersion: number; status: ServerStatus }>>;
+}
 export interface VpsSource { latest(): VpsStats }
 /** AppDeps with the defaults resolved once, handed to route modules. */
 export type RouteDeps = AppDeps & { clock: () => number };
 export interface AppDeps {
   config: Config; meta: pg.Pool; admins: AdminRepo; sessions: SessionStore; throttle: LoginThrottle;
   servers: ServerSource; vps: VpsSource;
+  projects: ProjectService; stats: ProjectStats; settings: SettingsRepo;
   /** Epoch milliseconds; routes use Math.floor(clock() / 1000) for TOTP. Defaults to Date.now. */
   clock?: () => number;
   logger?: FastifyServerOptions['logger'];
@@ -72,7 +81,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     }
     const token = req.cookies[SESSION_COOKIE] ?? null;
     req.sessionToken = token;
-    req.session = token ? await deps.sessions.get(token) : null;
+    // Background polling (the UI's timers) sends this header so it can't keep an idle session alive.
+    const background = req.headers['x-basalt-background'] === '1';
+    req.session = token ? await deps.sessions.get(token, { touch: !background }) : null;
     if (unsafe && req.session) {
       const header = req.headers['x-csrf-token'];
       if (typeof header !== 'string' || !safeEqual(header, req.session.csrfToken)) {
@@ -90,6 +101,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   registerAuthRoutes(app, routeDeps);
   registerSetupRoutes(app, routeDeps);
   registerServerRoutes(app, routeDeps);
+  registerProjectRoutes(app, routeDeps);
+  registerSettingsRoutes(app, routeDeps);
 
   if (config.staticDir) {
     await app.register(fastifyStatic, { root: config.staticDir });
@@ -104,6 +117,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   app.setErrorHandler((err: Error & { statusCode?: number }, req, reply) => {
     if (err instanceof AppError) {
+      // Never the request body: it can hold passwords.
+      if (err.status >= 500) req.log.error({ code: err.code, message: err.message, method: req.method, url: req.url }, 'request failed');
       return reply.code(err.status).send({ error: err.code, message: err.message });
     }
     if (err instanceof ZodError) {

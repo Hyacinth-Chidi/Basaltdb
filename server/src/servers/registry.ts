@@ -65,17 +65,33 @@ export class ServerRegistry {
     return r ? { id: r.id, name: r.name, majorVersion: r.major_version, status: r.status } : null;
   }
 
+  /** Every managed server (disabled ones included), ascending by version. */
+  async listManaged(): Promise<Array<{ id: number; name: string; majorVersion: number; status: ServerStatus }>> {
+    const { rows } = await this.meta.query<{ id: number; name: string; major_version: number; status: ServerStatus }>(
+      "select id, name, major_version, status from server where kind = 'managed' order by major_version, id",
+    );
+    return rows.map((r) => ({ id: r.id, name: r.name, majorVersion: r.major_version, status: r.status }));
+  }
+
   async probeAll(): Promise<ServerView[]> {
     const { rows } = await this.meta.query<ServerRow>(
       `select id, name, kind, major_version, host, port, is_primary, status, status_detail, last_checked_at
        from server order by major_version, id`,
     );
-    return Promise.all(rows.map((row) => this.probeRow(row)));
+    const counts = await this.projectCounts();
+    return Promise.all(rows.map((row) => this.probeRow(row, counts.get(row.id) ?? 0)));
   }
 
-  private async probeRow(row: ServerRow): Promise<ServerView> {
+  private async projectCounts(): Promise<Map<number, number>> {
+    const { rows } = await this.meta.query<{ server_id: number; n: string }>(
+      "select server_id, count(*) as n from project where status = 'ready' group by server_id",
+    );
+    return new Map(rows.map((r) => [r.server_id, Number(r.n)]));
+  }
+
+  private async probeRow(row: ServerRow, projectCount: number): Promise<ServerView> {
     const base = {
-      projectCount: 0, publishedPort: null,
+      projectCount, publishedPort: row.kind === 'managed' ? (this.config.pgPublishedPorts[row.major_version] ?? null) : null,
       id: row.id, name: row.name, kind: row.kind, majorVersion: row.major_version, isPrimary: row.is_primary,
       host: row.host, port: row.port,
     };

@@ -71,7 +71,8 @@ export class SessionStore {
     return { token, session };
   }
 
-  async get(token: string): Promise<Session | null> {
+  /** `touch: false` (background polling) checks expiry but doesn't move last_seen_at, so polling can't keep a session alive. */
+  async get(token: string, opts: { touch?: boolean } = {}): Promise<Session | null> {
     const idHash = sha256Hex(token);
     const r = await this.pool.query<SessionRow>('select * from session where id_hash = $1', [idHash]);
     if (r.rowCount === 0) return null;
@@ -81,7 +82,7 @@ export class SessionStore {
       await this.pool.query('delete from session where id_hash = $1', [idHash]);
       return null;
     }
-    if (at.getTime() - session.lastSeenAt.getTime() > TOUCH_INTERVAL_MS) {
+    if (opts.touch !== false && at.getTime() - session.lastSeenAt.getTime() > TOUCH_INTERVAL_MS) {
       await this.pool.query('update session set last_seen_at = $2 where id_hash = $1', [idHash, at]);
       session.lastSeenAt = at;
     }
