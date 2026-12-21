@@ -20,7 +20,7 @@ export async function dbOrRoleExists(pool: pg.Pool, db: string, role: string): P
 
 /**
  * Creates the login role (tagged with `marker` so crash recovery can tell it is ours), then its database.
- * If a step fails it undoes only what this call made, so a database or role that was already there is never dropped.
+ * A failed step is not undone here (see dropOwnedProject).
  */
 export async function createRoleAndDatabase(
   pool: pg.Pool,
@@ -46,18 +46,9 @@ export async function createRoleAndDatabase(
   } finally {
     client.release();
   }
-  try {
-    await pool.query(`CREATE DATABASE ${db} OWNER ${role}`);
-  } catch (e) {
-    await pool.query(`DROP ROLE IF EXISTS ${role}`).catch(() => {});
-    throw e;
-  }
-  try {
-    await pool.query(`REVOKE ALL ON DATABASE ${db} FROM PUBLIC`);
-  } catch (e) {
-    await dropRoleAndDatabase(pool, { db: p.db, role: p.role }).catch(() => {});
-    throw e;
-  }
+  // No undo here: the caller rolls back with dropOwnedProject, which is safe from any partial state.
+  await pool.query(`CREATE DATABASE ${db} OWNER ${role}`);
+  await pool.query(`REVOKE ALL ON DATABASE ${db} FROM PUBLIC`);
 }
 
 export async function dropRoleAndDatabase(pool: pg.Pool, p: { db: string; role: string }): Promise<void> {
@@ -90,6 +81,11 @@ export async function dropOwnedProject(
   return { droppedRole: true, droppedDb };
 }
 
+export async function databaseExists(pool: pg.Pool, db: string): Promise<boolean> {
+  const { rowCount } = await pool.query('select 1 from pg_database where datname = $1', [db]);
+  return (rowCount ?? 0) > 0;
+}
+
 /** Injectable so tests can override a single function. */
-export const pgAdmin = { dbOrRoleExists, createRoleAndDatabase, dropRoleAndDatabase, dropOwnedProject };
+export const pgAdmin = { dbOrRoleExists, createRoleAndDatabase, dropRoleAndDatabase, dropOwnedProject, databaseExists };
 export type PgAdmin = typeof pgAdmin;

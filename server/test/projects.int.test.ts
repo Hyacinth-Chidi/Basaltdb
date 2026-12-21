@@ -231,6 +231,75 @@ describe('ProjectService', () => {
     expect(await exists('role', db)).toBe(false);
   });
 
+  const capture = () => {
+    const errors: string[] = [];
+    return { errors, logger: { info: () => {}, warn: () => {}, error: (m: string) => { errors.push(m); } } };
+  };
+  const req = (name: string, internetAccess = false) => ({ name, majorVersion: 18, backupsEnabled: true, internetAccess });
+  const rowStatus = async (name: string): Promise<string | undefined> =>
+    (await meta.query('select status from project where name = $1', [name])).rows[0]?.status;
+
+  it('keeps the row as creating when CREATE DATABASE fails and the undo fails too; recovery then cleans up', async () => {
+    await pools.get(18).query('create database undo_fail');
+    const { errors, logger: log } = capture();
+    const broken = makeService({
+      logger: log,
+      pgAdmin: {
+        ...pgAdmin, dbOrRoleExists: async () => false,
+        dropOwnedProject: async () => { throw new Error('connection lost'); },
+      },
+    });
+    const e = await rejection(broken.create(req('undo-fail'), ctx));
+    expect(e).toMatchObject({ status: 500, code: 'create_failed' });
+    expect(await rowStatus('undo-fail')).toBe('creating');
+    expect(errors.join('\n')).toContain('connection lost');
+    expect(await exists('role', 'undo_fail')).toBe(true);
+    await service.recoverInterrupted();
+    expect(await exists('role', 'undo_fail')).toBe(false);
+    expect(await exists('db', 'undo_fail')).toBe(true); // owned by basalt_admin, not by our role
+    expect(await rowStatus('undo-fail')).toBeUndefined();
+  });
+
+  it('removes objects and row when a step after creation fails and the undo works', async () => {
+    const failing = makeService({ hba: { sync: async () => { throw new Error('hba exploded'); } } as never });
+    const e = await rejection(failing.create(req('late-fail', true), ctx));
+    expect(e).toMatchObject({ status: 500, code: 'create_failed' });
+    expect(await exists('db', 'late_fail')).toBe(false);
+    expect(await exists('role', 'late_fail')).toBe(false);
+    expect(await rowStatus('late-fail')).toBeUndefined();
+  });
+
+  it('remove: a failed drop with nothing dropped leaves the project ready, throws, and writes no audit row', async () => {
+    await service.create(req('stays-put'), ctx);
+    const failing = makeService({ pgAdmin: { ...pgAdmin, dropRoleAndDatabase: async () => { throw new Error('drop refused'); } } });
+    const e = await rejection(failing.remove('stays-put', 'stays-put', ctx));
+    expect(e).toMatchObject({ status: 500, code: 'delete_failed' });
+    expect(e.message).toBe('Couldn’t delete the project: drop refused');
+    expect(await repo.getReady('stays-put')).not.toBeNull();
+    expect(await exists('db', 'stays_put')).toBe(true);
+    expect((await meta.query("select 1 from audit_log where target = 'stays-put' and action = 'project.deleted'")).rowCount).toBe(0);
+  });
+
+  it('remove: database dropped but a later step fails keeps the row deleting, audits, throws', async () => {
+    await service.create(req('half-gone'), ctx);
+    const failing = makeService({
+      pgAdmin: {
+        ...pgAdmin,
+        dropRoleAndDatabase: async (pool, p) => {
+          await pool.query(`drop database ${p.db} with (force)`);
+          throw new Error('role drop failed');
+        },
+      },
+    });
+    const e = await rejection(failing.remove('half-gone', 'half-gone', ctx));
+    expect(e).toMatchObject({ status: 500, code: 'delete_failed' });
+    expect(await rowStatus('half-gone')).toBe('deleting');
+    expect((await meta.query("select 1 from audit_log where target = 'half-gone' and action = 'project.deleted'")).rowCount).toBe(1);
+    await service.recoverInterrupted();
+    expect(await rowStatus('half-gone')).toBeUndefined();
+    expect(await exists('role', 'half_gone')).toBe(false);
+  });
+
   it('delete drops database and role after the typed name matches', async () => {
     await service.create({ name: 'doomed-app', majorVersion: 18, backupsEnabled: true, internetAccess: false }, ctx);
     await service.remove('doomed-app', 'doomed-app', ctx);

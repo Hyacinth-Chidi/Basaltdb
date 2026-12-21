@@ -68,30 +68,44 @@ export class ProjectService {
     try {
       taken = await this.admin.dbOrRoleExists(pool, dbName, dbName);
     } catch (e) {
-      await repo.delete(row.id).catch(() => {});
+      await repo.delete(row.id).catch((de: unknown) => {
+        this.logger.error(`Could not delete the reserved row for “${req.name}”: ${reason(de)}`);
+      });
       throw new AppError(500, 'create_failed', `Couldn’t create the project: ${reason(e)}`);
     }
     if (taken) {
-      await repo.delete(row.id);
+      await repo.delete(row.id).catch((de: unknown) => {
+        this.logger.error(`Could not delete the reserved row for “${req.name}”: ${reason(de)}`);
+      });
       throw new AppError(409, 'name_taken', `A database or user named ${dbName} already exists on Postgres ${major}.`);
     }
 
     const password = generateProjectPassword();
-    let created = false;
+    const marker = `basalt:project:${row.id}`;
     try {
       await this.admin.createRoleAndDatabase(pool, {
-        db: dbName, role: dbName, verifier: scramVerifier(password), connectionLimit: defaults.connectionLimit,
-        marker: `basalt:project:${row.id}`,
+        db: dbName, role: dbName, verifier: scramVerifier(password), connectionLimit: defaults.connectionLimit, marker,
       });
-      created = true;
       await repo.markReady(row.id, password);
       if (req.internetAccess) await hba.sync(major);
     } catch (e) {
-      if (created) await this.admin.dropRoleAndDatabase(pool, { db: dbName, role: dbName }).catch(() => {});
-      await repo.delete(row.id).catch(() => {});
-      if (created && req.internetAccess) await hba.sync(major).catch(() => {});
-      if (e instanceof AppError && e.code === 'hba_failed') {
-        throw new AppError(500, 'create_failed', `Couldn’t create the project: ${e.message}`);
+      // Undo only what carries our marker. If the undo fails the row stays `creating`, so startup recovery finishes it.
+      let undone = false;
+      try {
+        await this.admin.dropOwnedProject(pool, { db: dbName, role: dbName, marker });
+        undone = true;
+      } catch (ue) {
+        this.logger.error(`Could not undo the failed creation of “${req.name}”; leaving it for startup recovery: ${reason(ue)}`);
+      }
+      if (undone) {
+        await repo.delete(row.id).catch((de: unknown) => {
+          this.logger.error(`Could not delete the row of failed project “${req.name}”: ${reason(de)}`);
+        });
+        if (req.internetAccess) {
+          await hba.sync(major).catch((he: unknown) => {
+            this.logger.error(`Could not refresh pg_hba after the failed creation of “${req.name}”: ${reason(he)}`);
+          });
+        }
       }
       throw new AppError(500, 'create_failed', `Couldn’t create the project: ${reason(e)}`);
     }
@@ -108,11 +122,36 @@ export class ProjectService {
     const project = await repo.getReady(name);
     if (!project) throw new AppError(404, 'not_found', 'No such project.');
     if (confirmName !== name) throw new AppError(400, 'confirm_mismatch', 'Type the project name to confirm.');
+    const pool = pools.get(project.majorVersion);
+    try {
+      await pool.query('select 1');
+    } catch {
+      throw new AppError(409, 'version_unavailable', `Postgres ${project.majorVersion} isn’t running right now.`);
+    }
     await repo.setStatus(project.id, 'deleting');
-    await this.admin.dropRoleAndDatabase(pools.get(project.majorVersion), { db: project.dbName, role: project.roleName });
-    if (project.internetAccess) await hba.sync(project.majorVersion);
-    await repo.delete(project.id);
-    await audit(meta, { action: 'project.deleted', target: name, ip: ctx.ip });
+    try {
+      await this.admin.dropRoleAndDatabase(pool, { db: project.dbName, role: project.roleName });
+    } catch (e) {
+      const stillThere = await this.admin.databaseExists(pool, project.dbName).then((x) => x, () => null);
+      if (stillThere === true) {
+        await repo.setStatus(project.id, 'ready').catch((se: unknown) => {
+          this.logger.error(`Could not put “${name}” back to ready after a failed delete: ${reason(se)}`);
+        });
+      } else {
+        this.logger.error(`Delete of “${name}” stopped part-way; it stays in “deleting” for startup recovery: ${reason(e)}`);
+        // The database is gone (or we can't tell): record the deletion, leave the row for recovery.
+        if (stillThere === false) await audit(meta, { action: 'project.deleted', target: name, ip: ctx.ip }).catch(() => {});
+      }
+      throw new AppError(500, 'delete_failed', `Couldn’t delete the project: ${reason(e)}`);
+    }
+    try {
+      await audit(meta, { action: 'project.deleted', target: name, ip: ctx.ip });
+      if (project.internetAccess) await hba.sync(project.majorVersion);
+      await repo.delete(project.id);
+    } catch (e) {
+      this.logger.error(`Delete of “${name}” stopped after the database was dropped; it stays in “deleting” for startup recovery: ${reason(e)}`);
+      throw new AppError(500, 'delete_failed', `Couldn’t delete the project: ${reason(e)}`);
+    }
   }
 
   /** Finishes what a crash left behind: drops the objects and the row of every project stuck in creating or deleting. */
