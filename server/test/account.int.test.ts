@@ -119,6 +119,67 @@ describe('account', () => {
     expect((await login(await codeFor(secret))).statusCode).toBe(200);
   });
 
+  it('confirm at 9 minutes works; one at 10 minutes and 1 second is no_pending_enrolment', async () => {
+    const a = await t.adminSession();
+    const first = (await post('/api/account/totp/start', a.headers, { currentPassword: PW })).json().totpSecret as string;
+    t.clock.advance(9 * 60_000);
+    const ok = await post('/api/account/totp/confirm', a.headers, { code: await generate({ secret: first, epoch: Math.floor(t.clock.now() / 1000) }) });
+    expect(ok.statusCode).toBe(204);
+    secret = first;
+
+    const second = (await post('/api/account/totp/start', a.headers, { currentPassword: PW })).json().totpSecret as string;
+    t.clock.advance(10 * 60_000 + 1000);
+    const late = await post('/api/account/totp/confirm', a.headers, { code: await generate({ secret: second, epoch: Math.floor(t.clock.now() / 1000) }) });
+    expect(late.statusCode).toBe(409);
+    expect(late.json().error).toBe('no_pending_enrolment');
+  });
+
+  it('confirm from another session is 409 and leaves the enrolment for the owner session', async () => {
+    const a = await t.adminSession();
+    const other = await t.adminSession();
+    const pending = (await post('/api/account/totp/start', a.headers, { currentPassword: PW })).json().totpSecret as string;
+    const code = await codeFor(pending);
+    const stolen = await post('/api/account/totp/confirm', other.headers, { code });
+    expect(stolen.statusCode).toBe(409);
+    expect(stolen.json().error).toBe('no_pending_enrolment');
+    expect((await post('/api/account/totp/confirm', a.headers, { code })).statusCode).toBe(204);
+    secret = pending;
+  });
+
+  it('wrong confirm codes are throttled: five are 400, the sixth is 429', async () => {
+    const a = await t.adminSession();
+    const pending = (await post('/api/account/totp/start', a.headers, { currentPassword: PW })).json().totpSecret as string;
+    const ip = '4.4.4.4';
+    for (let i = 0; i < 5; i++) {
+      const r = await post('/api/account/totp/confirm', a.headers, { code: '000000' }, ip);
+      expect(r.statusCode).toBe(400);
+      expect(r.json().error).toBe('invalid_code');
+    }
+    const sixth = await post('/api/account/totp/confirm', a.headers, { code: await codeFor(pending) }, ip);
+    expect(sixth.statusCode).toBe(429);
+    expect(sixth.json().error).toBe('too_many_attempts');
+    // Clean up: confirm from another IP so the live secret is known again.
+    expect((await post('/api/account/totp/confirm', a.headers, { code: await codeFor(pending) })).statusCode).toBe(204);
+    secret = pending;
+  });
+
+  it('a start landing after the code was made does not promote the new secret', async () => {
+    const a = await t.adminSession();
+    const s1 = (await post('/api/account/totp/start', a.headers, { currentPassword: PW })).json().totpSecret as string;
+    const code1 = await codeFor(s1);
+    const sealed1 = (await t.deps.admins.getPendingTotp())!;
+    await post('/api/account/totp/start', a.headers, { currentPassword: PW }); // S2 overwrites S1
+    const r = await post('/api/account/totp/confirm', a.headers, { code: code1 });
+    expect(r.statusCode).not.toBe(204);
+    expect((await login(await codeFor(secret))).statusCode).toBe(200); // the live secret is unchanged
+    // The repo itself refuses a confirm meant for the overwritten secret (the true read/update race).
+    const cur = (await t.deps.admins.getPendingTotp())!;
+    const staleOk = await t.deps.admins.confirmPendingTotp({
+      step: 1, sealedSecret: sealed1.sealed, sessionIdHash: cur.sessionIdHash, cutoff: new Date(t.clock.now() - 600_000),
+    });
+    expect(staleOk).toBe(false);
+  });
+
   it('regenerates 10 codes, old codes stop working, a new one logs in once', async () => {
     const a = await t.adminSession();
     const r = await post('/api/account/recovery-codes', a.headers, { currentPassword: PW });

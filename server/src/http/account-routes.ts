@@ -54,7 +54,7 @@ export function registerAccountRoutes(app: FastifyInstance, deps: RouteDeps): vo
     if (!(await reauth(req, reply, body.currentPassword))) return reply;
     const admin = await admins.get();
     const secret = newTotpSecret();
-    await admins.setPendingTotp(secret);
+    await admins.setPendingTotp(secret, req.session!.idHash, new Date(deps.clock()));
     const uri = totpUri(secret, admin!.username);
     return { totpUri: uri, totpSecret: secret, qrSvg: await qrSvg(uri) };
   });
@@ -63,12 +63,24 @@ export function registerAccountRoutes(app: FastifyInstance, deps: RouteDeps): vo
     const { code } = confirmBody.parse(req.body);
     const noPending = (): FastifyReply =>
       reply.code(409).send({ error: 'no_pending_enrolment', message: 'Start 2FA pairing again.' });
+    const ip = req.ip;
+    if (throttle.isBlocked(ip)) {
+      return reply.code(429).send({ error: 'too_many_attempts', message: 'Too many attempts. Try again in a few minutes.' });
+    }
     const now = deps.clock();
+    const cutoff = new Date(now - PENDING_MAX_AGE_MS);
     const pending = await admins.getPendingTotp();
-    if (!pending || now - pending.at.getTime() > PENDING_MAX_AGE_MS) return noPending();
+    // Another session's enrolment (or none, or an expired one) is 409 and is left untouched.
+    if (!pending || pending.sessionIdHash !== req.session!.idHash || pending.at <= cutoff) return noPending();
+    // Count the guess before the await so concurrent bursts can't all pass; success refunds it.
+    throttle.recordFailure(ip);
     const result = await verifyTotp(pending.secret, code, null, Math.floor(now / 1000));
     if (!result.ok) return reply.code(400).send({ error: 'invalid_code', message: 'That code is not valid' });
-    if (!(await admins.confirmPendingTotp(result.timeStep))) return noPending();
+    const promoted = await admins.confirmPendingTotp({
+      step: result.timeStep, sealedSecret: pending.sealed, sessionIdHash: pending.sessionIdHash, cutoff,
+    });
+    if (!promoted) return noPending();
+    throttle.reset(ip);
     const revoked = await sessions.revokeAllExcept(req.sessionToken!);
     await audit(meta, { action: 'account.totp_reenrolled', ip: req.ip, detail: { revokedSessions: revoked } });
     return reply.code(204).send();

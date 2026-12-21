@@ -117,28 +117,39 @@ export class AdminRepo {
     await this.pool.query('update admin_user set password_hash = $1 where id = 1', [hash]);
   }
 
-  async setPendingTotp(secret: string): Promise<void> {
+  /** Stores the pending secret with the session that started it and the (app-clock) start time. */
+  async setPendingTotp(secret: string, sessionIdHash: string, at: Date): Promise<void> {
     await this.pool.query(
-      'update admin_user set totp_pending_enc = $1, totp_pending_at = now() where id = 1',
-      [seal(this.key, secret)],
+      'update admin_user set totp_pending_enc = $1, totp_pending_session = $2, totp_pending_at = $3 where id = 1',
+      [seal(this.key, secret), sessionIdHash, at],
     );
   }
 
-  async getPendingTotp(): Promise<{ secret: string; at: Date } | null> {
-    const r = await this.pool.query('select totp_pending_enc, totp_pending_at from admin_user where id = 1');
+  /** `sealed` is the stored ciphertext, passed back to confirmPendingTotp so it promotes exactly the secret that was verified. */
+  async getPendingTotp(): Promise<{ secret: string; sealed: Buffer; sessionIdHash: string; at: Date } | null> {
+    const r = await this.pool.query(
+      'select totp_pending_enc, totp_pending_session, totp_pending_at from admin_user where id = 1',
+    );
     const row = r.rows[0];
-    if (!row || row.totp_pending_enc === null || row.totp_pending_at === null) return null;
-    return { secret: open(this.key, row.totp_pending_enc), at: row.totp_pending_at };
+    if (!row || row.totp_pending_enc === null || row.totp_pending_at === null || row.totp_pending_session === null) return null;
+    return {
+      secret: open(this.key, row.totp_pending_enc), sealed: row.totp_pending_enc,
+      sessionIdHash: row.totp_pending_session, at: row.totp_pending_at,
+    };
   }
 
-  /** One statement; requires a pending secret, so of two concurrent confirms only one updates a row. */
-  async confirmPendingTotp(step: number): Promise<boolean> {
+  /**
+   * One statement, conditional on exactly what was verified (same ciphertext, same starting session, still inside the
+   * window), so a racing start or a second confirm updates 0 rows.
+   */
+  async confirmPendingTotp(p: { step: number; sealedSecret: Buffer; sessionIdHash: string; cutoff: Date }): Promise<boolean> {
     const r = await this.pool.query(
       `update admin_user
-         set totp_secret_enc = totp_pending_enc, totp_last_step = $1, totp_pending_enc = null, totp_pending_at = null
-       where id = 1 and totp_pending_enc is not null and totp_pending_at is not null
+         set totp_secret_enc = totp_pending_enc, totp_last_step = $1,
+             totp_pending_enc = null, totp_pending_at = null, totp_pending_session = null
+       where id = 1 and totp_pending_enc = $2 and totp_pending_session = $3 and totp_pending_at > $4
        returning id`,
-      [step],
+      [p.step, p.sealedSecret, p.sessionIdHash, p.cutoff],
     );
     return r.rowCount === 1;
   }
