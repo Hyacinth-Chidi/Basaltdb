@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import net from 'node:net';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Config } from '../src/config.js';
@@ -47,6 +48,30 @@ describe('server registry', () => {
     const r = await probeServer({ host: '127.0.0.1', port: 1 }, 'basalt_admin', 'x', 19);
     expect(r).toMatchObject({ status: 'offline' });
     expect((r as { detail: string }).detail).toContain('COMPOSE_PROFILES');
+  });
+
+  it('reports a wrong password as a login failure, not a missing profile', async () => {
+    const r = await probeServer(pg18.endpoint, 'basalt_admin', 'definitely-wrong', 18);
+    expect(r).toMatchObject({ status: 'offline' });
+    const detail = (r as { detail: string }).detail;
+    expect(detail).toBe(`reachable at ${pg18.endpoint.host}:${pg18.endpoint.port} but login as basalt_admin failed — check BASALT_PG_ADMIN_PASSWORD.`);
+    expect(detail).not.toContain('definitely-wrong');
+  });
+
+  it('reports other failures with their error text', async () => {
+    // A TCP listener that hangs up immediately: reachable, but not a working Postgres.
+    const srv = net.createServer((sock) => sock.destroy());
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = srv.address() as net.AddressInfo;
+      const r = await probeServer({ host: '127.0.0.1', port }, 'basalt_admin', 'x', 18);
+      expect(r).toMatchObject({ status: 'offline' });
+      const detail = (r as { detail: string }).detail;
+      expect(detail).toContain(`probe of 127.0.0.1:${port} failed:`);
+      expect(detail).not.toContain('COMPOSE_PROFILES');
+    } finally {
+      await new Promise((resolve) => srv.close(resolve));
+    }
   });
 
   it('disables versions removed from config', async () => {

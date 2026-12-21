@@ -13,6 +13,24 @@ const STATS_SQL = `select
   current_setting('max_connections')::int as max_connections,
   current_setting('shared_buffers') as shared_buffers`;
 
+const NETWORK_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EHOSTUNREACH', 'EAI_AGAIN', 'ETIMEDOUT']);
+const AUTH_SQLSTATES = new Set(['28P01', '28000']);
+
+/** Distinguishes "not running" from "wrong login" from anything else. Never includes the password. */
+function describeFailure(e: unknown, endpoint: PgEndpoint, user: string, expectedMajor: number): string {
+  const err = e as { code?: unknown; message?: unknown };
+  const code = typeof err?.code === 'string' ? err.code : undefined;
+  const message = typeof err?.message === 'string' ? err.message : String(e);
+  const where = `${endpoint.host}:${endpoint.port}`;
+  if ((code !== undefined && NETWORK_CODES.has(code)) || /timeout exceeded when trying to connect/i.test(message)) {
+    return `can't reach ${where} — is basalt-pg${expectedMajor} running? Check that pg${expectedMajor} is in COMPOSE_PROFILES.`;
+  }
+  if (code !== undefined && AUTH_SQLSTATES.has(code)) {
+    return `reachable at ${where} but login as ${user} failed — check BASALT_PG_ADMIN_PASSWORD.`;
+  }
+  return `probe of ${where} failed: ${code ?? 'error'} ${message.slice(0, 200)}`;
+}
+
 /** One short-lived connection per probe. Error details never include the password. */
 export async function probeServer(
   endpoint: PgEndpoint, user: string, password: string, expectedMajor: number,
@@ -38,11 +56,8 @@ export async function probeServer(
       uptimeSeconds: row.uptime_seconds, connections: row.connections,
       maxConnections: row.max_connections, sharedBuffers: row.shared_buffers,
     };
-  } catch {
-    return {
-      status: 'offline',
-      detail: `can't reach ${endpoint.host}:${endpoint.port} â€” is basalt-pg${expectedMajor} running? Check that pg${expectedMajor} is in COMPOSE_PROFILES.`,
-    };
+  } catch (e) {
+    return { status: 'offline', detail: describeFailure(e, endpoint, user, expectedMajor) };
   } finally {
     await client.end().catch(() => {});
   }
