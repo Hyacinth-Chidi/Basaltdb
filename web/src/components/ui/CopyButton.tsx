@@ -4,12 +4,14 @@ import { Button, type ButtonVariant } from './Button';
 import { toast } from './toast';
 
 interface CopyButtonProps {
-  text: string;
+  text?: string;
+  /** Resolves the text at click time (e.g. after an audited password reveal); used instead of `text`. */
+  getText?: () => Promise<string>;
   label?: string;
   variant?: ButtonVariant;
 }
 
-export function CopyButton({ text, label = 'Copy', variant = 'ghost' }: CopyButtonProps) {
+export function CopyButton({ text, getText, label = 'Copy', variant = 'ghost' }: CopyButtonProps) {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -20,7 +22,7 @@ export function CopyButton({ text, label = 'Copy', variant = 'ghost' }: CopyButt
 
   async function copy(): Promise<void> {
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(getText ? await getText() : (text ?? ''));
       setCopied(true);
       toast('Copied');
     } catch {

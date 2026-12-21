@@ -10,12 +10,12 @@ import {
   type ErrorComponentProps,
 } from '@tanstack/react-router';
 import { Compass, PlugZap } from 'lucide-react';
-import { ApiError } from './api/client';
+import { ApiError, onUnauthenticated } from './api/client';
 import { sessionQuery } from './api/queries';
 import { resolveGate } from './auth/gate';
 import { APP_NAME } from './brand';
 import { GlobalLayout } from './components/shell/GlobalLayout';
-import { Button, EmptyState, Toaster } from './components/ui';
+import { Button, EmptyState, Toaster, toast } from './components/ui';
 import { LoginPage } from './pages/LoginPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { ServerHealthPage } from './pages/ServerHealthPage';
@@ -140,6 +140,14 @@ export const router = createRouter({
   defaultPreloadStaleTime: 0,
   defaultNotFoundComponent: NotFound,
   defaultErrorComponent: RouteError,
+});
+
+// A session that ended mid-use: drop the cached session so the gate redirects to /login.
+// `onUnauthenticated` keeps a single handler, so re-running this module (HMR) can't stack them.
+onUnauthenticated(() => {
+  queryClient.removeQueries({ queryKey: ['session'] });
+  void router.invalidate();
+  toast('Your session ended. Sign in again.');
 });
 
 declare module '@tanstack/react-router' {

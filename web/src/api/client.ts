@@ -31,11 +31,22 @@ async function readJson(res: Response): Promise<unknown> {
   }
 }
 
-export async function api<T>(path: string, init: { method?: Method; body?: unknown } = {}): Promise<T> {
+let unauthenticatedHandler: (() => void) | null = null;
+
+/** Registers the single handler for a 401 `unauthenticated` (replacing any earlier one, so StrictMode/HMR can't stack them). */
+export function onUnauthenticated(handler: () => void): void {
+  unauthenticatedHandler = handler;
+}
+
+export async function api<T>(
+  path: string,
+  init: { method?: Method; body?: unknown; /** A poll: the server must not extend the session. */ background?: boolean } = {},
+): Promise<T> {
   const method = init.method ?? 'GET';
   // A plain object, not a Headers instance (ruling R10).
   const headers: Record<string, string> = { accept: 'application/json' };
   if (init.body !== undefined) headers['content-type'] = 'application/json';
+  if (init.background) headers['x-basalt-background'] = '1';
   if (method !== 'GET' && csrfToken !== null) headers['x-csrf-token'] = csrfToken;
 
   const res = await fetch(path, {
@@ -49,6 +60,7 @@ export async function api<T>(path: string, init: { method?: Method; body?: unkno
   const data = await readJson(res);
   if (!res.ok) {
     const body = isErrorBody(data) ? data : {};
+    if (res.status === 401 && body.error === 'unauthenticated' && path !== '/api/auth/login') unauthenticatedHandler?.();
     throw new ApiError(
       res.status,
       typeof body.error === 'string' ? body.error : 'http_error',

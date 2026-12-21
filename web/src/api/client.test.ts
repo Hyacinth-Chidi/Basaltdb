@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, api, setCsrfToken } from './client';
+import { ApiError, api, onUnauthenticated, setCsrfToken } from './client';
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -51,5 +51,30 @@ describe('api', () => {
   it('returns undefined for 204', async () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
     expect(await api('/api/auth/logout', { method: 'POST' })).toBeUndefined();
+  });
+  it('calls the unauthenticated handler on a 401 unauthenticated', async () => {
+    const handler = vi.fn();
+    onUnauthenticated(handler);
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'unauthenticated' }), { status: 401 }));
+    await expect(api('/api/projects')).rejects.toMatchObject({ code: 'unauthenticated' });
+    expect(handler).toHaveBeenCalledTimes(1);
+    onUnauthenticated(() => {});
+  });
+
+  it('does not call it for a 401 invalid_credentials from login', async () => {
+    const handler = vi.fn();
+    onUnauthenticated(handler);
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'invalid_credentials' }), { status: 401 }));
+    await expect(api('/api/auth/login', { method: 'POST' })).rejects.toMatchObject({ code: 'invalid_credentials' });
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'unauthenticated' }), { status: 401 }));
+    await expect(api('/api/auth/login', { method: 'POST' })).rejects.toBeInstanceOf(ApiError);
+    expect(handler).not.toHaveBeenCalled();
+    onUnauthenticated(() => {});
+  });
+
+  it('sends x-basalt-background only when asked', async () => {
+    await api('/api/servers', { background: true }); await api('/api/servers');
+    expect(headersOf(0)['x-basalt-background']).toBe('1');
+    expect(headersOf(1)['x-basalt-background']).toBeUndefined();
   });
 });

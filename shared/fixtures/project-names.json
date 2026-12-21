@@ -98,5 +98,15 @@
     "name": "a-b-c-1",
     "ok": true,
     "dbName": "a_b_c_1"
+  },
+  {
+    "name": "template1",
+    "ok": false,
+    "message": "“template1” is reserved. Pick another name."
+  },
+  {
+    "name": "current-user",
+    "ok": false,
+    "message": "“current-user” is reserved. Pick another name."
   }
 ]
