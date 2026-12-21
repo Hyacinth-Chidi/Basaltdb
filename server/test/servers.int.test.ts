@@ -47,14 +47,16 @@ describe('server registry', () => {
   it('reports an unreachable server as offline with a COMPOSE_PROFILES hint', async () => {
     const r = await probeServer({ host: '127.0.0.1', port: 1 }, 'basalt_admin', 'x', 19);
     expect(r).toMatchObject({ status: 'offline' });
-    expect((r as { detail: string }).detail).toContain('COMPOSE_PROFILES');
+    expect((r as { detail: string }).detail).toBe(
+      "can't reach 127.0.0.1:1 — is basalt-pg19 running? Check that pg19 is in COMPOSE_PROFILES.",
+    );
   });
 
   it('reports a wrong password as a login failure, not a missing profile', async () => {
     const r = await probeServer(pg18.endpoint, 'basalt_admin', 'definitely-wrong', 18);
     expect(r).toMatchObject({ status: 'offline' });
     const detail = (r as { detail: string }).detail;
-    expect(detail).toBe(`reachable at ${pg18.endpoint.host}:${pg18.endpoint.port} but login as basalt_admin failed � check BASALT_PG_ADMIN_PASSWORD.`);
+    expect(detail).toBe(`reachable at ${pg18.endpoint.host}:${pg18.endpoint.port} but login as basalt_admin failed — check BASALT_PG_ADMIN_PASSWORD.`);
     expect(detail).not.toContain('definitely-wrong');
   });
 

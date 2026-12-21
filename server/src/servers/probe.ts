@@ -23,10 +23,10 @@ function describeFailure(e: unknown, endpoint: PgEndpoint, user: string, expecte
   const message = typeof err?.message === 'string' ? err.message : String(e);
   const where = `${endpoint.host}:${endpoint.port}`;
   if ((code !== undefined && NETWORK_CODES.has(code)) || /timeout exceeded when trying to connect/i.test(message)) {
-    return `can't reach ${where} — is basalt-pg${expectedMajor} running? Check that pg${expectedMajor} is in COMPOSE_PROFILES.`;
+    return `can't reach ${where} â€” is basalt-pg${expectedMajor} running? Check that pg${expectedMajor} is in COMPOSE_PROFILES.`;
   }
   if (code !== undefined && AUTH_SQLSTATES.has(code)) {
-    return `reachable at ${where} but login as ${user} failed — check BASALT_PG_ADMIN_PASSWORD.`;
+    return `reachable at ${where} but login as ${user} failed â€” check BASALT_PG_ADMIN_PASSWORD.`;
   }
   return `probe of ${where} failed: ${code ?? 'error'} ${message.slice(0, 200)}`;
 }
