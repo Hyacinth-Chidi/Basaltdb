@@ -14,6 +14,7 @@ import { AppError } from '../errors.js';
 import type { ProjectService } from '../projects/service.js';
 import type { ProjectStats } from '../projects/stats.js';
 import type { SettingsRepo } from '../settings/settings-repo.js';
+import { registerAccountRoutes } from './account-routes.js';
 import { registerAuthRoutes } from './auth-routes.js';
 import { registerProjectRoutes } from './project-routes.js';
 import { SESSION_COOKIE, isSameOrigin } from './security.js';
@@ -103,6 +104,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   registerServerRoutes(app, routeDeps);
   registerProjectRoutes(app, routeDeps);
   registerSettingsRoutes(app, routeDeps);
+  registerAccountRoutes(app, routeDeps);
 
   if (config.staticDir) {
     await app.register(fastifyStatic, { root: config.staticDir });

@@ -1,9 +1,9 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import QRCode from 'qrcode';
 import { z } from 'zod';
 import type { CsrfResponse, RecoveryKit, SetupStartResponse, SetupVerifyResponse } from '@basalt/shared';
 import { SetupAlreadyDoneError } from '../auth/admin-repo.js';
 import { hashPassword, validateNewPassword, validateUsername } from '../auth/passwords.js';
+import { qrSvg } from '../auth/qr.js';
 import { generateRecoveryCodes } from '../auth/recovery-codes.js';
 import { newTotpSecret, totpUri, verifyTotp } from '../auth/totp.js';
 import { audit } from '../audit/audit.js';
@@ -51,7 +51,7 @@ export function registerSetupRoutes(app: FastifyInstance, deps: RouteDeps): void
     }
     setSessionCookie(reply, token, config.cookieSecure);
     const uri = totpUri(secret, body.username);
-    return { totpUri: uri, totpSecret: secret, qrSvg: await QRCode.toString(uri, { type: 'svg', margin: 1 }) };
+    return { totpUri: uri, totpSecret: secret, qrSvg: await qrSvg(uri) };
   });
 
   app.post('/api/setup/verify-totp', { preHandler: guarded }, async (req, reply): Promise<SetupVerifyResponse | FastifyReply> => {

@@ -113,6 +113,36 @@ export class AdminRepo {
     await this.pool.query('update admin_user set setup_completed_at = now() where id = 1 and setup_completed_at is null');
   }
 
+  async setPassword(hash: string): Promise<void> {
+    await this.pool.query('update admin_user set password_hash = $1 where id = 1', [hash]);
+  }
+
+  async setPendingTotp(secret: string): Promise<void> {
+    await this.pool.query(
+      'update admin_user set totp_pending_enc = $1, totp_pending_at = now() where id = 1',
+      [seal(this.key, secret)],
+    );
+  }
+
+  async getPendingTotp(): Promise<{ secret: string; at: Date } | null> {
+    const r = await this.pool.query('select totp_pending_enc, totp_pending_at from admin_user where id = 1');
+    const row = r.rows[0];
+    if (!row || row.totp_pending_enc === null || row.totp_pending_at === null) return null;
+    return { secret: open(this.key, row.totp_pending_enc), at: row.totp_pending_at };
+  }
+
+  /** One statement; requires a pending secret, so of two concurrent confirms only one updates a row. */
+  async confirmPendingTotp(step: number): Promise<boolean> {
+    const r = await this.pool.query(
+      `update admin_user
+         set totp_secret_enc = totp_pending_enc, totp_last_step = $1, totp_pending_enc = null, totp_pending_at = null
+       where id = 1 and totp_pending_enc is not null and totp_pending_at is not null
+       returning id`,
+      [step],
+    );
+    return r.rowCount === 1;
+  }
+
   async setTotpLastStep(step: number): Promise<void> {
     await this.pool.query('update admin_user set totp_last_step = $1 where id = 1', [step]);
   }
