@@ -10,8 +10,18 @@ interface ServerRow {
 
 const managedName = (major: number): string => `basalt-pg${major}`;
 
+export interface RegistryOptions {
+  /** Called after a probe finds a managed server online; errors are logged, not thrown. */
+  onOnline?: (major: number) => Promise<void>;
+  logger?: { warn(msg: string): void };
+}
+
 export class ServerRegistry {
-  constructor(private readonly meta: pg.Pool, private readonly config: Config) {}
+  constructor(
+    private readonly meta: pg.Pool,
+    private readonly config: Config,
+    private readonly opts: RegistryOptions = {},
+  ) {}
 
   async syncManaged(): Promise<void> {
     const { pgVersions, pgPrimaryVersion, pgEndpoints } = this.config;
@@ -75,6 +85,11 @@ export class ServerRegistry {
     );
     const lastCheckedAt = checked.rows[0]!.last_checked_at.toISOString();
     if (result.status !== 'online') return { ...base, status, statusDetail: detail, ...noStats, lastCheckedAt };
+    if (row.kind === 'managed' && this.opts.onOnline) {
+      await this.opts.onOnline(row.major_version).catch((e: unknown) => {
+        this.opts.logger?.warn(`onOnline for Postgres ${row.major_version} failed: ${e instanceof Error ? e.message : String(e)}`);
+      });
+    }
     return {
       ...base, status, statusDetail: null, versionString: result.versionString, uptimeSeconds: result.uptimeSeconds,
       connections: result.connections, maxConnections: result.maxConnections, sharedBuffers: result.sharedBuffers, lastCheckedAt,

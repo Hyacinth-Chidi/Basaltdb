@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { GenericContainer, getContainerRuntimeClient, Wait, type StartedTestContainer } from 'testcontainers';
 import type { PgEndpoint } from '../../src/config.js';
+import type { HbaStore } from '../../src/hba/store.js';
 import { PG_IMAGES } from './images.js';
 
 const ENTRYPOINT = fileURLToPath(new URL('../../../deploy/pg/entrypoint.sh', import.meta.url));
@@ -161,4 +162,15 @@ export async function startManagedPg(
       await Promise.all([container.stop(), psqlContainer?.then((c) => c.stop())]);
     },
   };
+}
+
+/** An HbaStore over a ManagedPg's container; ignores `major` (one container is one server). */
+export class ContainerHbaStore implements HbaStore {
+  constructor(private readonly managed: ManagedPg) {}
+  read(_major: number): Promise<string | null> {
+    return this.managed.readInternetRules();
+  }
+  write(_major: number, content: string): Promise<void> {
+    return this.managed.writeInternetRules(content);
+  }
 }
