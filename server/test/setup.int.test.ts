@@ -6,14 +6,15 @@ type TestApp = Awaited<ReturnType<typeof makeTestApp>>;
 const PASSWORD = 'correct horse battery';
 let t: TestApp;
 let fresh: TestApp;
+let race: TestApp;
 let TOKEN: string;
 
 beforeAll(async () => {
-  [t, fresh] = await Promise.all([makeTestApp(), makeTestApp()]);
-  await Promise.all([t.app.ready(), fresh.app.ready()]);
+  [t, fresh, race] = await Promise.all([makeTestApp(), makeTestApp(), makeTestApp()]);
+  await Promise.all([t.app.ready(), fresh.app.ready(), race.app.ready()]);
   TOKEN = t.deps.config.setupToken;
 }, 180_000);
-afterAll(async () => { await t?.close(); await fresh?.close(); });
+afterAll(async () => { await t?.close(); await fresh?.close(); await race?.close(); });
 
 const start = (a: TestApp, body: object, headers: object = {}) =>
   a.app.inject({ method: 'POST', url: '/api/setup/start', payload: body, headers });
@@ -107,5 +108,34 @@ describe('restarting an incomplete setup', () => {
     expect(old.statusCode).toBe(401);
     const c2 = cookieFrom(second);
     expect((await session(fresh, c2)).json().setupState).toBe('in-progress');
+  });
+});
+
+describe('concurrency', () => {
+  it('keeps exactly one setup session when two starts race', async () => {
+    const [a, b] = await Promise.all([
+      start(race, { setupToken: TOKEN, username: 'racea', password: PASSWORD }),
+      start(race, { setupToken: TOKEN, username: 'raceb', password: PASSWORD }),
+    ]);
+    expect([a.statusCode, b.statusCode]).toEqual([200, 200]);
+    expect((await race.deps.meta.query('select count(*)::int as n from session')).rows[0].n).toBe(1);
+    const statuses: number[] = [];
+    for (const r of [a, b]) {
+      const cookie = cookieFrom(r);
+      const info = (await session(race, cookie)).json();
+      const v = await race.app.inject({ method: 'POST', url: '/api/setup/verify-totp', headers: { cookie, 'x-csrf-token': info.csrfToken ?? 'x' }, payload: { code: '000000' } });
+      statuses.push(v.statusCode);
+    }
+    expect(statuses.sort()).toEqual([400, 401]); // winner: invalid_code; loser: no session
+  });
+
+  it('mints recovery codes only once when the same code is verified twice at once', async () => {
+    const s = await start(race, { setupToken: TOKEN, username: 'racec', password: PASSWORD });
+    const cookie = cookieFrom(s);
+    const h = { cookie, 'x-csrf-token': (await session(race, cookie)).json().csrfToken };
+    const payload = { code: await codeFor(race, s.json().totpSecret) };
+    const rs = await Promise.all([1, 2].map(() => race.app.inject({ method: 'POST', url: '/api/setup/verify-totp', headers: h, payload })));
+    expect(rs.map((r) => r.statusCode).sort()).toEqual([200, 400]);
+    expect((await race.deps.meta.query('select count(*)::int as n from recovery_code')).rows[0].n).toBe(10);
   });
 });

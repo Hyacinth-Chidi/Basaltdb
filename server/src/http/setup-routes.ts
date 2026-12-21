@@ -39,14 +39,16 @@ export function registerSetupRoutes(app: FastifyInstance, deps: RouteDeps): void
     if (invalid) return reply.code(400).send({ error: 'invalid_input', message: invalid });
 
     const secret = newTotpSecret();
+    let token = '';
     try {
-      await admins.startSetup(body.username, await hashPassword(body.password), secret);
+      // One transaction: the upsert's row lock serialises concurrent starts, so exactly one setup session survives.
+      await admins.startSetup(body.username, await hashPassword(body.password), secret, async (client) => {
+        ({ token } = await sessions.replaceAllWithin(client, 'setup', { ip: req.ip, userAgent: req.headers['user-agent'] ?? '' }));
+      });
     } catch (e) {
       if (e instanceof SetupAlreadyDoneError) return setupDone(reply);
       throw e;
     }
-    await sessions.revokeAll();
-    const { token } = await sessions.create('setup', { ip: req.ip, userAgent: req.headers['user-agent'] ?? '' });
     setSessionCookie(reply, token, config.cookieSecure);
     const uri = totpUri(secret, body.username);
     return { totpUri: uri, totpSecret: secret, qrSvg: await QRCode.toString(uri, { type: 'svg', margin: 1 }) };
@@ -58,8 +60,10 @@ export function registerSetupRoutes(app: FastifyInstance, deps: RouteDeps): void
     if (!admin) return reply.code(409).send({ error: 'setup_restart', message: 'Start setup again' });
     const result = await verifyTotp(admin.totpSecret, code, admin.totpLastStep, Math.floor(deps.clock() / 1000));
     if (!result.ok) return reply.code(400).send({ error: 'invalid_code', message: 'That code is not valid' });
-    // Spend the step first so this setup code cannot be replayed at login.
-    await admins.setTotpLastStep(result.timeStep);
+    // Atomically spend the step: no replay at login, and concurrent verifies can't both mint recovery codes.
+    if (!(await admins.claimTotpStep(result.timeStep))) {
+      return reply.code(400).send({ error: 'invalid_code', message: 'That code is not valid' });
+    }
     const recoveryCodes = generateRecoveryCodes();
     await admins.setRecoveryCodes(recoveryCodes.map(hashRecoveryCode));
     return { recoveryCodes };

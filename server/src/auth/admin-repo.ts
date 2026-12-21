@@ -41,7 +41,11 @@ export class AdminRepo {
     return r.rows[0].setup_completed_at === null ? 'in-progress' : 'done';
   }
 
-  async startSetup(username: string, passwordHash: string, totpSecret: string): Promise<void> {
+  /** `inTx` runs inside the same transaction, after the upsert holds the admin_user row lock (serialises concurrent starts). */
+  async startSetup(
+    username: string, passwordHash: string, totpSecret: string,
+    inTx?: (client: pg.PoolClient) => Promise<void>,
+  ): Promise<void> {
     const enc = seal(this.key, totpSecret);
     const client = await this.pool.connect();
     try {
@@ -59,6 +63,7 @@ export class AdminRepo {
       );
       if (r.rowCount === 0) throw new SetupAlreadyDoneError();
       await client.query('delete from recovery_code');
+      if (inTx) await inTx(client);
       await client.query('commit');
     } catch (e) {
       await client.query('rollback').catch(() => undefined);
@@ -96,6 +101,15 @@ export class AdminRepo {
 
   async setTotpLastStep(step: number): Promise<void> {
     await this.pool.query('update admin_user set totp_last_step = $1 where id = 1', [step]);
+  }
+
+  /** Atomically records `step` as used; false if it (or a later step) was already claimed. */
+  async claimTotpStep(step: number): Promise<boolean> {
+    const r = await this.pool.query(
+      'update admin_user set totp_last_step = $1 where id = 1 and (totp_last_step is null or totp_last_step < $1) returning id',
+      [step],
+    );
+    return r.rowCount === 1;
   }
 
   async consumeRecoveryCode(hash: string): Promise<boolean> {

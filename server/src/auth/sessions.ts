@@ -39,6 +39,20 @@ export class SessionStore {
   constructor(private readonly pool: pg.Pool, private readonly now: () => Date = () => new Date()) {}
 
   async create(kind: Session['kind'], meta: { ip: string; userAgent: string }): Promise<{ token: string; session: Session }> {
+    return this.insert(this.pool, kind, meta);
+  }
+
+  /** Deletes every session and inserts a new one on `client`, so the caller can make it atomic with other writes. */
+  async replaceAllWithin(
+    client: pg.PoolClient, kind: Session['kind'], meta: { ip: string; userAgent: string },
+  ): Promise<{ token: string; session: Session }> {
+    await client.query('delete from session');
+    return this.insert(client, kind, meta);
+  }
+
+  private async insert(
+    db: pg.Pool | pg.PoolClient, kind: Session['kind'], meta: { ip: string; userAgent: string },
+  ): Promise<{ token: string; session: Session }> {
     const token = randomToken();
     const at = this.now();
     const session: Session = {
@@ -49,7 +63,7 @@ export class SessionStore {
       lastSeenAt: at,
       expiresAt: new Date(at.getTime() + SESSION_ABSOLUTE_MS),
     };
-    await this.pool.query(
+    await db.query(
       `insert into session (id_hash, kind, csrf_token, created_at, last_seen_at, expires_at, ip, user_agent)
        values ($1, $2, $3, $4, $5, $6, $7, $8)`,
       [session.idHash, kind, session.csrfToken, at, at, session.expiresAt, meta.ip, meta.userAgent],
@@ -92,8 +106,4 @@ export class SessionStore {
     return r.rowCount ?? 0;
   }
 
-  async revokeAll(): Promise<number> {
-    const r = await this.pool.query('delete from session');
-    return r.rowCount ?? 0;
-  }
 }
