@@ -14,8 +14,9 @@ import { ApiError } from './api/client';
 import { sessionQuery } from './api/queries';
 import { resolveGate } from './auth/gate';
 import { APP_NAME } from './brand';
-import { AuthCardHeader, AuthLayout } from './components/shell/AuthLayout';
 import { Button, EmptyState, PageHeader, Toaster } from './components/ui';
+import { LoginPage } from './pages/LoginPage';
+import { SetupPage } from './pages/SetupPage';
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -51,16 +52,7 @@ function RootLayout() {
   );
 }
 
-// Placeholders: the real pages arrive in Tasks 12 and 13.
-function AuthPlaceholder({ title }: { title: string }) {
-  return (
-    <AuthLayout>
-      <AuthCardHeader title={title} description="This screen arrives in the next update." />
-      <div className="pb-5" />
-    </AuthLayout>
-  );
-}
-
+// Placeholder: the real pages arrive in Task 13.
 function PagePlaceholder({ title }: { title: string }) {
   return (
     <main className="mx-auto w-full max-w-[1280px] px-6 py-[22px]">
@@ -111,12 +103,12 @@ const indexRoute = createRoute({ getParentRoute: () => rootRoute, path: '/', com
 const setupRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/setup',
-  component: () => <AuthPlaceholder title={`Set up ${APP_NAME}`} />,
+  component: SetupPage,
 });
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/login',
-  component: () => <AuthPlaceholder title={`Sign in to ${APP_NAME}`} />,
+  component: LoginPage,
 });
 const projectsRoute = createRoute({
   getParentRoute: () => rootRoute,
