@@ -86,6 +86,35 @@ export async function databaseExists(pool: pg.Pool, db: string): Promise<boolean
   return (rowCount ?? 0) > 0;
 }
 
+/** `ALTER ROLE … PASSWORD '<verifier>'`: only a SCRAM verifier is ever interpolated. */
+export async function setRolePassword(pool: pg.Pool, p: { role: string; verifier: string }): Promise<void> {
+  const role = ident(p.role);
+  if (!SCRAM_VERIFIER_RE.test(p.verifier)) throw new Error('invalid SCRAM verifier');
+  await pool.query(`ALTER ROLE ${role} PASSWORD '${p.verifier}'`);
+}
+
+export async function setConnectionLimit(pool: pg.Pool, p: { role: string; limit: number }): Promise<void> {
+  const role = ident(p.role);
+  if (!Number.isInteger(p.limit) || p.limit < -1) throw new Error('invalid connection limit');
+  await pool.query(`ALTER ROLE ${role} CONNECTION LIMIT ${p.limit}`);
+}
+
+/** Ends the role's sessions that come from outside `subnet`, or from the gateway itself. Returns how many were ended. */
+export async function terminateOutsideSessions(
+  pool: pg.Pool,
+  p: { role: string; subnet: string; gateway: string },
+): Promise<number> {
+  const { rows } = await pool.query<{ n: string }>(
+    `select count(pg_terminate_backend(pid)) as n from pg_stat_activity
+     where usename = $1 and client_addr is not null and (not (client_addr <<= $2::inet) or client_addr = $3::inet)`,
+    [p.role, p.subnet, p.gateway],
+  );
+  return Number(rows[0]!.n);
+}
+
 /** Injectable so tests can override a single function. */
-export const pgAdmin = { dbOrRoleExists, createRoleAndDatabase, dropRoleAndDatabase, dropOwnedProject, databaseExists };
+export const pgAdmin = {
+  dbOrRoleExists, createRoleAndDatabase, dropRoleAndDatabase, dropOwnedProject, databaseExists,
+  setRolePassword, setConnectionLimit, terminateOutsideSessions,
+};
 export type PgAdmin = typeof pgAdmin;

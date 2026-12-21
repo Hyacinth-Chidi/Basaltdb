@@ -1,5 +1,6 @@
 import type pg from 'pg';
-import type { CreateProjectRequest } from '@basalt/shared';
+import { z } from 'zod';
+import type { CreateProjectRequest, UpdateProjectRequest } from '@basalt/shared';
 import { audit } from '../audit/audit.js';
 import type { Config } from '../config.js';
 import { AppError } from '../errors.js';
@@ -24,6 +25,16 @@ export interface ProjectServiceOptions {
   /** Overridable so tests can replace a single admin function. */
   pgAdmin?: PgAdmin;
 }
+
+const updateSchema = z.object({
+  displayName: z.string().trim().min(1).max(60).optional(),
+  connectionLimit: z.number().int().min(1).max(500).optional(),
+  editorTimeoutSeconds: z.number().int().min(1).max(600).optional(),
+  retentionDays: z.number().int().min(1).max(365).optional(),
+  internetAccess: z.boolean().optional(),
+  backupsEnabled: z.boolean().optional(),
+});
+const viaSchema = z.enum(['show', 'copy']);
 
 const reason = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -152,6 +163,91 @@ export class ProjectService {
       this.logger.error(`Delete of “${name}” stopped after the database was dropped; it stays in “deleting” for startup recovery: ${reason(e)}`);
       throw new AppError(500, 'delete_failed', `Couldn’t delete the project: ${reason(e)}`);
     }
+  }
+
+  private async ready(name: string): Promise<ProjectRow> {
+    const project = await this.o.repo.getReady(name);
+    if (!project) throw new AppError(404, 'not_found', 'No such project.');
+    return project;
+  }
+
+  async revealPassword(name: string, via: 'show' | 'copy', ctx: { ip: string }): Promise<string> {
+    const checkedVia = viaSchema.parse(via);
+    const project = await this.ready(name);
+    const password = await this.o.repo.getPassword(project.id);
+    if (password === null) throw new AppError(404, 'not_found', 'This project has no stored password.');
+    await audit(this.o.meta, { action: 'project.password_revealed', target: name, ip: ctx.ip, detail: { via: checkedVia } });
+    return password;
+  }
+
+  async resetPassword(name: string, ctx: { ip: string }): Promise<string> {
+    const project = await this.ready(name);
+    const password = generateProjectPassword();
+    try {
+      await this.admin.setRolePassword(this.o.pools.get(project.majorVersion), { role: project.roleName, verifier: scramVerifier(password) });
+    } catch (e) {
+      throw new AppError(500, 'update_failed', `Couldn’t reset the password: ${reason(e)}`);
+    }
+    try {
+      await this.o.repo.setPassword(project.id, password);
+    } catch (e) {
+      // The role already has the new password but it is not stored; another reset recovers.
+      this.logger.error(`Password of “${name}” was changed on Postgres but could not be stored; reset it again: ${reason(e)}`);
+      throw e;
+    }
+    await audit(this.o.meta, { action: 'project.password_reset', target: name, ip: ctx.ip });
+    return password;
+  }
+
+  async update(name: string, req: UpdateProjectRequest, ctx: { ip: string }): Promise<ProjectRow> {
+    const patch = updateSchema.parse(req);
+    const { repo, pools, hba, meta, config } = this.o;
+    const project = await this.ready(name);
+    const current: Record<keyof UpdateProjectRequest, unknown> = {
+      displayName: project.displayName, connectionLimit: project.connectionLimit, editorTimeoutSeconds: project.editorTimeoutSeconds,
+      internetAccess: project.internetAccess, backupsEnabled: project.backupsEnabled, retentionDays: project.retentionDays,
+    };
+    const changed = (Object.keys(patch) as Array<keyof UpdateProjectRequest>).filter((k) => patch[k] !== undefined && patch[k] !== current[k]);
+    if (changed.length === 0) return project;
+    const internetChanged = changed.includes('internetAccess');
+    const otherFields = changed.filter((k) => k !== 'internetAccess');
+    const { internetAccess, ...rest } = patch;
+    const auditUpdated = () => audit(meta, { action: 'project.updated', target: name, ip: ctx.ip, detail: { fields: otherFields } });
+
+    if (changed.includes('connectionLimit')) {
+      try {
+        await this.admin.setConnectionLimit(pools.get(project.majorVersion), { role: project.roleName, limit: patch.connectionLimit! });
+      } catch (e) {
+        throw new AppError(500, 'update_failed', `Couldn’t update the project: ${reason(e)}`);
+      }
+    }
+    let row = otherFields.length > 0 ? await repo.update(project.id, rest) : project;
+    if (internetChanged) {
+      row = await repo.update(project.id, { internetAccess });
+      try {
+        await hba.sync(project.majorVersion);
+      } catch (e) {
+        await repo.update(project.id, { internetAccess: project.internetAccess }).catch((re: unknown) => {
+          this.logger.error(`Could not revert internet access of “${name}” after a failed pg_hba sync: ${reason(re)}`);
+        });
+        if (otherFields.length > 0) await auditUpdated();
+        throw e;
+      }
+      await audit(meta, { action: internetAccess ? 'project.internet_on' : 'project.internet_off', target: name, ip: ctx.ip });
+    }
+    if (otherFields.length > 0) await auditUpdated();
+
+    if (internetChanged && !internetAccess && config.netSubnet && config.netGateway) {
+      try {
+        await this.admin.terminateOutsideSessions(pools.get(project.majorVersion), {
+          role: project.roleName, subnet: config.netSubnet, gateway: config.netGateway,
+        });
+      } catch (e) {
+        this.logger.error(`Internet access of “${name}” is off, but its open outside sessions could not be ended: ${reason(e)}`);
+        throw new AppError(500, 'update_failed', `Internet access is off, but open outside connections could not be ended: ${reason(e)}`);
+      }
+    }
+    return row;
   }
 
   /** Finishes what a crash left behind: drops the objects and the row of every project stuck in creating or deleting. */
