@@ -99,6 +99,13 @@ describe('login', () => {
     expect((await login('000000', '6.6.6.6')).json().error).toBe('too_many_attempts');
   });
 
+  it('counts attempts before any await, so a concurrent burst cannot bypass the throttle', async () => {
+    const rs = await Promise.all(Array.from({ length: 10 }, () => login('000000', '3.3.3.3')));
+    const statuses = rs.map((r) => r.statusCode);
+    expect(statuses.filter((s) => s === 401)).toHaveLength(5);
+    expect(statuses.filter((s) => s === 429)).toHaveLength(5);
+  });
+
   it('throttle keys on forwarded client IP', async () => {
     const send = (xff: string, code: string) => proxied.app.inject({
       method: 'POST', url: '/api/auth/login', remoteAddress: '172.18.0.5', headers: { 'x-forwarded-for': xff },

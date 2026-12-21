@@ -37,6 +37,8 @@ export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void 
     if (throttle.isBlocked(ip)) {
       return reply.code(429).send({ error: 'too_many_attempts', message: 'Too many attempts. Try again in a few minutes.' });
     }
+    // Count the attempt before any await so concurrent bursts can't all pass the check; success refunds it via reset.
+    throttle.recordFailure(ip);
 
     const admin = await admins.get();
     const userOk = admin !== null && safeEqual(body.username, admin.username);
@@ -54,7 +56,6 @@ export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void 
     }
 
     if (method === null) {
-      throttle.recordFailure(ip);
       await audit(meta, { action: 'auth.login_failed', ip, detail: { username: body.username.slice(0, 64) } });
       return reply.code(401).send({ error: 'invalid_credentials', message: 'Wrong username, password or code.' });
     }
