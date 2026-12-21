@@ -1,20 +1,23 @@
 import { ScrollText } from 'lucide-react';
 import { useAuditLog } from '../../api/queries';
 import { Button, EmptyState } from '../../components/ui';
+import { auditLogView, loadMoreError } from '../../lib/audit-log';
 import { NO_VALUE, formatAuditDetail, formatDateTime } from '../../lib/format';
 import { Section } from './parts';
 
 export function AuditLogSection() {
   const audit = useAuditLog();
   const entries = audit.data?.pages.flatMap((page) => page.entries) ?? [];
+  const view = auditLogView({ hasData: Boolean(audit.data), isError: audit.isError, entryCount: entries.length });
+  const moreError = loadMoreError({ isFetchNextPageError: audit.isFetchNextPageError, message: audit.error?.message });
 
   return (
     <Section title="Audit log">
-      {audit.isError && !audit.data ? (
-        <p className="px-4 py-3 text-danger-soft">Couldn't load the audit log. {audit.error.message}</p>
-      ) : !audit.data ? (
+      {view === 'error' ? (
+        <p className="px-4 py-3 text-danger-soft">Couldn't load the audit log. {audit.error?.message}</p>
+      ) : view === 'loading' ? (
         <p className="px-4 py-3 text-muted">Loading…</p>
-      ) : entries.length === 0 ? (
+      ) : view === 'empty' ? (
         <div className="p-4">
           <EmptyState icon={ScrollText} title="No activity yet." body="Sign-ins, password reveals and project changes show up here." />
         </div>
@@ -49,10 +52,15 @@ export function AuditLogSection() {
             </table>
           </div>
           {audit.hasNextPage && (
-            <div className="border-t border-border-soft px-4 py-3">
+            <div className="flex items-center gap-3 border-t border-border-soft px-4 py-3">
               <Button variant="secondary" loading={audit.isFetchingNextPage} onClick={() => void audit.fetchNextPage()}>
                 Load more
               </Button>
+              {moreError && (
+                <p role="alert" className="text-xs text-danger-soft">
+                  {moreError}
+                </p>
+              )}
             </div>
           )}
         </>
