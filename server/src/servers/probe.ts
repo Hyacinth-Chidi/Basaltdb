@@ -17,12 +17,12 @@ const NETWORK_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EHOSTUNREACH', 'EAI
 const AUTH_SQLSTATES = new Set(['28P01', '28000']);
 
 /** Distinguishes "not running" from "wrong login" from anything else. Never includes the password. */
-function describeFailure(e: unknown, endpoint: PgEndpoint, user: string, expectedMajor: number): string {
+export function describeFailure(e: unknown, endpoint: PgEndpoint, user: string, expectedMajor: number): string {
   const err = e as { code?: unknown; message?: unknown };
   const code = typeof err?.code === 'string' ? err.code : undefined;
   const message = typeof err?.message === 'string' ? err.message : String(e);
   const where = `${endpoint.host}:${endpoint.port}`;
-  if ((code !== undefined && NETWORK_CODES.has(code)) || /timeout exceeded when trying to connect/i.test(message)) {
+  if ((code !== undefined && NETWORK_CODES.has(code)) || /timeout (exceeded when trying to connect|expired)/i.test(message)) {
     return `can't reach ${where} — is basalt-pg${expectedMajor} running? Check that pg${expectedMajor} is in COMPOSE_PROFILES.`;
   }
   if (code !== undefined && AUTH_SQLSTATES.has(code)) {
