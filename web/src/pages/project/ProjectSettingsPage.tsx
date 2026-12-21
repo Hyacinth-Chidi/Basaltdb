@@ -79,17 +79,26 @@ function PasswordSection({ project }: { project: ProjectDetail }) {
   // The new password lives here only while the dialog is open; closing drops it.
   const [password, setPassword] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const reset = useMutation({
-    mutationFn: () => api<PasswordResponse>(`/api/projects/${encodeURIComponent(project.name)}/reset-password`, { method: 'POST' }),
-    onSuccess: (r) => setPassword(r.password),
-    onError: (e) => setError(messageOf(e, "Couldn't reset the password.")),
-  });
+  const [resetting, setResetting] = useState(false);
+
+  // Not a mutation: TanStack's MutationCache would keep the response (the password) for its gcTime.
+  async function reset(): Promise<void> {
+    setError(null);
+    setResetting(true);
+    try {
+      const r = await api<PasswordResponse>(`/api/projects/${encodeURIComponent(project.name)}/reset-password`, { method: 'POST' });
+      setPassword(r.password);
+    } catch (e) {
+      setError(messageOf(e, "Couldn't reset the password."));
+    } finally {
+      setResetting(false);
+    }
+  }
 
   function close(): void {
     setOpen(false);
     setPassword(null);
     setError(null);
-    reset.reset();
   }
 
   return (
@@ -102,22 +111,19 @@ function PasswordSection({ project }: { project: ProjectDetail }) {
       <Dialog
         open={open}
         onClose={close}
-        dismissable={!reset.isPending}
+        dismissable={!resetting}
         title={password === null ? 'Reset password' : 'New password'}
         widthClass={password === null ? 'max-w-[460px]' : 'max-w-[640px]'}
         footer={
           password === null ? (
             <>
-              <Button variant="ghost" onClick={close} disabled={reset.isPending}>
+              <Button variant="ghost" onClick={close} disabled={resetting}>
                 Cancel
               </Button>
               <Button
                 variant="danger"
-                loading={reset.isPending}
-                onClick={() => {
-                  setError(null);
-                  reset.mutate();
-                }}
+                loading={resetting}
+                onClick={() => void reset()}
               >
                 Reset password
               </Button>

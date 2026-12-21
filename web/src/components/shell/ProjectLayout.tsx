@@ -66,7 +66,7 @@ export function ProjectLayout() {
             ) : project.isPending ? (
               <p className="text-md text-muted">Loading project…</p>
             ) : (
-              <Outlet />
+              <Outlet key={name} />
             )}
           </main>
         </div>

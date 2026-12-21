@@ -1,6 +1,6 @@
 import type { ConnectionInfo } from '@basalt/shared';
 import { describe, expect, it } from 'vitest';
-import { buildConnection } from './connection';
+import { buildConnection, passwordFor } from './connection';
 
 const info: ConnectionInfo = {
   database: 'shop',
@@ -63,5 +63,15 @@ describe('buildConnection', () => {
     expect(c.snippets.prisma).toBe(
       `${head}import { PrismaPg } from '@prisma/adapter-pg';\nimport { PrismaClient } from './generated/prisma/client';\n\nconst adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });\nexport const prisma = new PrismaClient({ adapter });`,
     );
+  });
+});
+
+describe('passwordFor', () => {
+  it('returns the password for its own project', () => {
+    expect(passwordFor({ project: 'a', password: 'pw-a' }, 'a')).toBe('pw-a');
+  });
+  it('returns null for another project or no secret', () => {
+    expect(passwordFor({ project: 'a', password: 'pw-a' }, 'b')).toBeNull();
+    expect(passwordFor(null, 'a')).toBeNull();
   });
 });

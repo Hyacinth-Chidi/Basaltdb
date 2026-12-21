@@ -41,3 +41,14 @@ export function buildConnection(
     },
   };
 }
+
+/** A password and the project it belongs to. */
+export interface ProjectSecret {
+  project: string;
+  password: string;
+}
+
+/** The secret's password, only if it belongs to `project`: one project's password must never build another's URL. */
+export function passwordFor(secret: ProjectSecret | null, project: string): string | null {
+  return secret !== null && secret.project === project ? secret.password : null;
+}

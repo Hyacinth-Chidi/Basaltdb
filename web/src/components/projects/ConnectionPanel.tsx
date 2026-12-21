@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Eye, EyeOff } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { ApiError, api } from '../../api/client';
-import { buildConnection, type ConnectionSnippets } from '../../lib/connection';
+import { buildConnection, passwordFor, type ConnectionSnippets, type ProjectSecret } from '../../lib/connection';
 import { Button, CopyButton, Segmented, Tabs, toast } from '../ui';
 
 type Mode = 'vps' | 'elsewhere';
@@ -33,35 +33,39 @@ export function ConnectionPanel({ info: infoProp, password, projectName }: Conne
   const info = override !== null && override.base === infoProp ? override.value : infoProp;
   const [mode, setMode] = useState<Mode>('vps');
   const [tab, setTab] = useState<keyof ConnectionSnippets>('env');
-  const [revealed, setRevealed] = useState<string | null>(password ?? null);
-  const [shown, setShown] = useState(false);
+  // Every secret is tagged with its project, so a panel that is reused for another project can't use this one's.
+  const [secret, setSecret] = useState<ProjectSecret | null>(password === undefined ? null : { project: projectName, password });
+  const [shownFor, setShownFor] = useState<string | null>(null);
   const [enabling, setEnabling] = useState(false);
+  const revealed = passwordFor(secret, projectName);
+  const shown = shownFor === projectName;
   // Two quick clicks must not reveal (and audit) twice.
-  const pending = useRef<Promise<string> | null>(null);
-  const known = useRef<string | null>(password ?? null);
+  const pending = useRef<{ project: string; promise: Promise<string> } | null>(null);
 
   function reveal(via: Via): Promise<string> {
-    if (known.current !== null) return Promise.resolve(known.current);
-    pending.current ??= api<PasswordResponse>(`/api/projects/${encodeURIComponent(projectName)}/reveal-password`, {
+    if (revealed !== null) return Promise.resolve(revealed);
+    if (pending.current?.project === projectName) return pending.current.promise;
+    const project = projectName;
+    const promise = api<PasswordResponse>(`/api/projects/${encodeURIComponent(project)}/reveal-password`, {
       method: 'POST',
       body: { via },
     })
       .then((r) => {
-        known.current = r.password;
-        setRevealed(r.password);
+        setSecret({ project, password: r.password });
         return r.password;
       })
       .finally(() => {
-        pending.current = null;
+        if (pending.current?.promise === promise) pending.current = null;
       });
-    return pending.current;
+    pending.current = { project, promise };
+    return promise;
   }
 
   async function toggleShow(): Promise<void> {
-    if (shown) return setShown(false);
+    if (shown) return setShownFor(null);
     try {
       await reveal('show');
-      setShown(true);
+      setShownFor(projectName);
     } catch (e) {
       toast(e instanceof ApiError ? e.message : "Couldn't show the password.");
     }
