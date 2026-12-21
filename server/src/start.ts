@@ -38,6 +38,7 @@ export async function startServer(
   const meta: pg.Pool = createPool(primary, config.pgAdminUser, config.pgAdminPassword, config.metaDatabase);
   let vps: VpsSampler | undefined;
   let app: FastifyInstance | undefined;
+  let projects: ProjectService | undefined;
   const pools = new AdminPools(config);
   try {
     await runMigrations(meta, MIGRATIONS_DIR);
@@ -55,7 +56,7 @@ export async function startServer(
     });
     await registry.syncManaged();
     // Not exposed over HTTP yet; the project routes use it.
-    const projects = new ProjectService({
+    projects = new ProjectService({
       repo, settings: new SettingsRepo(meta), pools, hba, meta, config, registry, logger: stderrLogger,
     });
     await projects.recoverInterrupted().catch((e: unknown) => {
@@ -78,12 +79,14 @@ export async function startServer(
     const address = app.server.address();
     const port = typeof address === 'object' && address ? address.port : config.httpPort;
     const sampler = vps;
+    const svc = projects;
     const server = app;
     return {
       app: server,
       url: `http://127.0.0.1:${port}`,
       close: async () => {
         sampler.stop();
+        svc.close();
         await server.close();
         await pools.closeAll();
         await meta.end();
@@ -91,6 +94,7 @@ export async function startServer(
     };
   } catch (err) {
     vps?.stop();
+    projects?.close();
     await app?.close().catch(() => {});
     await pools.closeAll().catch(() => {});
     await meta.end().catch(() => {});

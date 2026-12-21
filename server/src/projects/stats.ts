@@ -1,3 +1,4 @@
+import type pg from 'pg';
 import type { ProjectHealth, ProjectOverview, TableSize, VpsStats } from '@basalt/shared';
 import type { AdminPools } from '../servers/admin-pools.js';
 import type { ServerRegistry } from '../servers/registry.js';
@@ -23,6 +24,30 @@ export function projectHealth(
   const { diskTotalBytes: total, diskUsedBytes: used } = disk;
   if (total !== null && used !== null && total > 0 && used / total > DISK_WARN) return 'warning';
   return 'healthy';
+}
+
+/** Runs `fn` in a transaction whose timeouts are local to it, so a pooled connection never carries them into DDL. */
+async function timeboxed<T>(client: pg.ClientBase, fn: () => Promise<T>): Promise<T> {
+  try {
+    await client.query('begin');
+    await client.query("set local statement_timeout = '5s'");
+    await client.query("set local lock_timeout = '500ms'");
+    const out = await fn();
+    await client.query('commit');
+    return out;
+  } catch (e) {
+    await client.query('rollback').catch(() => {});
+    throw e;
+  }
+}
+
+async function timeboxedOnPool<T>(pool: pg.Pool, fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    return await timeboxed(client, () => fn(client));
+  } finally {
+    client.release();
+  }
 }
 
 const UNREACHABLE: ProjectSummaryStats = { sizeBytes: null, connections: null, health: 'unreachable' };
@@ -69,14 +94,14 @@ export class ProjectStats {
     try {
       status = (await this.o.registry.managedServer(major))?.status ?? null;
       if (status === null || status === 'offline' || status === 'disabled') return { figures, status };
-      const { rows } = await this.o.pools.get(major).query<{ datname: string; size: string; connections: string }>(
+      const { rows } = await timeboxedOnPool(this.o.pools.get(major), (c) => c.query<{ datname: string; size: string; connections: string }>(
         `select d.datname, pg_database_size(d.datname) as size, coalesce(a.n, 0) as connections
          from pg_database d
          left join (select datname, count(*) as n from pg_stat_activity where backend_type = 'client backend' group by datname) a
            on a.datname = d.datname
          where d.datname = any($1::text[])`,
         [dbNames],
-      );
+      ));
       for (const r of rows) figures.set(r.datname, { sizeBytes: Number(r.size), connections: Number(r.connections) });
     } catch {
       figures.clear();
@@ -86,7 +111,7 @@ export class ProjectStats {
 
   private async tables(row: ProjectRow): Promise<{ tableCount: number | null; largestTables: TableSize[] }> {
     try {
-      return await this.o.pools.withDatabase(row.majorVersion, row.dbName, async (c) => {
+      return await this.o.pools.withDatabase(row.majorVersion, row.dbName, (c) => timeboxed(c, async () => {
         const { rows } = await c.query<{ schema: string; name: string; total: string; tuples: number; n: string }>(
           `select n.nspname as schema, c.relname as name, pg_total_relation_size(c.oid) as total, c.reltuples as tuples,
                   count(*) over () as n
@@ -100,7 +125,7 @@ export class ProjectStats {
           rowEstimate: Number(r.tuples) < 0 ? null : Math.round(Number(r.tuples)),
         }));
         return { tableCount: rows.length > 0 ? Number(rows[0]!.n) : 0, largestTables };
-      });
+      }));
     } catch {
       return { tableCount: null, largestTables: [] };
     }
@@ -109,14 +134,14 @@ export class ProjectStats {
   private async slowestQuery(row: ProjectRow): Promise<ProjectOverview['slowestQuery']> {
     try {
       await this.o.pools.prepare(row.majorVersion);
-      const { rows } = await this.o.pools.get(row.majorVersion).query<{ max_ms: number | null; since: Date | null }>(
+      const { rows } = await timeboxedOnPool(this.o.pools.get(row.majorVersion), (c) => c.query<{ max_ms: number | null; since: Date | null }>(
         `select max(s.max_exec_time) as max_ms, min(s.minmax_stats_since) as since
          from pg_stat_statements s
          join pg_database d on d.oid = s.dbid
          join pg_roles r on r.oid = s.userid
          where d.datname = $1 and r.rolname = $2`,
         [row.dbName, row.roleName],
-      );
+      ));
       const r = rows[0];
       if (!r || r.max_ms === null) return null;
       return { maxMs: Number(r.max_ms), since: r.since ? r.since.toISOString() : null };

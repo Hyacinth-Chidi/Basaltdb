@@ -2,6 +2,8 @@ import pg from 'pg';
 import type { Config } from '../config.js';
 import { createPool } from '../db/meta.js';
 
+const CONNECT_TIMEOUT_MS = 5000;
+
 /** Per-server connections for basalt_admin: a small pool on `postgres`, and short-lived clients for other databases. */
 export class AdminPools {
   private readonly pools = new Map<number, pg.Pool>();
@@ -18,7 +20,7 @@ export class AdminPools {
   get(major: number): pg.Pool {
     let pool = this.pools.get(major);
     if (!pool) {
-      pool = createPool(this.endpoint(major), this.config.pgAdminUser, this.config.pgAdminPassword, 'postgres', 3, 30_000);
+      pool = createPool(this.endpoint(major), this.config.pgAdminUser, this.config.pgAdminPassword, 'postgres', 3, 30_000, CONNECT_TIMEOUT_MS);
       this.pools.set(major, pool);
     }
     return pool;
@@ -28,6 +30,7 @@ export class AdminPools {
     const ep = this.endpoint(major);
     const client = new pg.Client({
       host: ep.host, port: ep.port, user: this.config.pgAdminUser, password: this.config.pgAdminPassword, database: db,
+      connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
     });
     // An idle-connection error would otherwise crash the process; the failure surfaces from the running query.
     client.on('error', () => {});

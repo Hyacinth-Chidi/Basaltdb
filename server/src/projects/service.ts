@@ -24,6 +24,8 @@ export interface ProjectServiceOptions {
   logger?: HbaLogger;
   /** Overridable so tests can replace a single admin function. */
   pgAdmin?: PgAdmin;
+  /** Delay of the second cut-off pass, from authentication_timeout in seconds. Default: that plus 2 s. */
+  recheckDelayMs?: (authTimeoutSec: number) => number;
 }
 
 const updateSchema = z.object({
@@ -42,10 +44,14 @@ export class ProjectService {
   private readonly o: ProjectServiceOptions;
   private readonly admin: PgAdmin;
   private readonly logger: HbaLogger;
+  private readonly recheckDelayMs: (authTimeoutSec: number) => number;
+  private readonly timers = new Set<NodeJS.Timeout>();
+  private closed = false;
 
   constructor(opts: ProjectServiceOptions) {
     this.o = opts;
     this.admin = opts.pgAdmin ?? realPgAdmin;
+    this.recheckDelayMs = opts.recheckDelayMs ?? ((s) => (s + 2) * 1000);
     this.logger = opts.logger ?? { info: () => {}, warn: () => {}, error: () => {} };
   }
 
@@ -201,17 +207,25 @@ export class ProjectService {
 
   async update(name: string, req: UpdateProjectRequest, ctx: { ip: string }): Promise<ProjectRow> {
     const patch = updateSchema.parse(req);
-    const { repo, pools, hba, meta, config } = this.o;
+    const { repo, pools, hba, meta } = this.o;
     const project = await this.ready(name);
     const current: Record<keyof UpdateProjectRequest, unknown> = {
       displayName: project.displayName, connectionLimit: project.connectionLimit, editorTimeoutSeconds: project.editorTimeoutSeconds,
       internetAccess: project.internetAccess, backupsEnabled: project.backupsEnabled, retentionDays: project.retentionDays,
     };
     const changed = (Object.keys(patch) as Array<keyof UpdateProjectRequest>).filter((k) => patch[k] !== undefined && patch[k] !== current[k]);
-    if (changed.length === 0) return project;
+    const { internetAccess, ...rest } = patch;
+    const wantsOff = internetAccess === false;
+    if (changed.length === 0) {
+      // Turning internet off again is a retry of a missed cut-off: it is idempotent and writes no audit row.
+      if (wantsOff) {
+        await this.cutOff(project);
+        this.scheduleRecheck(project);
+      }
+      return project;
+    }
     const internetChanged = changed.includes('internetAccess');
     const otherFields = changed.filter((k) => k !== 'internetAccess');
-    const { internetAccess, ...rest } = patch;
     const auditUpdated = () => audit(meta, { action: 'project.updated', target: name, ip: ctx.ip, detail: { fields: otherFields } });
 
     if (changed.includes('connectionLimit')) {
@@ -233,21 +247,77 @@ export class ProjectService {
         if (otherFields.length > 0) await auditUpdated();
         throw e;
       }
+    }
+    // Before any audit write: a failing audit must not leave outside sessions open.
+    let cutOffError: unknown = null;
+    if (wantsOff) {
+      try {
+        await this.cutOff(project);
+      } catch (e) {
+        cutOffError = e;
+      }
+      this.scheduleRecheck(project);
+    }
+    if (internetChanged) {
       await audit(meta, { action: internetAccess ? 'project.internet_on' : 'project.internet_off', target: name, ip: ctx.ip });
     }
     if (otherFields.length > 0) await auditUpdated();
-
-    if (internetChanged && !internetAccess && config.netSubnet && config.netGateway) {
-      try {
-        await this.admin.terminateOutsideSessions(pools.get(project.majorVersion), {
-          role: project.roleName, subnet: config.netSubnet, gateway: config.netGateway,
-        });
-      } catch (e) {
-        this.logger.error(`Internet access of “${name}” is off, but its open outside sessions could not be ended: ${reason(e)}`);
-        throw new AppError(500, 'update_failed', `Internet access is off, but open outside connections could not be ended: ${reason(e)}`);
-      }
-    }
+    if (cutOffError) throw cutOffError;
     return row;
+  }
+
+  /** Ends the project's sessions from outside basalt_net. Runs only where the network is known (not in dev). */
+  private async cutOff(project: ProjectRow): Promise<void> {
+    const { pools, config } = this.o;
+    if (!config.netSubnet || !config.netGateway) return;
+    try {
+      await this.admin.terminateOutsideSessions(pools.get(project.majorVersion), {
+        role: project.roleName, subnet: config.netSubnet, gateway: config.netGateway,
+      });
+    } catch (e) {
+      this.logger.error(`Internet access of “${project.name}” is off, but its open outside sessions could not be ended: ${reason(e)}`);
+      throw new AppError(500, 'update_failed', `Internet access is off, but open outside connections could not be ended; turn it off again to retry: ${reason(e)}`);
+    }
+  }
+
+  /**
+   * A backend that started authenticating before pg_hba was reloaded has no user in pg_stat_activity yet and escapes the
+   * cut-off; once authentication_timeout has passed it is either visible or gone, so run the cut-off once more.
+   */
+  private scheduleRecheck(project: ProjectRow): void {
+    const { pools, config, repo } = this.o;
+    if (this.closed || !config.netSubnet || !config.netGateway) return;
+    void (async () => {
+      let seconds = 60;
+      try {
+        const { rows } = await pools.get(project.majorVersion).query<{ s: number }>(
+          "select setting::int as s from pg_settings where name = 'authentication_timeout'",
+        );
+        if (rows[0]) seconds = rows[0].s;
+      } catch { /* keep the default */ }
+      if (this.closed) return;
+      const timer = setTimeout(() => {
+        this.timers.delete(timer);
+        void (async () => {
+          try {
+            const now = await repo.getReady(project.name);
+            if (!now || now.id !== project.id || now.internetAccess) return;
+            await this.cutOff(now);
+          } catch (e) {
+            this.logger.error(`Second cut-off of outside sessions for “${project.name}” failed: ${reason(e)}`);
+          }
+        })();
+      }, this.recheckDelayMs(seconds));
+      timer.unref();
+      this.timers.add(timer);
+    })();
+  }
+
+  /** Cancels pending re-checks (shutdown). */
+  close(): void {
+    this.closed = true;
+    for (const t of this.timers) clearTimeout(t);
+    this.timers.clear();
   }
 
   /** Finishes what a crash left behind: drops the objects and the row of every project stuck in creating or deleting. */

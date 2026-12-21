@@ -26,7 +26,7 @@ const KEY = randomBytes(32);
 const req = (name: string, internetAccess = false) => ({ name, majorVersion: 18, backupsEnabled: true, internetAccess });
 
 interface World {
-  meta: pg.Pool; pools: AdminPools; repo: ProjectRepo; registry: ServerRegistry; service: ProjectService;
+  config: ReturnType<typeof testConfig>; meta: pg.Pool; pools: AdminPools; repo: ProjectRepo; registry: ServerRegistry; service: ProjectService;
   stats: ProjectStats; close(): Promise<void>;
 }
 
@@ -49,7 +49,7 @@ async function buildWorld(
   const stats = new ProjectStats({
     pools, registry, vps: { latest: () => ({ cpuPercent: null, memTotalBytes: null, memUsedBytes: null, diskTotalBytes: 100, diskUsedBytes: 10, sampledAt: '' }) },
   });
-  return { meta, pools, repo, registry, service, stats, close: async () => { await pools.closeAll(); await meta.end(); } };
+  return { config, meta, pools, repo, registry, service, stats, close: async () => { await pools.closeAll(); await meta.end(); } };
 }
 
 const rejection = async (p: Promise<unknown>): Promise<unknown> => {
@@ -60,9 +60,17 @@ const rejection = async (p: Promise<unknown>): Promise<unknown> => {
 async function connectAs(pgc: { endpoint: { host: string; port: number } }, user: string, password: string, db: string, query = ''): Promise<pg.Client> {
   const url = `postgresql://${user}:${encodeURIComponent(password)}@${pgc.endpoint.host}:${pgc.endpoint.port}/${db}${query}`;
   const c = new pg.Client({ connectionString: url, connectionTimeoutMillis: 10_000 });
-  c.on('error', () => {});
+  c.on('error', (e) => { if (!fatal.has(c) || (e as { code?: string }).code) fatal.set(c, e); });
   await c.connect();
   return c;
+}
+
+/** The FATAL of a terminated session arrives as an 'error' event, so the next query may only report "not queryable". */
+const fatal = new WeakMap<pg.Client, Error>();
+async function expectTerminated(c: pg.Client): Promise<void> {
+  const err = await c.query('select 1').then(() => null, (e: Error) => e);
+  expect(err).not.toBeNull();
+  expect((err as { code?: string }).code ?? (fatal.get(c) as { code?: string } | undefined)?.code).toBe('57P01');
 }
 
 describe('project changes (plain Postgres)', () => {
@@ -231,6 +239,28 @@ describe('project changes (plain Postgres)', () => {
     expect(await broken.overview(a)).toMatchObject({ health: 'unreachable', tableCount: null, largestTables: [], slowestQuery: null });
   });
 
+  it('overview degrades instead of hanging while a table is locked', async () => {
+    const project = (await w.repo.getReady('stats-me'))!;
+    const locker = new pg.Client({ host: pg18.endpoint.host, port: pg18.endpoint.port, user: pg18.user, password: pg18.password, database: project.dbName });
+    await locker.connect();
+    try {
+      await locker.query('begin');
+      await locker.query('lock table public.t1 in access exclusive mode');
+      const started = Date.now();
+      const o = await w.stats.overview(project);
+      expect(Date.now() - started).toBeLessThan(5000);
+      expect(o).toMatchObject({ tableCount: null, largestTables: [] });
+      expect(o.sizeBytes).toBeGreaterThan(0);
+    } finally {
+      await locker.query('rollback').catch(() => {});
+      await locker.end();
+    }
+    // Back to normal once the lock is gone, and the pool carries no leftover timeouts.
+    expect((await w.stats.overview(project)).tableCount).toBe(2);
+    const { rows } = await w.pools.get(18).query("select current_setting('statement_timeout') as st, current_setting('lock_timeout') as lt");
+    expect(rows[0]).toEqual({ st: '0', lt: '0' });
+  }, 20_000);
+
   it('pg-admin helpers refuse bad identifiers and verifiers', async () => {
     const pool = w.pools.get(18);
     await expect(pgAdmin.setRolePassword(pool, { role: 'x; drop', verifier: 'SCRAM-SHA-256$4096:a$b:c' })).rejects.toThrow('invalid identifier');
@@ -307,7 +337,7 @@ describe('internet access (managed Postgres, pg_hba)', () => {
     await old.query('select 1');
     const off = await w.service.update('net-off', { internetAccess: false, retentionDays: 21 }, ctx);
     expect(off).toMatchObject({ internetAccess: false, retentionDays: 21 });
-    await expect(old.query('select 1')).rejects.toMatchObject({ code: '57P01' });
+    await expectTerminated(old);
     await expect(connectAs(managed, 'net_off', password, 'net_off', ssl)).rejects.toMatchObject({ code: '28000' });
     expect(await ruleCount('net_off')).toBe(0);
     const { rows } = await w.meta.query("select action, detail from audit_log where target = 'net-off' and action like 'project.%' order by id");
@@ -327,4 +357,66 @@ describe('internet access (managed Postgres, pg_hba)', () => {
     const { rows } = await w.meta.query("select action, detail from audit_log where target = 'net-bad' and action like 'project.%' order by id");
     expect(rows.map((r) => r.action)).toEqual(['project.created', 'project.updated']);
   });
+  const failingMeta = { query: async () => { throw new Error('audit table gone'); } } as unknown as pg.Pool;
+  const serviceWith = (over: Partial<ConstructorParameters<typeof ProjectService>[0]>) => new ProjectService({
+    repo: w.repo, settings: new SettingsRepo(w.meta), pools: w.pools, meta: w.meta, registry: w.registry,
+    config: w.config, logger, hba: new HbaManager({ store: new ContainerHbaStore(managed), pools: w.pools, listInternetProjects: (m) => w.repo.internetProjects(m), logger }),
+    ...over,
+  });
+
+  it('an audit failure after turning internet off still ends outside sessions', async () => {
+    const { password } = await w.service.create(req('net-audit', true), ctx);
+    const old = await connectEventually('net_audit', password, 'net_audit');
+    await old.query('select 1');
+    await expect(serviceWith({ meta: failingMeta }).update('net-audit', { internetAccess: false }, ctx)).rejects.toThrow('audit table gone');
+    expect((await w.repo.getReady('net-audit'))!.internetAccess).toBe(false);
+    await expectTerminated(old);
+  });
+
+  it('{ internetAccess: false } on an already-off project ends a lingering outside session', async () => {
+    const { password } = await w.service.create(req('net-retry', true), ctx);
+    const lingering = await connectEventually('net_retry', password, 'net_retry');
+    await lingering.query('select 1');
+    // The state a missed cut-off leaves: row and hba say off (the rule file is untouched here), a session is still open.
+    const project = (await w.repo.getReady('net-retry'))!;
+    await w.repo.update(project.id, { internetAccess: false });
+    await w.service.update('net-retry', { internetAccess: false }, ctx);
+    await expectTerminated(lingering);
+    expect((await w.meta.query("select 1 from audit_log where target = 'net-retry' and action like 'project.internet%'")).rowCount).toBe(0);
+  });
+
+  it('a second pass ends a session that got in after the first one, and close() cancels it', async () => {
+    const { password } = await w.service.create(req('net-late', true), ctx);
+    const noSync = { sync: async () => {} } as never;
+    const svc = serviceWith({ hba: noSync, recheckDelayMs: () => 1500 });
+    await svc.update('net-late', { internetAccess: false }, ctx);
+    // The rule is still in the file (sync was a stub), so this session authenticates after the first pass.
+    const late = await connectEventually('net_late', password, 'net_late');
+    await late.query('select 1');
+    await sleep(2500);
+    await expectTerminated(late);
+
+    const { password: p2 } = await w.service.create(req('net-closed', true), ctx);
+    const cancelled = serviceWith({ hba: noSync, recheckDelayMs: () => 1000 });
+    await cancelled.update('net-closed', { internetAccess: false }, ctx);
+    await sleep(300); // let the timer be set
+    cancelled.close();
+    const survivor = await connectEventually('net_closed', p2, 'net_closed');
+    await sleep(1800);
+    await expect(survivor.query('select 1')).resolves.toBeDefined();
+    await survivor.end();
+  }, 30_000);
+
+  it('the second pass skips a project that was turned on again', async () => {
+    const { password } = await w.service.create(req('net-again', true), ctx);
+    const noSync = { sync: async () => {} } as never;
+    const svc = serviceWith({ hba: noSync, recheckDelayMs: () => 1200 });
+    await svc.update('net-again', { internetAccess: false }, ctx);
+    await svc.update('net-again', { internetAccess: true }, ctx);
+    const c = await connectEventually('net_again', password, 'net_again');
+    await sleep(2000);
+    await expect(c.query('select 1')).resolves.toBeDefined();
+    await c.end();
+    svc.close();
+  }, 30_000);
 });
