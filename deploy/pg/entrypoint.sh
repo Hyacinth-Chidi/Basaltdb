@@ -41,6 +41,36 @@ is_ipv4_cidr() {
   esac
 }
 
+# ipv4_int ADDRESS: the address as a number (validate it with is_ipv4 first; without leading zeros no octet is
+# read as octal here either).
+ipv4_int() {
+  old_ifs=$IFS
+  IFS=.
+  # shellcheck disable=SC2086 # split on the dots on purpose
+  set -- $1
+  IFS=$old_ifs
+  echo $(( ($1 << 24) + ($2 << 16) + ($3 << 8) + $4 ))
+}
+
+# in_cidr ADDRESS_INT NETWORK_INT PREFIX: whether the address is inside NETWORK/PREFIX.
+in_cidr() {
+  cidr_mask=$(( (0xFFFFFFFF << (32 - $3)) & 0xFFFFFFFF ))
+  [ $(( $1 & cidr_mask )) -eq $(( $2 & cidr_mask )) ]
+}
+
+# is_private_subnet VALUE: an IPv4 CIDR with a prefix from /8 to /30 that lies inside 10.0.0.0/8, 172.16.0.0/12 or
+# 192.168.0.0/16. Docker never creates anything else, and a wider value would let the sameuser rule admit
+# clients from outside Docker.
+is_private_subnet() {
+  is_ipv4_cidr "$1" || return 1
+  subnet_bits=${1#*/}
+  [ "$subnet_bits" -ge 8 ] && [ "$subnet_bits" -le 30 ] || return 1
+  subnet_net=$(ipv4_int "${1%/*}")
+  in_cidr "$subnet_net" $(( 10 << 24 )) 8 ||
+    { [ "$subnet_bits" -ge 12 ] && in_cidr "$subnet_net" $(( (172 << 24) + (16 << 16) )) 12; } ||
+    { [ "$subnet_bits" -ge 16 ] && in_cidr "$subnet_net" $(( (192 << 24) + (168 << 16) )) 16; }
+}
+
 invalid() {
   echo "basalt: $1 is missing or invalid; run deploy/init.sh again" >&2
   exit 1
@@ -49,7 +79,9 @@ invalid() {
 # 1. Validate the env before anything is written.
 is_ipv4 "${BASALT_APP_INTERNAL_IP:-}" || invalid BASALT_APP_INTERNAL_IP
 is_ipv4 "${BASALT_NET_GATEWAY:-}" || invalid BASALT_NET_GATEWAY
-is_ipv4_cidr "${BASALT_NET_SUBNET:-}" || invalid BASALT_NET_SUBNET
+is_private_subnet "${BASALT_NET_SUBNET:-}" || invalid BASALT_NET_SUBNET
+in_cidr "$(ipv4_int "$BASALT_NET_GATEWAY")" "$(ipv4_int "${BASALT_NET_SUBNET%/*}")" "${BASALT_NET_SUBNET#*/}" ||
+  invalid BASALT_NET_GATEWAY
 
 # 2. TLS. An existing key and certificate are kept. They are generated under temporary names and the old pair
 # is removed first, so an interrupted start leaves a file missing (regenerated next time), never a mismatch.

@@ -55,9 +55,13 @@ describe('Postgres access rules (deploy/pg/entrypoint.sh)', () => {
   });
 
   it('rejects basalt_admin from another container', async () => {
-    const r = await managed.runPsql(innerUrl('basalt_admin', managed.adminPassword, 'postgres'), 'select 1');
-    expect(r.exitCode).not.toBe(0);
-    expect(r.output).toMatch(HBA_REJECTS);
+    // The image creates a database named after POSTGRES_USER, so without the basalt_admin reject rule the
+    // sameuser rule would let any basalt_net container that knows the password in as the superuser.
+    for (const db of ['postgres', 'basalt_admin']) {
+      const r = await managed.runPsql(innerUrl('basalt_admin', managed.adminPassword, db), 'select 1');
+      expect(r.exitCode, db).not.toBe(0);
+      expect(r.output, db).toMatch(HBA_REJECTS);
+    }
   });
 
   it('rejects a project role from the gateway while internet access is off', async () => {
@@ -103,9 +107,17 @@ describe('Postgres access rules (deploy/pg/entrypoint.sh)', () => {
     ).rejects.toThrow(/self[- ]signed certificate/);
   });
 
-  it('refuses to start when BASALT_NET_SUBNET is invalid', async () => {
-    await expect(startManagedPg(18, { env: { BASALT_NET_SUBNET: 'nope' } })).rejects.toThrow(
-      'basalt: BASALT_NET_SUBNET is missing or invalid; run deploy/init.sh again',
+  // The other values come from the bridge network (172.17.0.0/16 here) and are valid, so each row is refused
+  // because of the one value it changes.
+  it.each<{ name: string; env: Record<string, string>; variable: string }>([
+    { name: 'BASALT_NET_SUBNET is invalid', env: { BASALT_NET_SUBNET: 'nope' }, variable: 'BASALT_NET_SUBNET' },
+    { name: 'BASALT_NET_SUBNET is 0.0.0.0/0', env: { BASALT_NET_SUBNET: '0.0.0.0/0' }, variable: 'BASALT_NET_SUBNET' },
+    { name: 'BASALT_NET_SUBNET is a public range', env: { BASALT_NET_SUBNET: '8.8.0.0/16' }, variable: 'BASALT_NET_SUBNET' },
+    { name: 'BASALT_NET_SUBNET is narrower than /30', env: { BASALT_NET_SUBNET: '172.17.0.0/31' }, variable: 'BASALT_NET_SUBNET' },
+    { name: 'BASALT_NET_GATEWAY is outside BASALT_NET_SUBNET', env: { BASALT_NET_GATEWAY: '192.168.0.1' }, variable: 'BASALT_NET_GATEWAY' },
+  ])('refuses to start when $name', async ({ env, variable }) => {
+    await expect(startManagedPg(18, { env })).rejects.toThrow(
+      `basalt: ${variable} is missing or invalid; run deploy/init.sh again`,
     );
   });
 });

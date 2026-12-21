@@ -69,4 +69,34 @@ describe('loadConfig', () => {
   it.each(['172.30.0', '172.30.0.256', '::1', 'host'])('rejects BASALT_NET_GATEWAY %s', (v) => {
     expect(() => loadConfig({ ...base, BASALT_NET_GATEWAY: v })).toThrow(/BASALT_NET_GATEWAY/);
   });
+  // Same rules as deploy/pg/entrypoint.sh: pg_hba.conf's sameuser rule must never cover addresses outside Docker.
+  it.each([
+    ['10.0.0.0/8', '10.0.0.1'],
+    ['172.16.0.0/12', '172.16.0.1'],
+    ['192.168.0.0/16', '192.168.0.1'],
+    ['172.31.255.252/30', '172.31.255.253'],
+  ])('accepts the private basalt_net %s with gateway %s', (subnet, gateway) => {
+    const c = loadConfig({ ...base, BASALT_NET_SUBNET: subnet, BASALT_NET_GATEWAY: gateway });
+    expect([c.netSubnet, c.netGateway]).toEqual([subnet, gateway]);
+  });
+  it.each([
+    ['a prefix shorter than /8', '10.0.0.0/7'],
+    ['a prefix longer than /30', '172.30.0.0/31'],
+    ['0.0.0.0/0', '0.0.0.0/0'],
+    ['a public range', '8.8.0.0/16'],
+    ['a range just outside 172.16.0.0/12', '172.32.0.0/16'],
+    ['a range wider than 192.168.0.0/16', '192.168.0.0/15'],
+    ['an octet with a leading zero', '172.030.0.0/16'],
+    ['a prefix with a leading zero', '172.30.0.0/08'],
+  ])('rejects a BASALT_NET_SUBNET with %s', (_what, subnet) => {
+    expect(() => loadConfig({ ...base, BASALT_NET_SUBNET: subnet })).toThrow(/BASALT_NET_SUBNET/);
+  });
+  it('rejects a BASALT_NET_GATEWAY outside BASALT_NET_SUBNET', () => {
+    expect(() => loadConfig({ ...base, BASALT_NET_SUBNET: '172.30.0.0/24', BASALT_NET_GATEWAY: '172.30.1.1' }))
+      .toThrow(/BASALT_NET_GATEWAY.*BASALT_NET_SUBNET/);
+  });
+  it('rejects a BASALT_NET_GATEWAY with a leading zero', () => {
+    expect(() => loadConfig({ ...base, BASALT_NET_SUBNET: '172.30.0.0/24', BASALT_NET_GATEWAY: '172.30.0.01' }))
+      .toThrow(/BASALT_NET_GATEWAY/);
+  });
 });

@@ -122,20 +122,40 @@ export function loadConfig(
     pgPublishedPorts[m] = v === undefined ? 5400 + m : port(name, v, 'value');
   }
 
-  const ipv4 = (v: string): boolean => {
+  // basalt_net checks: the same rules as deploy/pg/entrypoint.sh, because pg_hba.conf's sameuser rule admits the
+  // whole subnet. Octets with a leading zero are refused (they could be read as octal).
+  const ipv4 = (v: string): number | null => {
     const parts = v.split('.');
-    return parts.length === 4 && parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255);
+    if (parts.length !== 4 || !parts.every((p) => /^(0|[1-9]\d{0,2})$/.test(p) && Number(p) <= 255)) return null;
+    return parts.reduce((n, p) => n * 256 + Number(p), 0);
   };
+  const inCidr = (addr: number, net: number, bits: number): boolean =>
+    Math.floor(addr / 2 ** (32 - bits)) === Math.floor(net / 2 ** (32 - bits));
+  const privateBlocks: [number, number][] = [[ipv4('10.0.0.0')!, 8], [ipv4('172.16.0.0')!, 12], [ipv4('192.168.0.0')!, 16]];
+
   const netSubnet = optional('BASALT_NET_SUBNET') ?? null;
+  let subnet: { net: number; bits: number } | null = null;
   if (netSubnet !== null) {
-    const [addr = '', bits = '', ...rest] = netSubnet.split('/');
-    if (rest.length > 0 || !ipv4(addr) || !/^\d{1,2}$/.test(bits) || Number(bits) > 32) {
+    const [addr = '', bitsRaw = '', ...rest] = netSubnet.split('/');
+    const net = ipv4(addr);
+    const bits = Number(bitsRaw);
+    if (rest.length > 0 || net === null || !/^(0|[1-9]\d?)$/.test(bitsRaw) || bits > 32) {
       throw new ConfigError('BASALT_NET_SUBNET must be an IPv4 CIDR such as 172.30.0.0/24');
     }
+    if (bits < 8 || bits > 30 || !privateBlocks.some(([block, blockBits]) => bits >= blockBits && inCidr(net, block, blockBits))) {
+      throw new ConfigError(
+        'BASALT_NET_SUBNET must be a private network (inside 10.0.0.0/8, 172.16.0.0/12 or 192.168.0.0/16) with a prefix from /8 to /30',
+      );
+    }
+    subnet = { net, bits };
   }
   const netGateway = optional('BASALT_NET_GATEWAY') ?? null;
-  if (netGateway !== null && !ipv4(netGateway)) {
-    throw new ConfigError('BASALT_NET_GATEWAY must be an IPv4 address such as 172.30.0.1');
+  if (netGateway !== null) {
+    const gateway = ipv4(netGateway);
+    if (gateway === null) throw new ConfigError('BASALT_NET_GATEWAY must be an IPv4 address such as 172.30.0.1');
+    if (subnet !== null && !inCidr(gateway, subnet.net, subnet.bits)) {
+      throw new ConfigError(`BASALT_NET_GATEWAY (${netGateway}) must be inside BASALT_NET_SUBNET (${netSubnet})`);
+    }
   }
 
   return {
