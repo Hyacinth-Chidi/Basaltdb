@@ -1,0 +1,55 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError, api, setCsrfToken } from './client';
+
+const fetchMock = vi.fn<typeof fetch>();
+
+beforeEach(() => {
+  fetchMock.mockReset();
+  fetchMock.mockImplementation(async () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }));
+  vi.stubGlobal('fetch', fetchMock);
+  setCsrfToken(null);
+});
+
+function headersOf(call: number): Record<string, string> {
+  return fetchMock.mock.calls[call]![1]!.headers as Record<string, string>;
+}
+
+describe('api', () => {
+  it('adds the CSRF header to writes only', async () => {
+    setCsrfToken('tok'); await api('/api/x', { method: 'POST', body: { a: 1 } }); await api('/api/y');
+    expect(headersOf(0)['x-csrf-token']).toBe('tok');
+    expect(fetchMock.mock.calls[0]![1]!.body).toBe('{"a":1}');
+    expect(headersOf(1)['x-csrf-token']).toBeUndefined();
+  });
+
+  it('sends same-origin credentials and a JSON content type only when there is a body', async () => {
+    await api('/api/auth/logout', { method: 'POST' }); await api('/api/x', { method: 'PUT', body: { b: 2 } });
+    expect(fetchMock.mock.calls[0]![1]!.credentials).toBe('same-origin');
+    expect(fetchMock.mock.calls[0]![1]!.method).toBe('POST');
+    expect(headersOf(0)['content-type']).toBeUndefined();
+    expect(fetchMock.mock.calls[0]![1]!.body).toBeUndefined();
+    expect(headersOf(1)['content-type']).toBe('application/json');
+  });
+
+  it('returns the parsed JSON body', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    expect(await api('/api/healthz')).toEqual({ ok: true });
+  });
+
+  it('throws ApiError with the server code', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'invalid_credentials', message: 'Wrong username, password or code.' }), { status: 401 }));
+    await expect(api('/api/auth/login', { method: 'POST' })).rejects.toMatchObject({ status: 401, code: 'invalid_credentials' });
+  });
+
+  it('falls back to http_error and the status text when the error body is not JSON', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('<html>Bad gateway</html>', { status: 502, statusText: 'Bad Gateway' }));
+    const err = await api('/api/servers').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err).toMatchObject({ status: 502, code: 'http_error', message: 'Bad Gateway' });
+  });
+
+  it('returns undefined for 204', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    expect(await api('/api/auth/logout', { method: 'POST' })).toBeUndefined();
+  });
+});
