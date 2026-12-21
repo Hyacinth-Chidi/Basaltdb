@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatBytes, formatConnections, formatDate, formatGb, formatPercent, formatUptime, initials, plural, usageRatio } from './format';
+import { formatAuditDetail, formatBytes, formatConnections, formatDate, formatGb, formatPercent, formatUptime, initials, plural, usageRatio } from './format';
 
 const GIB = 1024 ** 3;
 
@@ -121,4 +121,12 @@ describe('formatBytes', () => {
 
 describe('formatDate', () => {
   it('writes month, day and year', () => expect(formatDate('2026-11-02T12:00:00Z')).toBe('Nov 2, 2026'));
+});
+
+describe('formatAuditDetail', () => {
+  it('writes key: value pairs', () => expect(formatAuditDetail({ via: 'copy' })).toBe('via: copy'));
+  it('joins arrays with commas', () =>
+    expect(formatAuditDetail({ fields: ['displayName', 'connectionLimit'] })).toBe('fields: displayName, connectionLimit'));
+  it('separates several pairs', () => expect(formatAuditDetail({ a: 1, b: true })).toBe('a: 1 · b: true'));
+  it('is empty for no detail', () => expect(formatAuditDetail(null)).toBe(''));
 });

@@ -79,3 +79,23 @@ export function formatBytes(bytes: number | null): string {
 export function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
+
+function formatDetailValue(value: unknown): string {
+  if (value === null || value === undefined) return NO_VALUE;
+  if (Array.isArray(value)) return value.map(formatDetailValue).join(', ');
+  if (typeof value === 'object') return JSON.stringify(value);
+  return String(value);
+}
+
+/** An audit entry's detail as compact text: `via: copy`, `fields: a, b`, several pairs split by " · ". */
+export function formatAuditDetail(detail: Record<string, unknown> | null): string {
+  if (detail === null) return '';
+  return Object.entries(detail)
+    .map(([key, value]) => `${key}: ${formatDetailValue(value)}`)
+    .join(' · ');
+}
+
+/** A date and time for the audit log: "Nov 2, 2026, 2:05 PM". */
+export function formatDateTime(iso: string): string {
+  return new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
