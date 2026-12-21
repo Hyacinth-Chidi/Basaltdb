@@ -19,5 +19,10 @@ export default defineConfig({
       '/api': { target: 'http://localhost:8080' },
     },
   },
-  build: { outDir: 'dist', emptyOutDir: true },
+  build: {
+    outDir: 'dist',
+    emptyOutDir: true,
+    // Never inline assets as data: URIs: the server CSP has `font-src 'self'`, so an inlined font is blocked.
+    assetsInlineLimit: 0,
+  },
 });
