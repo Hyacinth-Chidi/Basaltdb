@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM node:26-bookworm-slim AS build
+FROM node:26.15-bookworm-slim AS build
 WORKDIR /app
 COPY . .
 # argon2 ships a prebuilt linux-x64 (glibc) binary; npm 11 gates install scripts, so nothing is compiled here.
@@ -7,7 +7,7 @@ RUN npm ci \
  && npm run build \
  && npm prune --omit=dev
 
-FROM node:26-bookworm-slim
+FROM node:26.15-bookworm-slim
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules

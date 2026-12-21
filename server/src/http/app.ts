@@ -80,6 +80,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     }
   });
 
+  // API responses (the recovery kit carries the master key) must never land in a disk cache.
+  app.addHook('onSend', async (req, reply) => {
+    if (isApiPath(req.url)) reply.header('cache-control', 'no-store');
+  });
+
   app.get('/api/healthz', async () => ({ ok: true }));
   registerAuthRoutes(app, routeDeps);
   registerSetupRoutes(app, routeDeps);

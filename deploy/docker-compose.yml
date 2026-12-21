@@ -99,9 +99,11 @@ services:
     image: caddy:2.11.9
     restart: unless-stopped
     ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
+      # IPv4 only on purpose: IPv6 connections are relayed by docker-proxy into the IPv4-only edge network, so
+      # Caddy would see the gateway address for every IPv6 client and they would all share one login throttle.
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
+      - "0.0.0.0:443:443/udp"
     environment:
       BASALT_DOMAIN: ${BASALT_DOMAIN:?set BASALT_DOMAIN in .env}
     volumes:

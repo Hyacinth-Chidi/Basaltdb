@@ -5,7 +5,10 @@ Basalt is a self-hosted Postgres dashboard. This guide covers milestone M1: the 
 ## What you need
 
 - A VPS with Docker and the Docker Compose plugin.
-- A domain whose DNS A record points at the VPS, with ports 80 and 443 open (Caddy gets the certificate on its own).
+- A domain whose DNS **A record** points at the VPS, with ports 80 and 443 open (Caddy gets the certificate on its own).
+  - Add an A record only, **no AAAA record**: Caddy is published on IPv4 only, because IPv6 connections would all look like one client to the login throttle.
+  - Don't put a proxying CDN in front of the domain: every visitor would look like the CDN, and one throttle would cover them all.
+  - Docker must be the normal (rootful) install. Rootless Docker's port forwarding hides client addresses.
 
 ## Install
 
@@ -43,7 +46,7 @@ COMPOSE_PROFILES=pg17,pg18
 
 To turn on another version, add it to both `BASALT_PG_VERSIONS` and `COMPOSE_PROFILES` (for example `18,19` and `pg18,pg19`), then run `docker compose up -d`. The Settings page prints the exact lines. The dashboard never starts containers itself.
 
-Each version has its own volume (`pg<major>_data`). Turning a version off stops its container but keeps the data.
+Each version has its own volume (`pg<major>_data`). Removing a version from `COMPOSE_PROFILES` does not stop a container that is already running. To turn one off, run `docker compose stop basalt-pg<major>`; the data stays in the volume.
 
 ## Networking
 
@@ -59,6 +62,8 @@ Lost your password or authenticator? `reset-admin` removes the admin account so 
 ```
 docker compose exec basalt-app basalt reset-admin
 ```
+
+Locked out by too many wrong attempts? The login throttle lives in memory, so `docker compose restart basalt-app` clears it.
 
 ## Upgrade
 

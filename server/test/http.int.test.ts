@@ -72,3 +72,11 @@ it('exposes a controllable clock', () => {
   t.clock.advance(30_000);
   expect(t.clock.now()).toBe(before + 30_000);
 });
+
+it('marks every /api response no-store, but not static assets', async () => {
+  expect((await t.app.inject({ method: 'GET', url: '/api/healthz' })).headers['cache-control']).toBe('no-store');
+  expect((await t.app.inject({ method: 'GET', url: '/api/nope' })).headers['cache-control']).toBe('no-store');
+  const page = await spa.app.inject({ method: 'GET', url: '/index.html' });
+  expect(page.statusCode).toBe(200);
+  expect(page.headers['cache-control']).not.toBe('no-store');
+});

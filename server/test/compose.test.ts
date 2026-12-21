@@ -52,4 +52,18 @@ describe('deploy/docker-compose.yml drift guard', () => {
     expect(compose.networks.basalt_net).toMatchObject({ external: true, name: 'basalt_net' });
     expect(JSON.stringify(compose)).not.toContain('docker.sock');
   });
+
+  it('publishes Caddy on IPv4 only, so the client address Caddy sees is the real one', () => {
+    expect(compose.services.caddy.ports).toEqual(['0.0.0.0:80:80', '0.0.0.0:443:443', '0.0.0.0:443:443/udp']);
+  });
+
+  it('pins the Caddy image to a full version tag', () => {
+    expect(compose.services.caddy.image).toMatch(/^caddy:2\.\d+\.\d+$/);
+  });
+
+  it('trusts the proxy hop and mounts the primary data volume read-only for the disk card', () => {
+    const app = compose.services['basalt-app'];
+    expect(app.environment?.BASALT_TRUST_PROXY).toBe('true');
+    expect(app.volumes).toEqual(['pg${BASALT_PG_PRIMARY_VERSION}_data:/pgdata-probe:ro']);
+  });
 });
