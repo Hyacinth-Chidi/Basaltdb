@@ -10,8 +10,7 @@ export interface TestPg {
   stop(): Promise<void>;
 }
 
-export async function startPg(major: 17 | 18 | 19): Promise<TestPg> {
-  const password = randomBytes(18).toString('hex');
+export async function startPg(major: 17 | 18 | 19, password: string = randomBytes(18).toString('hex')): Promise<TestPg> {
   const container = await new PostgreSqlContainer(PG_IMAGES[major])
     .withUsername('basalt_admin')
     .withPassword(password)

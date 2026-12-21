@@ -12,6 +12,7 @@ import type { Config } from '../config.js';
 import { safeEqual } from '../crypto/tokens.js';
 import { registerAuthRoutes } from './auth-routes.js';
 import { SESSION_COOKIE, isSameOrigin } from './security.js';
+import { registerServerRoutes } from './server-routes.js';
 import { registerSetupRoutes } from './setup-routes.js';
 
 export interface ServerSource { probeAll(): Promise<ServerView[]> }
@@ -78,6 +79,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   app.get('/api/healthz', async () => ({ ok: true }));
   registerAuthRoutes(app, routeDeps);
   registerSetupRoutes(app, routeDeps);
+  registerServerRoutes(app, routeDeps);
 
   if (config.staticDir) {
     await app.register(fastifyStatic, { root: config.staticDir });

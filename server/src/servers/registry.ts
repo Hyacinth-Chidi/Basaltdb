@@ -1,0 +1,82 @@
+import type pg from 'pg';
+import type { ServerStatus, ServerView } from '@basalt/shared';
+import type { Config } from '../config.js';
+import { probeServer, type ProbeResult } from './probe.js';
+
+interface ServerRow {
+  id: number; name: string; kind: 'managed' | 'connected'; major_version: number; host: string; port: number;
+  is_primary: boolean; status: string; status_detail: string | null; last_checked_at: Date | null;
+}
+
+const managedName = (major: number): string => `basalt-pg${major}`;
+
+export class ServerRegistry {
+  constructor(private readonly meta: pg.Pool, private readonly config: Config) {}
+
+  async syncManaged(): Promise<void> {
+    const { pgVersions, pgPrimaryVersion, pgEndpoints } = this.config;
+    const client = await this.meta.connect();
+    try {
+      await client.query('begin');
+      for (const major of pgVersions) {
+        const ep = pgEndpoints[major]!;
+        await client.query(
+          `insert into server (name, kind, major_version, host, port, is_primary)
+           values ($1, 'managed', $2, $3, $4, $5)
+           on conflict (name) do update
+             set kind = 'managed', major_version = excluded.major_version, host = excluded.host,
+                 port = excluded.port, is_primary = excluded.is_primary,
+                 status = case when server.status = 'disabled' then 'unknown' else server.status end`,
+          [managedName(major), major, ep.host, ep.port, major === pgPrimaryVersion],
+        );
+      }
+      await client.query(
+        `update server set status = 'disabled', is_primary = false
+         where kind = 'managed' and not (major_version = any($1::int[]))`,
+        [pgVersions],
+      );
+      await client.query('commit');
+    } catch (e) {
+      await client.query('rollback').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+
+  async probeAll(): Promise<ServerView[]> {
+    const { rows } = await this.meta.query<ServerRow>(
+      `select id, name, kind, major_version, host, port, is_primary, status, status_detail, last_checked_at
+       from server order by major_version, id`,
+    );
+    return Promise.all(rows.map((row) => this.probeRow(row)));
+  }
+
+  private async probeRow(row: ServerRow): Promise<ServerView> {
+    const base = {
+      id: row.id, name: row.name, kind: row.kind, majorVersion: row.major_version, isPrimary: row.is_primary,
+      host: row.host, port: row.port,
+    };
+    const noStats = { versionString: null, uptimeSeconds: null, connections: null, maxConnections: null, sharedBuffers: null };
+    if (row.status === 'disabled') {
+      return {
+        ...base, status: 'disabled', statusDetail: row.status_detail, ...noStats,
+        lastCheckedAt: row.last_checked_at?.toISOString() ?? null,
+      };
+    }
+    const { pgAdminUser, pgAdminPassword } = this.config;
+    const result: ProbeResult = await probeServer({ host: row.host, port: row.port }, pgAdminUser, pgAdminPassword, row.major_version);
+    const status: ServerStatus = result.status;
+    const detail = result.status === 'online' ? null : result.detail;
+    const checked = await this.meta.query<{ last_checked_at: Date }>(
+      `update server set status = $2, status_detail = $3, last_checked_at = now() where id = $1 returning last_checked_at`,
+      [row.id, status, detail],
+    );
+    const lastCheckedAt = checked.rows[0]!.last_checked_at.toISOString();
+    if (result.status !== 'online') return { ...base, status, statusDetail: detail, ...noStats, lastCheckedAt };
+    return {
+      ...base, status, statusDetail: null, versionString: result.versionString, uptimeSeconds: result.uptimeSeconds,
+      connections: result.connections, maxConnections: result.maxConnections, sharedBuffers: result.sharedBuffers, lastCheckedAt,
+    };
+  }
+}
