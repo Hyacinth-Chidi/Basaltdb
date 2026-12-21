@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { createPool, ensureMetaDatabase, runMigrations } from '../src/db/meta.js';
 import { startPg } from './helpers/pg.js';
 
@@ -36,5 +36,22 @@ it('runs Postgres with the required settings', async () => {
     await pool.query('create extension if not exists pg_stat_statements');
   } finally {
     await pool.end();
+  }
+});
+
+it('survives an idle client being terminated (pool error does not crash the process)', async () => {
+  const pool = createPool(pg.endpoint, pg.user, pg.password, 'postgres');
+  const admin = createPool(pg.endpoint, pg.user, pg.password, 'postgres', 1);
+  const warn = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  try {
+    const pid = (await pool.query('select pg_backend_pid() as pid')).rows[0].pid as number;
+    const errored = new Promise<void>((resolve) => pool.once('error', () => resolve()));
+    await admin.query('select pg_terminate_backend($1)', [pid]);
+    await errored;
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('pool error'));
+    expect((await pool.query('select 1 as n')).rows[0].n).toBe(1);
+  } finally {
+    warn.mockRestore();
+    await pool.end(); await admin.end();
   }
 });

@@ -4,7 +4,13 @@ import pg from 'pg';
 import type { PgEndpoint } from '../config.js';
 
 export function createPool(endpoint: PgEndpoint, user: string, password: string, database: string, max = 5): pg.Pool {
-  return new pg.Pool({ host: endpoint.host, port: endpoint.port, user, password, database, max });
+  const pool = new pg.Pool({ host: endpoint.host, port: endpoint.port, user, password, database, max });
+  // pg-pool re-emits idle-client errors (server restart, terminated backend) on the pool; without a listener
+  // Node would exit. The broken client is already discarded, so just log and carry on; the next query reconnects.
+  pool.on('error', (err) => {
+    process.stderr.write(`pool error (${endpoint.host}:${endpoint.port}/${database}): ${err.message}\n`);
+  });
+  return pool;
 }
 
 export function quoteIdent(name: string): string {
