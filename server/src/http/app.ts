@@ -39,6 +39,8 @@ const CSP_DIRECTIVES = {
   'form-action': ["'self'"],
 };
 
+// Fastify's numeric trustProxy fails closed (it cannot vouch for the immediate peer), so count hops by hand.
+const trustOneHop = (_addr: string, hop: number): boolean => hop < 1;
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const CLIENT_ERROR_CODES: Record<number, string> = {
   400: 'bad_request', 401: 'unauthenticated', 403: 'forbidden', 404: 'not_found',
@@ -49,7 +51,9 @@ const isApiPath = (url: string): boolean => /^\/api(?:[/?]|$)/.test(url);
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const { config } = deps;
   const routeDeps: RouteDeps = { ...deps, clock: deps.clock ?? Date.now };
-  const app = Fastify({ trustProxy: config.trustProxy, logger: deps.logger ?? true });
+  // Trust exactly one hop (Caddy, which overwrites client-sent X-Forwarded-For and appends the real client IP);
+  // `true` would believe the leftmost, client-controlled entry and let a spoofed header dodge the login throttle.
+  const app = Fastify({ trustProxy: config.trustProxy ? trustOneHop : false, logger: deps.logger ?? true });
 
   await app.register(fastifyHelmet, {
     contentSecurityPolicy: { useDefaults: false, directives: CSP_DIRECTIVES },

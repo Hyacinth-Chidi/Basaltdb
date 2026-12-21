@@ -115,6 +115,17 @@ describe('login', () => {
     expect((await send('203.0.113.1', await freshCode(proxied, proxiedSecret))).statusCode).toBe(429);
     expect((await send('203.0.113.2', await freshCode(proxied, proxiedSecret))).statusCode).toBe(200);
   });
+
+  it('trusts exactly one proxy hop: a spoofed leftmost X-Forwarded-For entry does not escape the throttle', async () => {
+    const send = (xff: string, code: string) => proxied.app.inject({
+      method: 'POST', url: '/api/auth/login', remoteAddress: '172.18.0.5', headers: { 'x-forwarded-for': xff },
+      payload: { username: 'owner', password: PW, code },
+    });
+    // Caddy appends the real client IP (rightmost); whatever the client put to its left is attacker-controlled.
+    for (let i = 0; i < 5; i++) await send(`spoof${i}.a.a.a, 203.0.113.9`, '000000');
+    expect((await send('b.b.b.b, 203.0.113.9', await freshCode(proxied, proxiedSecret))).statusCode).toBe(429);
+    expect((await send('b.b.b.b, 203.0.113.10', await freshCode(proxied, proxiedSecret))).statusCode).toBe(200);
+  });
 });
 
 describe('logout', () => {
