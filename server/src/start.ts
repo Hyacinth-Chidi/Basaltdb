@@ -9,6 +9,7 @@ import { createPool, ensureMetaDatabase, runMigrations, waitForPostgres } from '
 import { VpsSampler } from './health/vps.js';
 import { buildApp } from './http/app.js';
 import { ServerRegistry } from './servers/registry.js';
+import { checkPrimaryVersion, checkSecretKey } from './startup/guards.js';
 
 const MIGRATIONS_DIR = fileURLToPath(new URL('./db/migrations', import.meta.url));
 
@@ -20,12 +21,14 @@ export async function startServer(
 ): Promise<RunningServer> {
   const primary = config.pgEndpoints[config.pgPrimaryVersion]!;
   await waitForPostgres(primary, config.pgAdminUser, config.pgAdminPassword);
+  await checkPrimaryVersion(config);
   await ensureMetaDatabase(primary, config.pgAdminUser, config.pgAdminPassword, config.metaDatabase);
   const meta: pg.Pool = createPool(primary, config.pgAdminUser, config.pgAdminPassword, config.metaDatabase);
   let vps: VpsSampler | undefined;
   let app: FastifyInstance | undefined;
   try {
     await runMigrations(meta, MIGRATIONS_DIR);
+    await checkSecretKey(meta, config.secretKey);
     const registry = new ServerRegistry(meta, config);
     await registry.syncManaged();
     vps = new VpsSampler({ procRoot: config.procRoot, diskPath: config.diskPath });

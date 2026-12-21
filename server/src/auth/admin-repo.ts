@@ -1,6 +1,9 @@
+import { createHmac, hkdfSync } from 'node:crypto';
 import type pg from 'pg';
 import type { SetupState } from '@basalt/shared';
 import { open, seal } from '../crypto/secretbox.js';
+import { sha256Hex } from '../crypto/tokens.js';
+import { normalizeRecoveryCode } from './recovery-codes.js';
 
 export interface AdminRow {
   username: string;
@@ -18,7 +21,15 @@ export class SetupAlreadyDoneError extends Error {
 }
 
 export class AdminRepo {
-  constructor(private readonly pool: pg.Pool, private readonly key: Buffer) {}
+  private readonly recoveryKey: Buffer;
+
+  constructor(private readonly pool: pg.Pool, private readonly key: Buffer) {
+    this.recoveryKey = Buffer.from(hkdfSync('sha256', key, Buffer.alloc(0), 'basalt recovery codes', 32));
+  }
+
+  private hmacCode(code: string): string {
+    return createHmac('sha256', this.recoveryKey).update(normalizeRecoveryCode(code)).digest('hex');
+  }
 
   async get(): Promise<AdminRow | null> {
     const r = await this.pool.query(
@@ -73,13 +84,16 @@ export class AdminRepo {
     }
   }
 
-  async setRecoveryCodes(hashes: string[]): Promise<void> {
+  async setRecoveryCodes(codes: string[]): Promise<void> {
     const client = await this.pool.connect();
     try {
       await client.query('begin');
       await client.query('delete from recovery_code');
-      if (hashes.length > 0) {
-        await client.query('insert into recovery_code (code_hash) select unnest($1::text[])', [hashes]);
+      if (codes.length > 0) {
+        await client.query(
+          'insert into recovery_code (code_hash, hmac) select unnest($1::text[]), true',
+          [codes.map((c) => this.hmacCode(c))],
+        );
       }
       await client.query('commit');
     } catch (e) {
@@ -112,10 +126,13 @@ export class AdminRepo {
     return r.rowCount === 1;
   }
 
-  async consumeRecoveryCode(hash: string): Promise<boolean> {
+  /** Matches HMAC rows by HMAC and legacy (pre-M2) rows by plain SHA-256. */
+  async consumeRecoveryCode(code: string): Promise<boolean> {
     const r = await this.pool.query(
-      'update recovery_code set used_at = now() where code_hash = $1 and used_at is null returning id',
-      [hash],
+      `update recovery_code set used_at = now()
+       where used_at is null and ((hmac and code_hash = $1) or (not hmac and code_hash = $2))
+       returning id`,
+      [this.hmacCode(code), sha256Hex(normalizeRecoveryCode(code))],
     );
     return r.rowCount === 1;
   }

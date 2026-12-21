@@ -1,5 +1,4 @@
 import { randomInt } from 'node:crypto';
-import { sha256Hex } from '../crypto/tokens.js';
 
 export const RECOVERY_CODE_COUNT = 10;
 const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
@@ -19,8 +18,4 @@ export function generateRecoveryCodes(): string[] {
 export function normalizeRecoveryCode(input: string): string {
   const s = input.toLowerCase().replace(/[\s-]/g, '');
   return s.length > 5 ? `${s.slice(0, 5)}-${s.slice(5)}` : s;
-}
-
-export function hashRecoveryCode(code: string): string {
-  return sha256Hex(normalizeRecoveryCode(code));
 }

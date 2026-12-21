@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { generate } from 'otplib';
 import { validateNewPassword, validateUsername, hashPassword, verifyPassword } from '../src/auth/passwords.js';
 import { newTotpSecret, totpUri, verifyTotp } from '../src/auth/totp.js';
-import { generateRecoveryCodes, normalizeRecoveryCode, hashRecoveryCode } from '../src/auth/recovery-codes.js';
+import { generateRecoveryCodes, normalizeRecoveryCode } from '../src/auth/recovery-codes.js';
 import { LoginThrottle } from '../src/auth/throttle.js';
 
 describe('auth primitives', () => {
@@ -54,7 +54,7 @@ describe('auth primitives', () => {
   });
   it('builds an otpauth URI with the issuer', () => expect(totpUri(newTotpSecret(), 'owner')).toMatch(/^otpauth:\/\/totp\/.*issuer=Basalt/));
   it('makes 10 unique well-formed recovery codes', () => { const c = generateRecoveryCodes(); expect(c).toHaveLength(10); expect(new Set(c).size).toBe(10); c.forEach(x => expect(x).toMatch(/^[a-hjkmnp-z2-9]{5}-[a-hjkmnp-z2-9]{5}$/)); });
-  it('normalizes typed codes', () => { expect(normalizeRecoveryCode(' ABCDE FGHJK ')).toBe('abcde-fghjk'); expect(hashRecoveryCode('ABCDEFGHJK')).toBe(hashRecoveryCode('abcde-fghjk')); });
+  it('normalizes typed codes', () => { expect(normalizeRecoveryCode(' ABCDE FGHJK ')).toBe('abcde-fghjk'); });
   it('throttles per IP in a sliding window', () => {
     let t = 0; const th = new LoginThrottle({ now: () => t });
     for (let i = 0; i < 5; i++) th.recordFailure('1.1.1.1');

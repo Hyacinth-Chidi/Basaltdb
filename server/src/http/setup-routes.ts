@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { CsrfResponse, RecoveryKit, SetupStartResponse, SetupVerifyResponse } from '@basalt/shared';
 import { SetupAlreadyDoneError } from '../auth/admin-repo.js';
 import { hashPassword, validateNewPassword, validateUsername } from '../auth/passwords.js';
-import { generateRecoveryCodes, hashRecoveryCode } from '../auth/recovery-codes.js';
+import { generateRecoveryCodes } from '../auth/recovery-codes.js';
 import { newTotpSecret, totpUri, verifyTotp } from '../auth/totp.js';
 import { audit } from '../audit/audit.js';
 import { safeEqual } from '../crypto/tokens.js';
@@ -65,7 +65,7 @@ export function registerSetupRoutes(app: FastifyInstance, deps: RouteDeps): void
       return reply.code(400).send({ error: 'invalid_code', message: 'That code is not valid' });
     }
     const recoveryCodes = generateRecoveryCodes();
-    await admins.setRecoveryCodes(recoveryCodes.map(hashRecoveryCode));
+    await admins.setRecoveryCodes(recoveryCodes);
     return { recoveryCodes };
   });
 

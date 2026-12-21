@@ -2,7 +2,6 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import type { CsrfResponse, SessionInfo } from '@basalt/shared';
 import { hashPassword, verifyPassword } from '../auth/passwords.js';
-import { hashRecoveryCode } from '../auth/recovery-codes.js';
 import { verifyTotp } from '../auth/totp.js';
 import { audit } from '../audit/audit.js';
 import { safeEqual } from '../crypto/tokens.js';
@@ -50,7 +49,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void 
         const r = await verifyTotp(admin.totpSecret, body.code, admin.totpLastStep, Math.floor(deps.clock() / 1000));
         // The atomic claim is the replay guard: a concurrent use of the same code loses here.
         if (r.ok && (await admins.claimTotpStep(r.timeStep))) method = 'totp';
-      } else if (await admins.consumeRecoveryCode(hashRecoveryCode(body.code))) {
+      } else if (await admins.consumeRecoveryCode(body.code)) {
         method = 'recovery_code';
       }
     }
