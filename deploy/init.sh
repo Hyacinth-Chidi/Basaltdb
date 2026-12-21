@@ -43,6 +43,8 @@ fill_secret() {
     awk -v n="$lineno" -v line="${name}=${value}" 'NR == n { print line; next } { print }' .env > "$tmp"
   else
     cat .env > "$tmp"
+    # A last line without a trailing newline would otherwise get the new key glued onto it.
+    if [ -n "$(tail -c1 .env)" ]; then echo >> "$tmp"; fi
     printf '%s=%s\n' "$name" "$value" >> "$tmp"
   fi
   mv "$tmp" .env
@@ -63,7 +65,7 @@ if ! docker network inspect basalt_net >/dev/null 2>&1; then
 fi
 
 token="$(grep -E '^BASALT_SETUP_TOKEN=' .env | head -n1 | cut -d= -f2-)"
-domain="$(grep -E '^BASALT_DOMAIN=' .env | head -n1 | cut -d= -f2-)"
+domain="$(grep -E '^BASALT_DOMAIN=' .env | head -n1 | cut -d= -f2- || true)"
 cat <<MSG
 
 Setup token (type it into the first-run page): ${token}
