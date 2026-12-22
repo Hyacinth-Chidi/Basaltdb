@@ -32,15 +32,28 @@ async function readJson(res: Response): Promise<unknown> {
 }
 
 let unauthenticatedHandler: (() => void) | null = null;
+/** Cleared by the first 401 (later ones are the same ended session) and by a deliberate logout. */
+let unauthenticatedArmed = true;
+/** Their 401s are not a signed-in session that ended: login's are wrong credentials, setup's show inline. */
+const OWN_401 = /^\/api\/(?:auth\/login$|setup\/)/;
 
 /** Registers the single handler for a 401 `unauthenticated` (replacing any earlier one, so StrictMode/HMR can't stack them). */
 export function onUnauthenticated(handler: () => void): void {
   unauthenticatedHandler = handler;
 }
 
+/** Re-arms the handler (a signed-in session was fetched) or silences it (a deliberate logout is under way). */
+export function setUnauthenticatedArmed(armed: boolean): void {
+  unauthenticatedArmed = armed;
+}
+
 export async function api<T>(
   path: string,
-  init: { method?: Method; body?: unknown; /** A poll: the server must not extend the session. */ background?: boolean } = {},
+  init: {
+    method?: Method; body?: unknown;
+    /** A poll: the server must not extend the session. */ background?: boolean;
+    /** Aborts the request (TanStack Query's, so cancelling a query cancels its request). */ signal?: AbortSignal;
+  } = {},
 ): Promise<T> {
   const method = init.method ?? 'GET';
   // A plain object, not a Headers instance (ruling R10).
@@ -54,13 +67,17 @@ export async function api<T>(
     credentials: 'same-origin',
     headers,
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    signal: init.signal,
   });
 
   if (res.status === 204) return undefined as T;
   const data = await readJson(res);
   if (!res.ok) {
     const body = isErrorBody(data) ? data : {};
-    if (res.status === 401 && body.error === 'unauthenticated' && path !== '/api/auth/login') unauthenticatedHandler?.();
+    if (res.status === 401 && body.error === 'unauthenticated' && !OWN_401.test(path) && unauthenticatedArmed) {
+      unauthenticatedArmed = false;
+      unauthenticatedHandler?.();
+    }
     throw new ApiError(
       res.status,
       typeof body.error === 'string' ? body.error : 'http_error',

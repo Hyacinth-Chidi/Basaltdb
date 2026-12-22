@@ -2,8 +2,9 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { LogOut } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import { ApiError, api, setCsrfToken } from '../../api/client';
+import { setCsrfToken } from '../../api/client';
 import { useSessionInfo } from '../../api/queries';
+import { performLogout, resumeAfterLogout } from '../../auth/logout';
 import { initials } from '../../lib/format';
 import { toast } from '../ui';
 
@@ -19,21 +20,19 @@ export function AccountMenu() {
   const menuId = useId();
 
   const logout = useMutation({
-    mutationFn: async () => {
-      try {
-        await api<void>('/api/auth/logout', { method: 'POST' });
-      } catch (e) {
-        // A 401 means the session had already ended (idle or absolute expiry): we are logged out anyway.
-        if (!(e instanceof ApiError && e.status === 401)) throw e;
-      }
-    },
+    // Pauses and cancels the polls first, so none reaches the server after the session is gone.
+    mutationFn: () => performLogout(queryClient),
     onSuccess: async () => {
       setCsrfToken(null);
-      // The gate reads the cached session, so refresh it before navigating or it would bounce us back.
-      await queryClient.invalidateQueries({ queryKey: ['session'] });
-      await navigate({ to: '/login' });
-      // Drop the signed-in data (servers, VPS stats) so none of it lingers after logout.
-      queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'session' });
+      try {
+        // The gate reads the cached session, so refresh it before navigating or it would bounce us back.
+        await queryClient.invalidateQueries({ queryKey: ['session'] });
+        await navigate({ to: '/login' });
+        // Drop the signed-in data (servers, VPS stats) so none of it lingers after logout.
+        queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'session' });
+      } finally {
+        resumeAfterLogout();
+      }
     },
     onError: (error) => toast(`Couldn't log out. ${error.message}`),
   });

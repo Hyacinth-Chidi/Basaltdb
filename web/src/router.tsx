@@ -156,6 +156,7 @@ export const router = createRouter({
 
 // A session that ended mid-use: drop the cached session so the gate redirects to /login.
 // `onUnauthenticated` keeps a single handler, so re-running this module (HMR) can't stack them.
+// It runs once per ended session: the client re-arms it only when a signed-in session is fetched again.
 onUnauthenticated(() => {
   queryClient.removeQueries({ queryKey: ['session'] });
   void router.invalidate();

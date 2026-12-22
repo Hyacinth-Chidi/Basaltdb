@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, api, onUnauthenticated, setCsrfToken } from './client';
+import { ApiError, api, onUnauthenticated, setCsrfToken, setUnauthenticatedArmed } from './client';
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -8,7 +8,10 @@ beforeEach(() => {
   fetchMock.mockImplementation(async () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }));
   vi.stubGlobal('fetch', fetchMock);
   setCsrfToken(null);
+  setUnauthenticatedArmed(true);
 });
+
+const unauthenticated = () => new Response(JSON.stringify({ error: 'unauthenticated', message: 'Sign in to continue' }), { status: 401 });
 
 function headersOf(call: number): Record<string, string> {
   return fetchMock.mock.calls[call]![1]!.headers as Record<string, string>;
@@ -70,6 +73,47 @@ describe('api', () => {
     await expect(api('/api/auth/login', { method: 'POST' })).rejects.toBeInstanceOf(ApiError);
     expect(handler).not.toHaveBeenCalled();
     onUnauthenticated(() => {});
+  });
+
+  it('calls the handler once for a burst of 401s, and again only once re-armed by a signed-in session', async () => {
+    const handler = vi.fn();
+    onUnauthenticated(handler);
+    fetchMock.mockImplementation(async () => unauthenticated());
+    await Promise.allSettled([api('/api/servers', { background: true }), api('/api/projects', { background: true }), api('/api/health/vps')]);
+    expect(handler).toHaveBeenCalledTimes(1);
+    await expect(api('/api/servers')).rejects.toMatchObject({ code: 'unauthenticated' });
+    expect(handler).toHaveBeenCalledTimes(1);
+    setUnauthenticatedArmed(true);
+    await expect(api('/api/servers')).rejects.toMatchObject({ code: 'unauthenticated' });
+    expect(handler).toHaveBeenCalledTimes(2);
+    onUnauthenticated(() => {});
+  });
+
+  it('stays quiet while disarmed (a deliberate logout)', async () => {
+    const handler = vi.fn();
+    onUnauthenticated(handler);
+    setUnauthenticatedArmed(false);
+    fetchMock.mockImplementation(async () => unauthenticated());
+    await expect(api('/api/auth/logout', { method: 'POST' })).rejects.toMatchObject({ status: 401 });
+    await expect(api('/api/servers', { background: true })).rejects.toMatchObject({ status: 401 });
+    expect(handler).not.toHaveBeenCalled();
+    onUnauthenticated(() => {});
+  });
+
+  it('does not call it for the setup flow, which shows its own errors', async () => {
+    const handler = vi.fn();
+    onUnauthenticated(handler);
+    fetchMock.mockImplementation(async () => unauthenticated());
+    await expect(api('/api/setup/verify-totp', { method: 'POST', body: { code: '123456' } })).rejects.toMatchObject({ code: 'unauthenticated' });
+    await expect(api('/api/setup/recovery-kit')).rejects.toMatchObject({ code: 'unauthenticated' });
+    expect(handler).not.toHaveBeenCalled();
+    onUnauthenticated(() => {});
+  });
+
+  it('passes an abort signal through to fetch', async () => {
+    const ctrl = new AbortController();
+    await api('/api/servers', { background: true, signal: ctrl.signal });
+    expect(fetchMock.mock.calls[0]![1]!.signal).toBe(ctrl.signal);
   });
 
   it('sends x-basalt-background only when asked', async () => {
