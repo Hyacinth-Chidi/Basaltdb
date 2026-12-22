@@ -7,6 +7,7 @@ export interface Config {
   pgVersions: number[]; pgPrimaryVersion: number; pgEndpoints: Record<number, PgEndpoint>;
   pgPublishedPorts: Record<number, number>; hbaDir: string | null; netSubnet: string | null; netGateway: string | null;
   metaDatabase: string; staticDir: string | null; diskPath: string; procRoot: string;
+  localBackupDir: string;
 }
 
 export class ConfigError extends Error {
@@ -166,5 +167,6 @@ export function loadConfig(
     staticDir: optional('BASALT_STATIC_DIR') ?? null,
     diskPath: optional('BASALT_DISK_PATH') ?? '/',
     procRoot: optional('BASALT_PROC_ROOT') ?? '/proc',
+    localBackupDir: optional('BASALT_LOCAL_BACKUP_DIR') ?? '/var/lib/basalt/backups',
   };
 }

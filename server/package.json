@@ -11,6 +11,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1195.0",
+    "@aws-sdk/lib-storage": "^3.1195.0",
     "@basalt/shared": "*",
     "@fastify/cookie": "^11.1.6",
     "@fastify/helmet": "^13.2.1",
@@ -23,6 +25,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@testcontainers/minio": "^12.2.3",
     "@testcontainers/postgresql": "^12.2.3",
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",

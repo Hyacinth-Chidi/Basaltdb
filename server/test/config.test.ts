@@ -23,6 +23,10 @@ describe('loadConfig', () => {
     expect(c.secretKey.length).toBe(32);
     expect(c.staticDir).toBeNull();
   });
+  it('localBackupDir defaults to /var/lib/basalt/backups and follows BASALT_LOCAL_BACKUP_DIR', () => {
+    expect(loadConfig(base).localBackupDir).toBe('/var/lib/basalt/backups');
+    expect(loadConfig({ ...base, BASALT_LOCAL_BACKUP_DIR: '/data/b' }).localBackupDir).toBe('/data/b');
+  });
   it('reads endpoint overrides', () => {
     expect(loadConfig({ ...base, BASALT_PG_ENDPOINT_18: 'localhost:55418' }).pgEndpoints[18]).toEqual({ host: 'localhost', port: 55418 });
   });
