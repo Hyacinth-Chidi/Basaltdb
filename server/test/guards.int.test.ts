@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { seal } from '../src/crypto/secretbox.js';
 import { createPool, ensureMetaDatabase, runMigrations } from '../src/db/meta.js';
 import { checkPrimaryVersion, checkRemovedVersions, checkSecretKey, StartupError } from '../src/startup/guards.js';
 import { testConfig } from './helpers/app.js';
@@ -35,6 +36,25 @@ describe('checkSecretKey', () => {
     const p = checkSecretKey(meta, keyB);
     await expect(p).rejects.toThrow(/does not match the key this install was set up with/);
     await expect(p).rejects.toBeInstanceOf(StartupError);
+  });
+  it('on an upgraded install, checks the key against the stored 2FA secret before sealing a check value', async () => {
+    // An M1 install has an admin but no check value yet.
+    await meta.query("delete from setting where key = 'key_check'");
+    await meta.query(
+      "insert into admin_user (id, username, password_hash, totp_secret_enc, setup_completed_at) values (1, 'owner', 'h', $1, now())",
+      [seal(keyA, 'JBSWY3DPEHPK3PXP')],
+    );
+    try {
+      const p = checkSecretKey(meta, keyB);
+      await expect(p).rejects.toBeInstanceOf(StartupError);
+      await expect(p).rejects.toThrow(/does not match the key this install was set up with/);
+      expect((await meta.query("select 1 from setting where key = 'key_check'")).rowCount).toBe(0);
+      await checkSecretKey(meta, keyA);
+      expect((await meta.query("select 1 from setting where key = 'key_check'")).rowCount).toBe(1);
+      await expect(checkSecretKey(meta, keyB)).rejects.toBeInstanceOf(StartupError);
+    } finally {
+      await meta.query('delete from admin_user');
+    }
   });
 });
 

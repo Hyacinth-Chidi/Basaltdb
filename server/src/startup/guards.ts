@@ -12,9 +12,27 @@ export class StartupError extends Error {
 
 const KEY_CHECK_PLAINTEXT = 'basalt-key-check';
 
+const wrongKey = (): StartupError => new StartupError(
+  'BASALT_SECRET_KEY does not match the key this install was set up with. Put back the key from your recovery kit in deploy/.env, then start again.',
+);
+
+/** Whether `key` opens what is already sealed with the install's key (an M1 install's 2FA secret); true if nothing is. */
+async function opensExisting(meta: pg.Pool, key: Buffer): Promise<boolean> {
+  const admin = await meta.query<{ totp_secret_enc: Buffer }>('select totp_secret_enc from admin_user where id = 1');
+  if (admin.rowCount === 0) return true;
+  try {
+    open(key, admin.rows[0]!.totp_secret_enc);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function checkSecretKey(meta: pg.Pool, key: Buffer): Promise<void> {
   const r = await meta.query("select value from setting where key = 'key_check'");
   if (r.rowCount === 0) {
+    // An install from before the check value: never seal a key that can't open the secrets already stored.
+    if (!(await opensExisting(meta, key))) throw wrongKey();
     const sealed = seal(key, KEY_CHECK_PLAINTEXT).toString('base64');
     await meta.query(
       "insert into setting (key, value) values ('key_check', $1::jsonb) on conflict (key) do nothing",
@@ -28,9 +46,7 @@ export async function checkSecretKey(meta: pg.Pool, key: Buffer): Promise<void> 
   } catch {
     // fall through to the error below
   }
-  throw new StartupError(
-    'BASALT_SECRET_KEY does not match the key this install was set up with. Put back the key from your recovery kit in deploy/.env, then start again.',
-  );
+  throw wrongKey();
 }
 
 export async function checkPrimaryVersion(config: Config): Promise<void> {
