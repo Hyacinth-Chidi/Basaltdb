@@ -27,12 +27,11 @@ const ITEM =
 const ACTIVE_ITEM = `${ITEM} aria-[current=page]:bg-accent/12 aria-[current=page]:font-[550] aria-[current=page]:text-ok hover:text-strong`;
 const SUB_ITEM =
   'rounded-[6px] px-2.5 py-[5px] text-[12.5px] text-muted transition-colors duration-150 hover:text-strong focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent aria-[current=page]:bg-accent/12 aria-[current=page]:font-[550] aria-[current=page]:text-ok';
-const LATER: ReadonlyArray<{ label: string; icon: LucideIcon }> = [
+const LATER_BEFORE_BACKUPS: ReadonlyArray<{ label: string; icon: LucideIcon }> = [
   { label: 'SQL Editor', icon: SquareTerminal },
   { label: 'Tables', icon: Table2 },
-  { label: 'Backups', icon: Boxes },
-  { label: 'Monitoring', icon: Activity },
 ];
+const LATER_AFTER_BACKUPS: ReadonlyArray<{ label: string; icon: LucideIcon }> = [{ label: 'Monitoring', icon: Activity }];
 
 function NavLabel({ children }: { children: string }) {
   return <div className="px-2.5 py-1.5 text-2xs tracking-[0.06em] text-muted uppercase">{children}</div>;
@@ -141,7 +140,14 @@ export function AppSidebar() {
               <LayoutGrid className="size-4" aria-hidden="true" />
               Overview
             </Link>
-            {LATER.map((item) => (
+            {LATER_BEFORE_BACKUPS.map((item) => (
+              <LaterItem key={item.label} {...item} />
+            ))}
+            <Link to="/projects/$name/backups" params={{ name: projectName }} className={ACTIVE_ITEM}>
+              <Boxes className="size-4" aria-hidden="true" />
+              Backups
+            </Link>
+            {LATER_AFTER_BACKUPS.map((item) => (
               <LaterItem key={item.label} {...item} />
             ))}
             <Link to="/projects/$name/settings" params={{ name: projectName }} className={ACTIVE_ITEM}>

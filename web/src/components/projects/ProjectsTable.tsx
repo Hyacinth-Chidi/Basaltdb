@@ -1,13 +1,15 @@
 import type { ProjectSummary } from '@basalt/shared';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { ChevronRight } from 'lucide-react';
-import { NO_VALUE, formatBytes } from '../../lib/format';
+import { lastBackupCell } from '../../lib/backups';
+import { formatBytes } from '../../lib/format';
 import { formatProjectConnections, isNew } from '../../lib/health';
 import { Badge, Panel } from '../ui';
 import { HealthPill } from './HealthPill';
 
 const HEAD = 'px-3.5 py-2.5 text-left text-2xs font-semibold tracking-[0.06em] text-faint uppercase';
 const CELL = 'px-3.5 py-3';
+const BACKUP_TONES = { ok: 'text-ok', bad: 'text-danger-soft', muted: 'text-muted' } as const;
 
 function formatCreated(iso: string, now: Date): string {
   const d = new Date(iso);
@@ -60,7 +62,10 @@ export function ProjectsTable({ projects }: { projects: ProjectSummary[] }) {
               <td className={`${CELL} text-muted`}>Postgres {p.majorVersion}</td>
               <td className={`${CELL} text-muted`}>{formatBytes(p.sizeBytes)}</td>
               <td className={`${CELL} text-muted`}>{formatProjectConnections(p.connections, p.connectionLimit)}</td>
-              <td className={`${CELL} text-muted`}>{NO_VALUE}</td>
+              {(() => {
+                const cell = lastBackupCell(p, now);
+                return <td className={`${CELL} ${BACKUP_TONES[cell.tone]}`}>{cell.text}</td>;
+              })()}
               <td className={`${CELL} text-muted`}>{formatCreated(p.createdAt, now)}</td>
               <td className="pr-3 text-faint">
                 <ChevronRight className="size-4" aria-hidden="true" />

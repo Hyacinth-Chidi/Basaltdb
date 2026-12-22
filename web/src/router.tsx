@@ -18,6 +18,7 @@ import { AppLayout } from './components/shell/AppLayout';
 import { ProjectLayout } from './components/shell/ProjectLayout';
 import { Button, EmptyState, Toaster, toast } from './components/ui';
 import { LoginPage } from './pages/LoginPage';
+import { BackupsPage } from './pages/project/BackupsPage';
 import { OverviewPage } from './pages/project/OverviewPage';
 import { ProjectSettingsPage } from './pages/project/ProjectSettingsPage';
 import { ProjectsPage } from './pages/ProjectsPage';
@@ -152,6 +153,7 @@ const projectRoute = createRoute({
   component: ProjectLayout,
 });
 const projectOverviewRoute = createRoute({ getParentRoute: () => projectRoute, path: '/', component: OverviewPage });
+const projectBackupsRoute = createRoute({ getParentRoute: () => projectRoute, path: 'backups', component: BackupsPage });
 const projectSettingsRoute = createRoute({ getParentRoute: () => projectRoute, path: 'settings', component: ProjectSettingsPage });
 
 const routeTree = rootRoute.addChildren([
@@ -169,7 +171,7 @@ const routeTree = rootRoute.addChildren([
       settingsPostgresRoute,
       settingsActivityRoute,
     ]),
-    projectRoute.addChildren([projectOverviewRoute, projectSettingsRoute]),
+    projectRoute.addChildren([projectOverviewRoute, projectBackupsRoute, projectSettingsRoute]),
   ]),
 ]);
 

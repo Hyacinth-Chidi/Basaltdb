@@ -1,20 +1,34 @@
 import type {
   AuditPage,
+  BackupPage,
+  BackupSchedule,
+  BackupScheduleRequest,
+  BackupStorageRequest,
+  BackupStorageView,
+  BackupView,
+  NightlySummary,
   NewProjectOptions,
   ProjectDetail,
   ProjectOverview,
+  ProjectBackups,
   ProjectSummary,
+  RestoreJobView,
+  RestoreRequest,
   ServerView,
   SessionInfo,
   SettingsView,
+  StorageTestResult,
   VpsStats,
 } from '@basalt/shared';
 import {
   queryOptions,
   useInfiniteQuery,
+  useMutation,
   useQuery,
+  useQueryClient,
   type UseInfiniteQueryResult,
   type InfiniteData,
+  type UseMutationResult,
   type UseQueryResult,
 } from '@tanstack/react-query';
 import { api, setCsrfToken, setUnauthenticatedArmed } from './client';
@@ -63,10 +77,13 @@ export function useProject(name: string | null): UseQueryResult<ProjectDetail> {
   });
 }
 
-export function useProjectOverview(name: string): UseQueryResult<ProjectOverview> {
+/** The overview plus the project's latest 3 backups (the server adds `backups`; Task 8 folds it into the shared type). */
+export type ProjectOverviewWithBackups = ProjectOverview & { backups?: BackupView[] };
+
+export function useProjectOverview(name: string): UseQueryResult<ProjectOverviewWithBackups> {
   return useQuery({
     queryKey: ['project', name, 'overview'],
-    queryFn: ({ signal }) => api<ProjectOverview>(`/api/projects/${encodeURIComponent(name)}/overview`, { background: true, signal }),
+    queryFn: ({ signal }) => api<ProjectOverviewWithBackups>(`/api/projects/${encodeURIComponent(name)}/overview`, { background: true, signal }),
     refetchInterval: 30_000,
   });
 }
@@ -86,5 +103,94 @@ export function useAuditLog(): UseInfiniteQueryResult<InfiniteData<AuditPage, nu
     initialPageParam: null as number | null,
     queryFn: ({ pageParam }) => api<AuditPage>(pageParam === null ? '/api/audit' : `/api/audit?before=${pageParam}`),
     getNextPageParam: (last) => last.nextBefore,
+  });
+}
+
+// ---- Backups -------------------------------------------------------------------------------------------------
+
+const backupsKey = (name: string) => ['project', name, 'backups'] as const;
+
+/** A project's backups. Every 3 s while one is running, else every 30 s; both polls are background requests. */
+export function useProjectBackups(name: string): UseQueryResult<ProjectBackups> {
+  return useQuery({
+    queryKey: backupsKey(name),
+    queryFn: ({ signal }) => api<ProjectBackups>(`/api/projects/${encodeURIComponent(name)}/backups`, { background: true, signal }),
+    refetchInterval: (query) => (query.state.data?.entries.some((e) => e.status === 'running') ? 3_000 : 30_000),
+  });
+}
+
+/** Last night's result across all projects (the Projects page card). */
+export function useBackupSummary(): UseQueryResult<NightlySummary> {
+  return useQuery({
+    queryKey: ['backups', 'summary'],
+    queryFn: ({ signal }) => api<NightlySummary>('/api/backups/summary', { background: true, signal }),
+    refetchInterval: 60_000,
+  });
+}
+
+/** Deleted projects' and Basalt's own backups, newest first; each next page continues before `nextBefore`. */
+export function useOtherBackups(): UseInfiniteQueryResult<InfiniteData<BackupPage, number | null>> {
+  return useInfiniteQuery({
+    queryKey: ['backups', 'other'],
+    initialPageParam: null as number | null,
+    queryFn: ({ pageParam }) => api<BackupPage>(pageParam === null ? '/api/backups/other' : `/api/backups/other?before=${pageParam}`),
+    getNextPageParam: (last) => last.nextBefore,
+  });
+}
+
+export function useBackupStorage(): UseQueryResult<BackupStorageView> {
+  return useQuery({ queryKey: ['backups', 'storage'], queryFn: () => api<BackupStorageView>('/api/backups/storage') });
+}
+
+export function useBackupSchedule(): UseQueryResult<BackupSchedule> {
+  return useQuery({ queryKey: ['backups', 'schedule'], queryFn: () => api<BackupSchedule>('/api/backups/schedule') });
+}
+
+/** One restore, polled every 2 s until it is done or failed. With a null id nothing is fetched. */
+export function useRestoreJob(id: number | null): UseQueryResult<RestoreJobView> {
+  return useQuery({
+    queryKey: ['restore', id],
+    queryFn: ({ signal }) => api<RestoreJobView>(`/api/restores/${id}`, { background: true, signal }),
+    enabled: id !== null,
+    refetchInterval: (query) => (query.state.data?.status === 'running' || query.state.data === undefined ? 2_000 : false),
+  });
+}
+
+/** Back up now. Refreshes that project's list at once, so the running row shows. */
+export function useBackUpNow(name: string): UseMutationResult<BackupView, Error, void> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<BackupView>(`/api/projects/${encodeURIComponent(name)}/backups`, { method: 'POST' }),
+    onSettled: () => Promise.all([qc.invalidateQueries({ queryKey: backupsKey(name) }), qc.invalidateQueries({ queryKey: ['projects'] })]),
+  });
+}
+
+export function useSaveBackupStorage(): UseMutationResult<void, Error, BackupStorageRequest> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body) => api<void>('/api/backups/storage', { method: 'PUT', body }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['backups'] }),
+  });
+}
+
+/** Tries cloud settings without saving them. Always resolves with `ok` and a message. */
+export function useTestBackupStorage(): UseMutationResult<StorageTestResult, Error, BackupStorageRequest> {
+  return useMutation({ mutationFn: (body) => api<StorageTestResult>('/api/backups/storage/test', { method: 'POST', body }) });
+}
+
+export function useSaveBackupSchedule(): UseMutationResult<void, Error, BackupScheduleRequest> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body) => api<void>('/api/backups/schedule', { method: 'PUT', body }),
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: ['backups'] }), qc.invalidateQueries({ queryKey: ['projects'] })]),
+  });
+}
+
+/** Starts a restore of one backup; poll the returned job with `useRestoreJob`. */
+export function useRestoreBackup(): UseMutationResult<RestoreJobView, Error, { id: number; request: RestoreRequest }> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, request }) => api<RestoreJobView>(`/api/backups/${id}/restore`, { method: 'POST', body: request }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['projects'] }),
   });
 }

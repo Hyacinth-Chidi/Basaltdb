@@ -53,7 +53,7 @@ export function ProjectsPage() {
           )
         }
       />
-      <ServerStrip />
+      <ServerStrip fourth="backups" />
       {projects.isPending ? (
         <p className="text-md text-muted">Loading projects…</p>
       ) : projects.isError ? (
