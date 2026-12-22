@@ -265,7 +265,7 @@ This is **read-only in v1**. Pick a table and see paginated rows (50 per page) w
 
 **Format and storage:**
 - **Created projects** are dumped with `pg_dump -Fc --no-owner --no-acl`. **Adopted projects** are dumped *with* ownership and grants, because on their server other roles may hold grants that a restore must keep.
-- Each dump is streamed to S3-compatible storage (endpoint, region, bucket, access key, secret, optional prefix) as a multipart upload.
+- **Where dumps go (owner's decision, 2026-12-22):** to a folder on the VPS (a Docker volume) until cloud storage is set up, then to Cloudflare R2 or another S3-compatible service (endpoint, region, bucket, access key, secret, optional prefix) as a multipart upload. Storage is chosen and configured only on the global Backups page: the keys are typed there and sealed in Basalt's database, never in `.env`. A local backup is refused, or stopped, if it would leave less than 15% of the disk free, because the live databases share that disk. Switching storage changes where new backups go; existing backups stay where they are.
 - A checksum is recorded.
 - Roles are not dumped. Basalt recreates them from its metadata.
 - **Manifest.** Every night a small `manifest.json` is written next to the dumps, listing each project, its server, database and role names, and the dump key. On their own, the dumps are standard `pg_dump` files that can be restored by hand.
@@ -274,6 +274,8 @@ This is **read-only in v1**. Pick a table and see paginated rows (50 per page) w
 1. Do a fresh install on a new VPS with the **same `BASALT_SECRET_KEY`** from the recovery kit.
 2. Run `basalt restore-from-storage`. It restores the `basalt` metadata database, recreates each project's role **with its original password** (decrypted with the key), and restores each project's latest dump.
 3. Apps then only need their host changed (or not at all, if DNS moves).
+
+Disaster recovery needs cloud storage: backups kept only on the VPS are lost with it. `restore-from-storage` takes the storage keys at run time, because the dashboard's database is what it rebuilds.
 
 Without the key, the same command restores the data and issues new passwords.
 
@@ -286,7 +288,7 @@ The manual procedure is documented, and an automated test runs a full recover-fr
 
 **The metadata database (`basalt`) is backed up nightly too**, because it holds the encrypted passwords.
 
-**The global Backups page** has storage settings with a **Test connection** button, the schedule, last night's summary, and every backup across all projects.
+**The global Backups page** has the storage choice (This VPS, Cloudflare R2, Other S3) with a **Test connection** button, the schedule, last night's summary, and every backup across all projects.
 
 **Coverage:** adopted projects on connected servers are backed up the same way.
 
@@ -415,7 +417,7 @@ The builder may swap minor libraries if they keep the same role. Verify the curr
 2. Generate secrets with `deploy/init.sh`: `BASALT_SECRET_KEY`, the `basalt_admin` password and the self-signed Postgres certificate.
 3. Run `docker compose up -d --build`.
 4. Open `https://<domain>`, then create the admin and enrol 2FA.
-5. Set backup storage and click **Test connection**.
+5. On the Backups page, set up Cloudflare R2 (or another S3-compatible service) and click **Test connection**. Until then backups stay on the VPS.
 6. Connect the existing Postgres server(s) and adopt their databases.
 
 **Upgrades:** `git pull && docker compose up -d --build`. Migrations run on start. Minor Postgres releases arrive by bumping the pinned image tags. Moving a project to a newer major version is the phase-2 "Upgrade" button. Until then, the documented route is backup, then restore into the newer version's server.
@@ -487,5 +489,5 @@ None of these block building.
 - Where the git remote lives, so the VPS can clone the repo. Needed by M3.
 - Whether the VPS already runs a reverse proxy on 80/443 (nginx, Traefik, Caddy). If it does, the bundled Caddy is skipped.
 - The dashboard domain and the public host for "hosted elsewhere" URLs.
-- Which S3-compatible storage to use for backups.
+- Which S3-compatible storage to use for backups: **answered 2026-12-22**, Cloudflare R2, set up on the Backups page.
 - Which Postgres versions to turn on (suggested: 17 and 18, plus 19 if wanted), and how much RAM the VPS has.

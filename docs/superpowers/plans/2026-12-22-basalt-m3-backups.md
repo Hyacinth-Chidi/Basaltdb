@@ -2,17 +2,18 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Every project is backed up off the VPS every night and on demand. The owner can see, download and restore any backup, into a new database or over the current one. A project is backed up before it is deleted or replaced. Old backups expire on a retention rule that never drops the newest good ones. Basalt's own data and a signed recovery list are backed up too, and if the VPS is lost, one command rebuilds everything from storage. After this milestone Basalt can be installed on the VPS.
+**Goal:** Every project is backed up every night and on demand: to a folder on the VPS out of the box, and off the VPS once the owner sets up Cloudflare R2 (or another S3-compatible service) on the Backups page. Storage keys are entered only on that page and kept sealed in Basalt's database, never in `.env`. The owner can see, download and restore any backup, into a new database or over the current one. A project is backed up before it is deleted or replaced. Old backups expire on a retention rule that never drops the newest good ones. Basalt's own data and a signed recovery list are backed up too, and if the VPS is lost, one command rebuilds everything from storage. After this milestone Basalt can be installed on the VPS.
 
 **Architecture:**
-- **Dumps are streamed and never touch the disk.** `basalt-app` runs the newest `pg_dump` / `pg_restore` (Postgres 19 client), connected as `basalt_admin` over the internal network, which pg_hba rule 1 already admits. A dump is piped through a SHA-256 hash into an S3 multipart upload (`@aws-sdk/lib-storage`). A restore pipes the stored object through the same hash into `pg_restore`.
+- **Dumps stream straight to where they're kept.** `basalt-app` runs the newest `pg_dump` / `pg_restore` (Postgres 19 client), connected as `basalt_admin` over the internal network, which pg_hba rule 1 already admits. A dump is piped through a SHA-256 hash into the current **backup store**: by default a file in the `backups` volume on the VPS (written as `.partial`, renamed when complete), or, once cloud storage is set up, an S3 multipart upload (`@aws-sdk/lib-storage`). Both stores share one interface. A restore pipes the stored object through the same hash into `pg_restore`.
+- **Local backups never starve the live databases.** The backups volume shares the disk with Postgres, so a local backup is refused up front, and stopped mid-write, if it would leave less than 15% of the disk free.
 - **A restore never writes into a live database.** It loads into a fresh database owned by the project role (`--role`, so no object is ever owned by the superuser) and checks the checksum. Only then does the result go live: as a new project, or by a rename swap that takes seconds.
 - **One job runs at a time.** An in-process queue and a Postgres advisory lock on the primary serialize backups and restores, so a small VPS never runs two dumps at once and the disaster-recovery command can't race the dashboard. Nightly runs, retention and the 30-minute retry are driven by an in-process scheduler in the VPS's local time (`TZ`).
-- **Disaster recovery reads only the bucket.** Each night a `manifest.json` is written next to the dumps, listing every project's latest dump and the metadata dump. It is signed with a key derived from `BASALT_SECRET_KEY`. `basalt restore-from-storage` verifies it, restores the `basalt` database, recreates each role with its original password and loads each project's latest dump.
+- **Disaster recovery reads only the bucket**, so it needs cloud storage: backups on the VPS are lost with it. Each night a `manifest.json` is written next to the dumps, listing every project's latest dump and the metadata dump. It is signed with a key derived from `BASALT_SECRET_KEY`. `basalt restore-from-storage` verifies it, restores the `basalt` database, recreates each role with its original password and loads each project's latest dump.
 
 **Tech Stack:** As M2, plus `@aws-sdk/client-s3` and `@aws-sdk/lib-storage` (server), `@testcontainers/minio` (server dev), and `postgresql-client-19` from the PGDG apt repository in the image. Check the AWS SDK and MinIO module APIs with Context7 before writing code against them.
 
-**Spec:** [docs/superpowers/specs/2026-12-19-basalt-postgres-dashboard-design.md](../specs/2026-12-19-basalt-postgres-dashboard-design.md). Read §6, §7 (Backup), §8.7, §8.9 (delete), §8.11 (Backups), §13 and §14 before starting. Mockups: `docs/superpowers/specs/mockups/04-backups.html` §1–§4 (new screens), plus `01-visual-style.html` option A (Overview "Last backup" card and Backups panel) and `02-core-screens.html` §2 (Projects "Last night's backups" card and "Last backup" column).
+**Spec:** [docs/superpowers/specs/2026-12-19-basalt-postgres-dashboard-design.md](../specs/2026-12-19-basalt-postgres-dashboard-design.md). Read §6, §7 (Backup), §8.7, §8.9 (delete), §8.11 (Backups), §13 and §14 before starting. Mockups: `docs/superpowers/specs/mockups/04-backups.html` §1–§4 and §3b (new screens), plus `01-visual-style.html` option A (Overview "Last backup" card and Backups panel) and `02-core-screens.html` §2 (Projects "Last night's backups" card and "Last backup" column).
 
 **Branch:** work on `basalt-m3`, created from `main` at the commit that adds this plan.
 
@@ -21,21 +22,25 @@
 2. **Restores run as the project role** (`pg_restore --role=<role>`). Every restored object is owned by that role from the start, which is the spec's "sets the owner back to the project role" without a moment where a superuser owns attacker-shaped objects (for example a `SECURITY DEFINER` function).
 3. **Signed manifest and checksums checked before anything goes live.** The spec records a checksum. This plan also verifies it on every restore, and signs the manifest with HMAC-SHA256 under a key derived from `BASALT_SECRET_KEY`, so a tampered bucket can't feed the superuser-run metadata restore. `--without-key` is the explicit escape for the spec's "without the key" path.
 4. **All backups of a deleted project are kept until its retention period after the delete**, not only the pre-delete one, so "Restore as new" works for that whole window.
-5. **A failed pre-delete backup stops the delete.** The dialog then offers "Delete without a backup", which is audited. With no storage configured, delete proceeds with an explicit "can't be undone" warning (mockup 04 §4).
+5. **A failed pre-delete backup stops the delete.** The dialog then offers "Delete without a backup", which is audited. There is always somewhere to back up to (the VPS folder by default), so there is no unprotected delete path. With local storage the dialog says the backup stays on this VPS only (mockup 04 §4).
 6. **Backups and restores run in the background** and the UI polls their status. The exception is the pre-delete backup, which the delete request waits for.
 7. **A missed nightly run is caught up once at startup.** If Basalt was down at 03:00, it runs at the next start.
-8. **Backups remember the storage location they were written to.** After the owner changes endpoint, bucket or folder, older backups are listed as "In previous storage". They can't be downloaded, restored or expired from the dashboard.
+8. **Backups remember the storage location they were written to** (`local`, or the cloud endpoint, bucket and folder). Backups on the VPS stay downloadable, restorable and expirable whatever the current setting, because the folder is always there. After the owner changes the cloud endpoint, bucket or folder, older cloud backups are listed as "In previous storage": they can't be downloaded, restored or expired from the dashboard.
 9. **Time zone comes from `TZ` in `.env`** (passed to `basalt-app`, default `UTC`). The container's local time is the spec's "VPS local time".
 10. **Restore into a new database may target a newer Postgres version.** This is §13's documented upgrade route, offered in the dialog.
 11. **The `basalt-` name prefix is reserved** for Basalt's temporary databases (`basalt_restore_<id>`, `basalt_old_<id>`). Existing projects are unaffected.
 12. **Downloads stream through the dashboard and are audited.** No presigned URLs: the bucket never has to be reachable from the browser.
-13. **Health turns Warning** when a project's latest backup attempt failed, or when backups are on and configured but there has been no good backup for 48 hours (and the project is older than that).
+13. **Health turns Warning** when a project's latest backup attempt failed, or when backups are on but there has been no good backup for 48 hours (and the project is older than that).
 14. **Disaster recovery runs in the running app container** (`docker compose exec basalt-app basalt restore-from-storage …`), because pg_hba admits `basalt_admin` only from the dashboard's fixed address. The advisory lock keeps the dashboard's own jobs out while it runs, and the guide says to restart the app afterwards.
+15. **Backups go to the VPS until cloud storage is set up** (owner's request, 2026-12-22). Storage is chosen on the global Backups page: **This VPS** (the default), **Cloudflare R2** (Account ID, bucket and keys; the endpoint is derived), or **Other S3**. Nightly backups, retention, downloads and restores work the same in every mode, and the pages say plainly when backups exist only on the VPS.
+16. **Storage keys live only in the dashboard** (owner's request, 2026-12-22). They're typed on the Backups page and sealed in the `setting` table. No env var or config file carries them. The one exception is `restore-from-storage`, which takes them at run time because the dashboard's database is what it rebuilds.
+17. **Saving cloud storage tests it first.** Save runs the same write, read and delete check as Test connection, and a failing check saves nothing, so tonight's backups never head for a broken bucket. Switching storage never moves existing backups; only new backups go to the new place.
 
 **Not in this plan:**
 - **Phase 2:** backup encryption, failure notifications, and a real certificate.
 - **M5:** adopted projects (dumped with owners and grants), connected servers.
 - **Presigned downloads and per-project schedules.**
+- **Moving existing backups between storages.** Switching storage only changes where new backups go.
 - **The actual install on the VPS.** It is done with the owner after merge, following `docs/install.md` (Task 13 writes the checklist).
 
 ## Global Constraints
@@ -48,10 +53,18 @@
   - The stream's SHA-256 must equal the backup row's `sha256` before the target goes live; on a mismatch the target is dropped.
   - The metadata database (DR only) is restored without `--role`, because it belongs to `basalt_admin`.
 - **Tool process environment is built from scratch:** `PATH`, `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGCONNECT_TIMEOUT=10`, `PGAPPNAME=basalt`, `PGOPTIONS`. Nothing else from `process.env`. The password is passed only there, never in arguments. Error messages carry at most the last **2 KB** of stderr.
-- **Object storage:**
-  - Any S3-compatible service, through `@aws-sdk/client-s3` with `forcePathStyle` (setting, default **true**), `requestChecksumCalculation: 'WHEN_REQUIRED'` and `responseChecksumValidation: 'WHEN_REQUIRED'` (R2, B2 and MinIO compatibility).
-  - Uploads use `Upload` with `partSize` **16 MiB** and `queueSize` **2**.
-  - Object keys are built only from validated names, ids and timestamps:
+- **Backup storage:**
+  - **Modes:** `local` (the default while nothing is saved), `r2` and `s3`. The settings live only in the `setting` key `backup_storage`. No env var or config file carries storage settings or keys.
+  - **Local:** the folder `config.localBackupDir` (env `BASALT_LOCAL_BACKUP_DIR`, default **`/var/lib/basalt/backups`**, the Compose volume `backups`).
+    - Files are written as `<key>.partial` with mode `0600`, fsynced, then renamed. A key that resolves outside the folder is refused.
+    - Location string: **`local`**. Local storage never uses a prefix.
+  - **Disk floor:** a local backup is refused before it starts when `free − estimate < 15% × total`, where the estimate is the database's `pg_database_size`. It is also stopped mid-write, with the partial file removed, when free space falls below **15%** of the disk (checked every **64 MiB** written). The message names the free and the needed space.
+  - **Cloud:**
+    - Any S3-compatible service, through `@aws-sdk/client-s3` with `forcePathStyle` (setting, default **true**), `requestChecksumCalculation: 'WHEN_REQUIRED'` and `responseChecksumValidation: 'WHEN_REQUIRED'` (R2, B2 and MinIO compatibility).
+    - Uploads use `Upload` with `partSize` **16 MiB** and `queueSize` **2**.
+    - Location string: **`s3|<endpoint without trailing slash>|<bucket>|<prefix>`**.
+  - **R2:** the Account ID is exactly 32 lowercase hex characters. Endpoint **`https://<accountId>.r2.cloudflarestorage.com`**, region **`auto`**, path style on.
+  - Object keys (both stores) are built only from validated names, ids and timestamps:
     - `<prefix>projects/<name>/<UTC yyyy-mm-ddTHH-MM-SSZ>-<kind>-<id>.dump`
     - `<prefix>basalt/<UTC ts>-meta-<id>.dump`
     - `<prefix>manifest.json`
@@ -63,7 +76,7 @@
   - Default retention for new projects is **14** days (setting).
 - **Retention:**
   - For a live project, delete backups older than its `retention_days`, but always keep its **newest 3 succeeded** backups of any kind.
-  - Never delete a backup in another storage location or one a running restore uses.
+  - Never delete a backup in an unreachable location (a previous cloud location) or one a running restore uses. Local backups are always reachable.
   - Orphaned backups (project deleted) expire at `expires_at` (delete time plus the project's retention).
   - Metadata dumps follow the default retention with the same keep-3 rule.
 - **Kinds and their labels:** `scheduled` "Nightly", `manual` "Manual", `pre-restore` "Before restore", `pre-delete` "Before delete", `meta` "Nightly" (shown as "Basalt's own data").
@@ -71,15 +84,14 @@
 - **Jobs:**
   - One backup or restore runs at a time per process, through `JobQueue`. Each job holds the session advisory lock `pg_try_advisory_lock(7351001)` on the primary's `postgres` database while it runs.
   - A second job for the same project → **409 `busy`**.
-  - A manual backup with no storage configured → **409 `storage_not_configured`**.
-- **New error codes:** `storage_not_configured` 409, `busy` 409, `not_enough_disk` 409, `backup_failed` 502, `storage_error` 502, `restore_failed` 500, `not_restorable` 409.
+- **New error codes:** `busy` 409, `not_enough_disk` 409, `backup_failed` 502, `storage_error` 502, `restore_failed` 500, `not_restorable` 409.
 - **Audit:**
-  - `backup.storage_changed` and `backup.schedule_changed`.
+  - `backup.storage_changed` (detail `{ mode, endpoint?, bucket?, prefix? }`, never a key) and `backup.schedule_changed`.
   - `backup.manual` and `backup.downloaded`.
   - `restore.started`, `restore.succeeded` and `restore.failed`, with detail `{ mode, backupId, target }`.
-  - `project.deleted` gains detail `{ backup: 'taken' | 'skipped' | 'not_configured' }`.
+  - `project.deleted` gains detail `{ backup: 'taken' | 'skipped' }`.
   - Scheduled backups aren't audited; the backup table is their record.
-- **Mockups:** `04-backups` §1 (project Backups page), §2 (restore dialog: both modes, progress, result), §3 (global Backups page), §4 (delete dialog states). Overview and Projects bits follow `01` option A and `02` §2.
+- **Mockups:** `04-backups` §1 (project Backups page), §2 (restore dialog: both modes, progress, result), §3 (global Backups page, Cloudflare R2 chosen), §3b (storage on this VPS, the default), §4 (delete dialog states). Overview and Projects bits follow `01` option A and `02` §2.
 
 ## Review Focus
 
@@ -90,10 +102,11 @@
 2. **A hostile project database must not gain superuser through backup or restore.** Restored objects belong to the project role, and a planted `search_path` or database setting doesn't steer the tools. Covered by:
    - Task 3: `restored objects are owned by the project role` and `tool env pins search_path and contains nothing else from process.env`
    - Task 6: `a SECURITY DEFINER function survives restore owned by the project role`
-3. **Storage that is down or has wrong credentials must fail loudly.** That means a failed row, a Warning, and one retry, never a silent gap. Covered by:
-   - Task 4: `a failed upload marks the backup failed with the storage message`
+3. **Storage that is down, has wrong credentials, or sits on a nearly full disk must fail loudly, and a local backup must never fill the disk the live databases use.** That means a failed row, a Warning, and one retry, never a silent gap. Covered by:
+   - Task 2: `put aborts and removes the partial file when free space falls below 15%`
+   - Task 4: `a failed upload marks the backup failed with the storage message` and `a local backup that would leave less than 15% of the disk free fails without writing`
    - Task 5: `a project that fails at 03:00 is retried once at 03:30` and `health is warning after a failed nightly backup`
-4. **Retention must never delete the last good backups.** That includes every backup being old, failed rows mixed in, a running restore, and another storage location. Covered by Task 5 pure tests of `selectExpired`.
+4. **Retention must never delete the last good backups.** That includes every backup being old, failed rows mixed in, a running restore, a previous cloud location, and local backups after a switch to the cloud. Covered by Task 5 pure tests of `selectExpired`.
 5. **The VPS is gone.** Rebuilding from the bucket with the key restores data, original passwords and the admin login, and a tampered manifest is refused. Covered by Task 9:
    - `drill: rebuilds projects, passwords and admin from storage alone`
    - `refuses a manifest whose signature does not match`
@@ -108,7 +121,7 @@
 - `server/src/backups/`:
   - `repo.ts`: BackupRepo, RestoreJobRepo, NightlyRunRepo
   - `settings.ts`: BackupSettings
-  - `object-store.ts`
+  - `store.ts` (the `BackupStore` interface, `StorageError`, hashing), `local-store.ts`, `object-store.ts`
   - `pg-tools.ts`
   - `keys.ts`
   - `manifest.ts`
@@ -125,13 +138,14 @@
 **Server (changed):**
 - `projects/names.ts`, `projects/service.ts` (create retention, remove with pre-delete), `projects/pg-admin.ts` (temp database, swap, rename)
 - `projects/stats.ts` (health input)
+- `config.ts` (`localBackupDir`)
 - `http/app.ts`, `http/project-routes.ts`, `start.ts`, `cli/index.ts`, `startup/guards.ts` (message)
 - `shared/src/index.ts`, `shared/fixtures/project-names.json`
 
 **Server tests:**
 - `server/test/helpers/minio.ts`, `server/test/helpers/docker-pg-tools.ts`
 - `helpers/pg.ts` (network + alias), `helpers/images.ts` (MinIO tag)
-- New: `backup-repo.int`, `object-store.int`, `pg-tools.int`, `manifest`, `backup-service.int`, `schedule`, `retention`, `scheduler.int`, `restore.int`, `project-delete-backup.int`, `backup-routes.int`, `dr-drill.int`, `cli-args` (`.test.ts` files)
+- New: `backup-repo.int`, `local-store`, `object-store.int`, `pg-tools.int`, `manifest`, `backup-service.int`, `schedule`, `retention`, `scheduler.int`, `restore.int`, `project-delete-backup.int`, `backup-routes.int`, `dr-drill.int`, `cli-args` (`.test.ts` files)
 
 **Web:**
 - `web/src/lib/backups.ts` (+ test)
@@ -211,28 +225,34 @@ export type BackupStatus = 'running' | 'succeeded' | 'failed';
 export interface BackupView {
   id: number; projectName: string | null; projectDeleted: boolean; majorVersion: number; kind: BackupKind;
   status: BackupStatus; startedAt: string; finishedAt: string | null; sizeBytes: number | null; error: string | null;
-  attempt: number; expiresAt: string | null; inCurrentStorage: boolean; restorable: boolean; downloadable: boolean;
+  attempt: number; expiresAt: string | null; storage: 'vps' | 'cloud' | 'previous'; restorable: boolean; downloadable: boolean;
 }
 export interface BackupPage { entries: BackupView[]; nextBefore: number | null }
 export interface ProjectBackupInfo {
-  configured: boolean; last: { at: string; status: BackupStatus; sizeBytes: number | null } | null;
+  storage: 'vps' | 'cloud'; last: { at: string; status: BackupStatus; sizeBytes: number | null } | null;
   nextAt: string | null; storedCount: number; storedBytes: number;
 }
 export interface ProjectBackups { info: ProjectBackupInfo; entries: BackupView[] }
-export interface BackupStorageView {
-  configured: boolean; endpoint: string; region: string; bucket: string; prefix: string;
+export type StorageMode = 'local' | 'r2' | 's3';
+export interface RemoteStorageView {
+  accountId: string | null; endpoint: string; region: string; bucket: string; prefix: string;
   accessKeyId: string; secretSet: boolean; forcePathStyle: boolean;
 }
-export interface BackupStorageRequest {
-  endpoint: string; region: string; bucket: string; prefix: string; accessKeyId: string;
-  secretAccessKey?: string; forcePathStyle: boolean;   // secret omitted = keep the saved one
+export interface BackupStorageView {
+  mode: StorageMode;
+  remote: RemoteStorageView | null;   // the saved cloud settings, kept while the mode is local
+  local: { path: string; freeBytes: number | null; totalBytes: number | null; backupBytes: number };
 }
+export type BackupStorageRequest =    // a secret left out keeps the saved one; the first cloud save needs one
+  | { mode: 'local' }
+  | { mode: 'r2'; accountId: string; bucket: string; prefix: string; accessKeyId: string; secretAccessKey?: string }
+  | { mode: 's3'; endpoint: string; region: string; bucket: string; prefix: string; accessKeyId: string; secretAccessKey?: string; forcePathStyle: boolean };
 export interface StorageTestResult { ok: boolean; message: string }
 export interface BackupSchedule { time: string; defaultRetentionDays: number; timeZone: string }   // timeZone is read-only
 export interface BackupScheduleRequest { time: string; defaultRetentionDays: number }
 export interface NightlySummary {
   slot: string | null; projectsTotal: number; projectsOk: number; metaOk: boolean | null; manifestOk: boolean | null;
-  manifestAt: string | null; nextRunAt: string | null; firstBackupTonight: string[];
+  manifestAt: string | null; nextRunAt: string | null; firstBackupTonight: string[]; storage: 'vps' | 'cloud';
 }
 export interface RestoreRequest { mode: 'new' | 'replace'; targetMajor?: number; confirmName?: string }
 export type RestoreStep = 'starting' | 'pre-backup' | 'creating' | 'loading' | 'checking' | 'swapping' | 'done';
@@ -258,17 +278,28 @@ export interface RestoreJobView {
     - `markRunningFailed(reason): Promise<number>`
     - `delete(id)`
     - `stats(projectId): Promise<{ count: number; bytes: number }>`
+    - `bytesIn(location: string): Promise<number>` (succeeded rows)
+    - `deleteInLocation(location: string): Promise<number>` (rows only; used by disaster recovery)
   - `RestoreJobRepo`: `insert`, `setStep(id, step, extra?: { tempDb?; oldDb?; preBackupId?; targetProjectId? })`, `finish(id)`, `fail(id, error)`, `get(id)`, `listRunning()`.
   - `NightlyRunRepo`: `start(slot): Promise<number | null>` (null if the slot already exists), `finish(id, summary)`, `latest()`.
 - Produces, in `server/src/backups/settings.ts`:
   - `BackupSettings(meta, key)`:
-    - `getStorage(): Promise<StorageConfig | null>`
-    - `getStorageView(): Promise<BackupStorageView>`
-    - `setStorage(req: BackupStorageRequest): Promise<void>` (keeps the sealed secret when `secretAccessKey` is omitted; requires one on first save)
+    - `getStorage(): Promise<StorageConfig>` (`{ mode: 'local' }` when nothing is saved)
+    - `getStorageView(local: BackupStorageView['local']): Promise<BackupStorageView>`
+    - `setStorage(req: BackupStorageRequest): Promise<void>`:
+      - derives R2's endpoint, region and path style;
+      - keeps the sealed secret when `secretAccessKey` is omitted and one is saved, and refuses a first cloud save without one;
+      - `{ mode: 'local' }` keeps the saved cloud settings, so switching back needs no retyping;
+      - it doesn't test the storage (the route does).
     - `getSchedule(): Promise<{ time: string; defaultRetentionDays: number }>` (defaults `'03:00'`, `14`)
     - `setSchedule(...)`
     - `getLastNightlySlot()` / `setLastNightlySlot()` (setting keys `backup_storage`, `backup_schedule`)
-  - `StorageConfig` (the shape in Task 2's Interfaces) is declared and exported here; Task 2's `object-store.ts` imports it from `settings.ts`.
+  - Declared and exported here; Task 2 imports them from `settings.ts`:
+    ```ts
+    export interface RemoteConfig { endpoint: string; region: string; bucket: string; prefix: string; accessKeyId: string; secretAccessKey: string; forcePathStyle: boolean }
+    export type StorageConfig = { mode: 'local' } | { mode: 'r2' | 's3'; accountId: string | null; remote: RemoteConfig };
+    export function r2Endpoint(accountId: string): string;   // https://<accountId>.r2.cloudflarestorage.com
+    ```
   - `NewProject` (projects/repo.ts) gains `retentionDays: number`, written by `insertCreating`.
 
 - [ ] **Step 1: Write the failing tests.**
@@ -279,7 +310,10 @@ export interface RestoreJobView {
     - `nightly run start returns null for a slot that already ran`
     - `storage secret is stored sealed and never appears in getStorageView`
     - `setStorage without a secret keeps the saved one`
-    - `first setStorage without a secret is refused`
+    - `first cloud setStorage without a secret is refused`
+    - `getStorage is local when nothing is saved`
+    - `r2 settings derive https://<id>.r2.cloudflarestorage.com, region auto and path style`
+    - `switching to local keeps the saved cloud settings`
   - `names.test.ts` (fixture rows): `basalt-tmp` is reserved ("“basalt-tmp” is reserved. Pick another name.").
   - `guards.int.test.ts`: the removed-version message says "(including unfinished creates or deletes)".
   - A create test: a new project's `retention_days` comes from `getSchedule().defaultRetentionDays`.
@@ -293,23 +327,24 @@ export interface RestoreJobView {
 - [ ] **Step 4: Run the tests and see them pass.** Run the same command and expect PASS; `npm test -w web -- project-name` also passes.
 - [ ] **Step 5: Commit.** `feat(m3): backup schema, shared types, backup settings and repos`
 
-### Task 2: Object storage client
+### Task 2: Backup stores: a folder on the VPS and S3-compatible storage
 
 **Files:**
-- Create: `server/src/backups/object-store.ts`, `server/test/helpers/minio.ts`
-- Modify: `server/package.json` (deps `@aws-sdk/client-s3`, `@aws-sdk/lib-storage`; dev `@testcontainers/minio`), `server/test/helpers/images.ts` (`MINIO_IMAGE`, pinned tag)
-- Test: `server/test/object-store.int.test.ts`
+- Create: `server/src/backups/store.ts`, `server/src/backups/local-store.ts`, `server/src/backups/object-store.ts`, `server/test/helpers/minio.ts`
+- Modify:
+  - `server/package.json` (deps `@aws-sdk/client-s3`, `@aws-sdk/lib-storage`; dev `@testcontainers/minio`)
+  - `server/test/helpers/images.ts` (`MINIO_IMAGE`, pinned tag)
+  - `server/src/config.ts` (`localBackupDir` from `BASALT_LOCAL_BACKUP_DIR`, default `/var/lib/basalt/backups`)
+- Test: `server/test/local-store.test.ts`, `server/test/object-store.int.test.ts`, `server/test/config.test.ts`
 
 **Interfaces:**
 - Produces:
 ```ts
-// StorageConfig is imported from ./settings.js (declared in Task 1):
-// { endpoint; region; bucket; prefix; accessKeyId; secretAccessKey; forcePathStyle: boolean }
+// store.ts
 export interface PutResult { sizeBytes: number; sha256: string }
-export class StorageError extends Error { readonly kind: 'auth' | 'not_found' | 'network' | 'other' }
-export class ObjectStore {
-  constructor(cfg: StorageConfig);
-  location(): string;                    // `${endpoint without trailing slash}|${bucket}|${prefix}`
+export class StorageError extends Error { readonly kind: 'auth' | 'not_found' | 'network' | 'disk_full' | 'other' }
+export interface BackupStore {
+  location(): string;                    // 'local' | 's3|<endpoint>|<bucket>|<prefix>'
   put(rel: string, body: Readable, opts?: { signal?: AbortSignal }): Promise<PutResult>;
   putJson(rel: string, value: unknown): Promise<void>;
   get(rel: string, opts?: { signal?: AbortSignal }): Promise<Readable>;
@@ -317,26 +352,51 @@ export class ObjectStore {
   delete(rel: string): Promise<void>;    // not-found counts as success
   test(): Promise<void>;                 // put, get (compare bytes), delete `.basalt-test-<randomToken(8)>`
 }
+export function hashingCounter(): Transform & { result(): PutResult };   // sha256 and byte count as bytes pass
 export function normalizePrefix(p: string): string;   // '' | 'a/b/' (strips leading '/', adds trailing '/')
+// local-store.ts
+export interface DiskSpace { freeBytes: number; totalBytes: number }
+export class LocalStore implements BackupStore {
+  constructor(root: string, o?: { statfs?: (path: string) => Promise<DiskSpace> });   // default: fs.promises.statfs (bavail × bsize, blocks × bsize)
+  disk(): Promise<DiskSpace>;
+  ensureRoom(estimateBytes: number): Promise<void>;   // StorageError 'disk_full' when free − estimate < 15% × total
+}
+// object-store.ts (RemoteConfig is imported from ./settings.js, declared in Task 1)
+export class ObjectStore implements BackupStore { constructor(cfg: RemoteConfig) }
 ```
-- `put` hashes the bytes as they stream (a `Transform` that updates a `createHash('sha256')` and counts bytes) and returns them after `Upload.done()`. An aborted or failed upload must not leave a multipart upload behind (`leavePartsOnError: false`).
+- Both stores' `put` hash the bytes as they stream (`hashingCounter`) and return the result once the write is complete.
+- `LocalStore.put` writes `<root>/<rel>.partial`, creating parent folders, with mode `0600`.
+  - It checks `disk()` every 64 MiB and aborts below the floor with `disk_full` "Stopped: the disk is down to 15% free".
+  - On success it fsyncs and renames. Any failure removes the partial file.
+  - A `rel` that resolves outside `root` throws before touching the disk.
+- `ObjectStore.put` uses `Upload`. An aborted or failed upload must not leave a multipart upload behind (`leavePartsOnError: false`).
 - `StorageError` messages are human-readable and never contain the secret:
   - 401/403 → `kind: 'auth'`, "the storage refused the credentials (403)"
   - NoSuchBucket → `'not_found'`, "bucket <name> doesn't exist"
   - DNS, connection or timeout → `'network'`
+  - Local write errors → `'other'` with the error code, e.g. "couldn't write to /var/lib/basalt/backups (EACCES)"
 
-- [ ] **Step 1: Write the failing tests** against a MinIO container (`helpers/minio.ts` returns a `StorageConfig` for a freshly created bucket):
-  - `put streams a 20 MiB body as multipart and returns its size and sha256`
-  - `get returns the same bytes`
-  - `delete of a missing key succeeds`
-  - `test() succeeds on a good bucket`
-  - `test() fails with kind auth for a wrong secret and the message does not contain the secret`
-  - `test() fails with kind not_found for a missing bucket`
-  - `normalizePrefix` table test
-- [ ] **Step 2: Run them and watch them fail.** Run `npm test -w server -- object-store`; it fails with module not found.
-- [ ] **Step 3: Implement `object-store.ts`** with `S3Client({ endpoint, region, forcePathStyle, credentials, requestChecksumCalculation: 'WHEN_REQUIRED', responseChecksumValidation: 'WHEN_REQUIRED' })` and `Upload({ partSize: 16 MiB, queueSize: 2, leavePartsOnError: false })`.
+- [ ] **Step 1: Write the failing tests.**
+  - `local-store.test.ts` (a temp folder and a fake `statfs`):
+    - `put writes the file, returns its size and sha256, and leaves no .partial`
+    - `get returns the same bytes`
+    - `put aborts and removes the partial file when free space falls below 15%`
+    - `ensureRoom refuses when the estimate would leave less than 15% free, naming both sizes`
+    - `a key that escapes the folder is refused`
+    - `delete of a missing key succeeds`
+  - `object-store.int.test.ts`, against a MinIO container (`helpers/minio.ts` returns a `RemoteConfig` for a freshly created bucket):
+    - `put streams a 20 MiB body as multipart and returns its size and sha256`
+    - `get returns the same bytes`
+    - `delete of a missing key succeeds`
+    - `test() succeeds on a good bucket`
+    - `test() fails with kind auth for a wrong secret and the message does not contain the secret`
+    - `test() fails with kind not_found for a missing bucket`
+  - `normalizePrefix` table test.
+  - `config.test.ts`: `localBackupDir defaults to /var/lib/basalt/backups and follows BASALT_LOCAL_BACKUP_DIR`.
+- [ ] **Step 2: Run them and watch them fail.** Run `npm test -w server -- local-store object-store config`; it fails with module not found.
+- [ ] **Step 3: Implement** `store.ts`, `local-store.ts` and `object-store.ts`. The S3 client is `S3Client({ endpoint, region, forcePathStyle, credentials, requestChecksumCalculation: 'WHEN_REQUIRED', responseChecksumValidation: 'WHEN_REQUIRED' })` with `Upload({ partSize: 16 MiB, queueSize: 2, leavePartsOnError: false })`.
 - [ ] **Step 4: Run the tests and see them pass.**
-- [ ] **Step 5: Commit.** `feat(m3): S3-compatible object store with streaming sha256`
+- [ ] **Step 5: Commit.** `feat(m3): backup stores for a VPS folder and S3-compatible storage, with streaming sha256`
 
 ### Task 3: Postgres client tools in the image and in tests
 
@@ -390,6 +450,7 @@ export function restoreArgs(role: string | null): string[];        // --no-owner
 
 **Files:**
 - Create: `server/src/backups/keys.ts`, `server/src/backups/manifest.ts`, `server/src/backups/queue.ts`, `server/src/backups/service.ts`
+- Modify: `server/src/projects/pg-admin.ts`: `databaseSize(pool, db): Promise<number>` (here rather than Task 6, because the disk floor needs it)
 - Test: `server/test/manifest.test.ts`, `server/test/backup-service.int.test.ts`
 
 **Interfaces:**
@@ -421,28 +482,30 @@ export class BackupService {
   constructor(o: {
     repo: BackupRepo; projects: ProjectRepo; settings: BackupSettings; tools: PgTools; queue: JobQueue;
     meta: pg.Pool; config: Config; registry: ServerRegistry; logger: HbaLogger;
-    storeFor?: (c: StorageConfig) => ObjectStore; clock?: () => Date;
+    local: LocalStore; storeFor?: (c: RemoteConfig) => ObjectStore; clock?: () => Date;
   });
-  isConfigured(): Promise<boolean>;
+  currentStore(): Promise<BackupStore>;                    // the local folder, or the saved cloud store
+  storeAt(location: string): Promise<BackupStore | null>;  // 'local' → the folder; the current cloud location → its store; else null
   backupProject(project: ProjectRow, kind: Exclude<BackupKind, 'meta'>, opts?: { attempt?: number; inQueue?: boolean }): Promise<BackupRow>; // queued; resolves when done; throws BackupFailed. inQueue: true = the caller already runs inside JobQueue.run for this project (restore's pre-restore backup): run directly, skip the busy check
   startManual(name: string, ctx: { ip: string }): Promise<BackupRow>;  // returns the running row at once, audited 'backup.manual'
   backupMeta(): Promise<BackupRow>;
   writeManifest(): Promise<void>;
   openDownload(id: number, ctx: { ip: string }): Promise<{ stream: Readable; filename: string; sizeBytes: number | null }>; // audited 'backup.downloaded'
-  storeForCurrent(): Promise<ObjectStore | null>;
   recoverInterrupted(): Promise<void>;   // running rows → failed "Interrupted by a restart"
 }
 ```
 - **`backupProject`:**
-  1. Checks storage (`storage_not_configured`) and the busy project (`busy`).
+  1. Checks the busy project (`busy`) and picks `currentStore()`.
   2. Inserts the running row with `location` and `storage_key`.
-  3. Inside the queue, pipes `pg_dump` stdout into `store.put`.
-  4. Awaits both. On any failure it kills the tool, aborts the upload, best-effort deletes the key, and marks the row failed with a human message:
+  3. For the local store, runs `ensureRoom(databaseSize)`. A refusal fails the row with the disk message and nothing is written.
+  4. Inside the queue, pipes `pg_dump` stdout into `store.put`.
+  5. Awaits both. On any failure it kills the tool, aborts the upload, best-effort deletes the key, and marks the row failed with a human message:
      - "Postgres 17 isn't running"
      - "pg_dump failed: <stderr tail>"
-     - "Couldn't upload: <StorageError message>"
+     - "Couldn't upload: <StorageError message>" (cloud)
+     - "Couldn't save on this VPS: <StorageError message>" (local)
 - **Download filename:** `<project or basalt>-<local yyyymmdd-hhmm>-<kind>.dump`. Failed rows, rows in other storage and running rows are refused with `409 not_restorable`.
-- **`writeManifest`:** lists each ready project's latest succeeded backup *in the current location* and the latest succeeded meta backup, signs the manifest with `config.secretKey`, and `putJson`s it.
+- **`writeManifest`:** lists each ready project's latest succeeded backup *in the current location* and the latest succeeded meta backup, signs the manifest with `config.secretKey`, and `putJson`s it to the current store.
 
 - [ ] **Step 1: Write the failing tests.**
   - `manifest.test.ts`:
@@ -450,9 +513,11 @@ export class BackupService {
     - `changing any field breaks verification`
     - `key order doesn't matter`
     - `a different key fails`
-  - `backup-service.int.test.ts` (pg18 on a network, MinIO, DockerPgTools):
-    - `a manual backup uploads a pg_dump archive whose sha256 matches the object`: download it and check the `PGDMP` magic and the hash
-    - `a failed upload marks the backup failed with the storage message`: wrong secret
+  - `backup-service.int.test.ts` (pg18 on a network, DockerPgTools, a `LocalStore` in a temp folder; MinIO where a test says so):
+    - `with nothing saved, a manual backup writes a pg_dump archive to the local folder whose sha256 matches the file`: check the `PGDMP` magic and the hash
+    - `with cloud storage saved, a backup goes to the bucket and older local backups stay downloadable` (MinIO)
+    - `a local backup that would leave less than 15% of the disk free fails without writing` (a fake `statfs`)
+    - `a failed upload marks the backup failed with the storage message`: MinIO, wrong secret
     - `a dump of a stopped server fails with "isn't running"`
     - `a second backup of the same project while one runs is busy`
     - `meta backup and manifest list the latest good backups and verify with the key`
@@ -480,13 +545,13 @@ export function lastSlot(now: Date, hhmm: string): Date;                 // most
 // retention.ts (pure)
 export interface RetentionRow { id: number; projectId: number | null; status: BackupStatus; startedAt: Date; location: string; expiresAt: Date | null; kind: BackupKind }
 export function selectExpired(rows: RetentionRow[], o: {
-  now: Date; currentLocation: string; retentionDaysByProject: Map<number, number>; metaRetentionDays: number; protectedIds: Set<number>;
+  now: Date; reachable: (location: string) => boolean; retentionDaysByProject: Map<number, number>; metaRetentionDays: number; protectedIds: Set<number>;
 }): number[];
-export async function applyRetention(deps: { repo: BackupRepo; store: ObjectStore; projects: ProjectRepo; settings: BackupSettings; restores: RestoreJobRepo; clock: () => Date; logger: HbaLogger }): Promise<{ deleted: number; kept: number }>;
+export async function applyRetention(deps: { repo: BackupRepo; storeAt: (location: string) => Promise<BackupStore | null>; projects: ProjectRepo; settings: BackupSettings; restores: RestoreJobRepo; clock: () => Date; logger: HbaLogger }): Promise<{ deleted: number; kept: number }>;
 // scheduler.ts
 export class BackupScheduler {
   constructor(o: { backups: BackupService; repo: BackupRepo; runs: NightlyRunRepo; projects: ProjectRepo; settings: BackupSettings; restores: RestoreJobRepo; clock?: () => Date; setTimer?: (fn: () => void, ms: number) => { cancel(): void }; logger: HbaLogger });
-  start(): Promise<void>;               // catch-up if the last slot never ran and storage is configured, then arm nextRun
+  start(): Promise<void>;               // catch-up if the last slot never ran, then arm nextRun (local storage counts)
   rearm(): Promise<void>;               // after a schedule change: cancel the timer and arm nextRun again
   stop(): void;
   runNightly(slot: Date): Promise<NightlySummary>;
@@ -495,7 +560,7 @@ export class BackupScheduler {
 }
 ```
 - **`projectHealth`** gains a fifth argument, `backup: { lastAttemptFailed: boolean; noGoodBackupFor48h: boolean }`. Either one makes the result `'warning'`; unreachable still wins.
-- **`ProjectSummary.nextBackupAt`** is the next run while backups are on and storage is configured, else null. `lastBackup` is the latest attempt of kind ≠ meta.
+- **`ProjectSummary.nextBackupAt`** is the next run while the project's backups are on, else null. `lastBackup` is the latest attempt of kind ≠ meta.
 - **`runNightly`:**
   - It is a no-op when `NightlyRunRepo.start(slot)` returns null.
   - It backs up projects sequentially, through `backupProject(…, 'scheduled')`, then the meta backup, the manifest and retention, and records the summary.
@@ -512,7 +577,8 @@ export class BackupScheduler {
   - `retention.test.ts`:
     - `keeps the newest 3 succeeded even when all are older than retention`
     - `deletes failed rows older than retention`
-    - `never deletes rows in another location`
+    - `never deletes rows in a previous cloud location`
+    - `still expires local rows after a switch to the cloud`
     - `never deletes protected (restore in progress) rows`
     - `orphaned rows go only after expires_at`
     - `meta rows use the meta retention with keep-3`
@@ -521,7 +587,7 @@ export class BackupScheduler {
     - `a project that fails at 03:00 is retried once at 03:30`
     - `a slot runs only once even if start() is called twice`
     - `start() catches up a missed slot once`
-    - `start() does nothing without storage`
+    - `start() runs with the default local storage`
   - Health:
     - `health is warning after a failed nightly backup`
     - `warning when there has been no good backup for 48 hours`
@@ -536,7 +602,7 @@ export class BackupScheduler {
 **Files:**
 - Create: `server/src/backups/restore.ts`
 - Modify:
-  - `server/src/projects/pg-admin.ts`: `createDatabaseFor(pool, { db, owner })` (CREATE DATABASE … OWNER, REVOKE ALL FROM PUBLIC); `swapDatabase(pool, { live, incoming, old })`; `renameDatabase(pool, from, to)`; `databaseSize(pool, db)`. Names are validated with the existing `ident()`; temporary names match `^basalt_(restore|old)_[0-9]+$`.
+  - `server/src/projects/pg-admin.ts`: `createDatabaseFor(pool, { db, owner })` (CREATE DATABASE … OWNER, REVOKE ALL FROM PUBLIC); `swapDatabase(pool, { live, incoming, old })`; `renameDatabase(pool, from, to)`. (`databaseSize` comes from Task 4.) Names are validated with the existing `ident()`; temporary names match `^basalt_(restore|old)_[0-9]+$`.
   - `server/src/projects/names.ts`: `restoreProjectName(base: string, at: Date): string`
   - `server/src/projects/service.ts`: `createForRestore(p: { name: string; majorVersion: number }): Promise<{ project: ProjectRow; password: string; rollback(): Promise<void> }>`. It reuses `create`'s checks, role, marker, row and defaults (internet off, backups on), with no audit row; `rollback` is `create`'s undo (dropOwnedProject, then delete the row)
   - Create `shared/fixtures/restore-names.json` (rows `{ base, startedAt, expected }`), the cases for `restoreProjectName`; Task 10's web preview reads the same file
@@ -554,7 +620,7 @@ export class RestoreService {
 }
 ```
 - **Validation, before the job exists:**
-  - The backup must be succeeded, in the current storage, and not `meta`, else `409 not_restorable`.
+  - The backup must be succeeded, in a reachable store (`BackupService.storeAt` isn't null), and not `meta`, else `409 not_restorable`.
   - Replace:
     - needs the backup's project to still exist and `confirmName` to equal its name (`400 confirm_mismatch`);
     - neither project may be busy (`409 busy`);
@@ -582,17 +648,18 @@ export class RestoreService {
   - Fail the job with "Interrupted by a restart".
 - **Audit:** `restore.started` when the job is accepted; `restore.succeeded` or `restore.failed` at the end.
 
-- [ ] **Step 1: Write the failing tests** (pg18 on a network, MinIO, DockerPgTools; the source project has rows, a view and a `SECURITY DEFINER` function):
+- [ ] **Step 1: Write the failing tests** (pg18 on a network, DockerPgTools, a `LocalStore` in a temp folder unless MinIO is named; the source project has rows, a view and a `SECURITY DEFINER` function):
   - `restore into new creates <name>-restore-<yyyymmdd>-<hhmm> with the backup's rows and its own password`
   - `restore into new on a newer major` (pg17 → pg18, two servers)
   - `a SECURITY DEFINER function survives restore owned by the project role`
   - `replace brings back the backup's rows and keeps the project's role and password`
   - `replace takes a pre-restore backup first`
-  - `replace keeps the live database when pg_restore fails`: corrupt the object's middle bytes and re-upload them under the same key
-  - `replace with a checksum mismatch drops the temporary database and leaves live untouched`: re-upload a different valid dump under the key
+  - `replace keeps the live database when pg_restore fails`: corrupt the middle bytes of the backup file in place
+  - `replace with a checksum mismatch drops the temporary database and leaves live untouched`: overwrite the file with a different valid dump
   - `replace is refused with not_enough_disk when the VPS has too little free space` (a fake `vps`)
   - `startup recovery puts the old database back after a crash mid-swap`: simulate it by running only the first rename in a test, leaving a running job row, then calling `recoverInterrupted`
   - `meta and failed backups are not restorable`
+  - `restore into new from a backup in cloud storage` (MinIO)
   - `restoreProjectName` runs every row of `shared/fixtures/restore-names.json`, which includes `invoice-app` / 2026-12-22 03:00 → `invoice-app-restore-20261222-0300`, a 40-character base cut to 15 characters, and a base whose cut ends in a hyphen
 - [ ] **Step 2: Run them and watch them fail.**
 - [ ] **Step 3: Implement.**
@@ -606,14 +673,14 @@ export class RestoreService {
 - Test: `server/test/project-delete-backup.int.test.ts`
 
 **Interfaces:**
-- **Consumes:** `BackupService.isConfigured`, `backupProject(project, 'pre-delete')`, `BackupRepo.orphanProject`.
+- **Consumes:** `backupProject(project, 'pre-delete')`, `BackupRepo.orphanProject`.
 - **Produces:** `ProjectService.remove(name, confirmName, ctx, opts?: { skipBackup?: boolean })`.
   - `ProjectService` takes an optional `backups` dependency.
   - Order:
     1. confirm the name;
     2. reject a busy project (`409 busy`);
     3. probe the server;
-    4. if storage is configured and `!skipBackup`, run the pre-delete backup (on failure: `502 backup_failed` with the backup's message; the project untouched);
+    4. unless `skipBackup`, run the pre-delete backup to the current store (on failure: `502 backup_failed` with the backup's message; the project untouched);
     5. drop (unchanged M2 path);
     6. `orphanProject(id, now + retention_days)` before the row delete;
     7. audit `project.deleted` with `{ backup }`.
@@ -623,7 +690,7 @@ export class RestoreService {
   - `delete takes a pre-delete backup and keeps the project's backups until its retention`
   - `a failed pre-delete backup stops the delete with backup_failed and the project still works`
   - `skipBackup deletes without a backup and audits backup: skipped`
-  - `without storage the delete proceeds and audits backup: not_configured`
+  - `with nothing saved, the pre-delete backup goes to the local folder`
   - `delete while a backup of the project runs is busy`
 - [ ] **Step 2: Run them and watch them fail.**
 - [ ] **Step 3: Implement.**
@@ -637,15 +704,16 @@ export class RestoreService {
 - Modify:
   - `server/src/http/app.ts`: `AppDeps` gains `backups`, `restores`, `scheduler`, `backupSettings`
   - `server/src/http/project-routes.ts`: project backups and summary fields
-  - `server/src/start.ts`: build `LocalPgTools`, `JobQueue`, the services and the scheduler; call `backups.recoverInterrupted()` and `restores.recoverInterrupted()` after project recovery; `scheduler.start()` after `listen`; close order: scheduler stop → queue drain (kill the running tool) → existing closes
+  - `server/src/start.ts`: build `LocalStore(config.localBackupDir)`, `LocalPgTools`, `JobQueue`, the services and the scheduler; call `backups.recoverInterrupted()` and `restores.recoverInterrupted()` after project recovery; `scheduler.start()` after `listen`; close order: scheduler stop → queue drain (kill the running tool) → existing closes
 - Test: `server/test/backup-routes.int.test.ts`
 
 **Interfaces (all behind the session guard and CSRF as in M2):**
-- `GET /api/backups/storage` → `BackupStorageView`
-- `PUT /api/backups/storage` (`BackupStorageRequest`, zod):
-  - endpoint must be an `http(s)://` URL; bucket 3–63 characters of `[a-z0-9.-]`; prefix ≤ 200 characters with no `..`.
-  - → 204; audited `backup.storage_changed` with detail `{ endpoint, bucket, prefix }`.
-- `POST /api/backups/storage/test` (`BackupStorageRequest`; an omitted secret uses the saved one) → `StorageTestResult`. It always answers 200 with `ok` and a message, never the secret.
+- `GET /api/backups/storage` → `BackupStorageView`, with `local` filled from `LocalStore.disk()` and `BackupRepo.bytesIn('local')`
+- `PUT /api/backups/storage` (`BackupStorageRequest`, zod, discriminated on `mode`):
+  - `r2`: `accountId` matches `^[0-9a-f]{32}$`. `s3`: the endpoint must be an `http(s)://` URL. Both: bucket 3–63 characters of `[a-z0-9.-]`; prefix ≤ 200 characters with no `..`.
+  - For `r2` and `s3` it first runs `test()` against the new settings (an omitted secret uses the saved one). A failure answers **502 `storage_error`** with the storage's message and saves nothing.
+  - → 204; audited `backup.storage_changed` with detail `{ mode, endpoint, bucket, prefix }` for cloud or `{ mode: 'local' }`.
+- `POST /api/backups/storage/test` (an `r2` or `s3` `BackupStorageRequest`; an omitted secret uses the saved one) → `StorageTestResult`. It always answers 200 with `ok` and a message, never the secret. `mode: 'local'` is a 400.
 - `GET /api/backups/schedule` → `BackupSchedule`. `timeZone` comes from `Intl.DateTimeFormat().resolvedOptions().timeZone`.
 - `PUT /api/backups/schedule` (`BackupScheduleRequest`; time `HH:MM`, retention 1–365) → 204; the scheduler re-arms; audited.
 - `GET /api/backups/summary` → `NightlySummary`
@@ -666,13 +734,15 @@ export class RestoreService {
   - `PUT storage validates endpoint, bucket and prefix`
   - `storage test reports ok:false with a readable message for a wrong secret`
   - `back up now returns 202 and the row turns succeeded`
-  - `back up now without storage is 409 storage_not_configured`
+  - `with nothing saved, back up now writes to the local folder`
+  - `PUT r2 derives the endpoint and saves only after a passing test`
+  - `PUT cloud storage with a wrong secret is 502 storage_error and saves nothing`
   - `download streams the object with attachment headers and is audited`
   - `restore into new via the API, then GET /api/restores/:id reaches done`
   - `schedule PUT rejects 24:00 and re-arms nextRunAt`
   - `backup endpoints need a session and state-changing ones need the CSRF token`
   - `the projects list shows lastBackup and nextBackupAt`
-  - `main starts with storage unset and stops cleanly` (extend `main.int.test.ts`)
+  - `main starts with nothing saved (local storage) and stops cleanly` (extend `main.int.test.ts`)
 - [ ] **Step 2: Run them and watch them fail.**
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run the tests and see them pass.** Run `npm test -w server -- backup-routes main http`, then `npm run typecheck -w server`.
@@ -689,7 +759,7 @@ export class RestoreService {
 - Produces:
 ```ts
 export interface DrOptions {
-  config: Config; storage: StorageConfig; tools: PgTools; withoutKey: boolean; log: (line: string) => void;
+  config: Config; storage: RemoteConfig; tools: PgTools; withoutKey: boolean; log: (line: string) => void;
   adminPool?: (major: number) => pg.Pool;   // defaults to new AdminPools(config).get
 }
 export interface DrResult {
@@ -699,15 +769,16 @@ export interface DrResult {
 export async function restoreFromStorage(o: DrOptions): Promise<DrResult>;
 // cli/restore-from-storage.ts
 export interface DrArgs { endpoint: string; bucket: string; region: string; prefix: string; accessKeyId: string; forcePathStyle: boolean; withoutKey: boolean }
-export function parseDrArgs(argv: string[]): DrArgs | { error: string };  // --endpoint --bucket --access-key-id required; --region default 'auto'; --prefix ''; --path-style true|false (default true); --without-key
+export function parseDrArgs(argv: string[]): DrArgs | { error: string };  // --account-id (R2, derives the endpoint) or --endpoint, plus --bucket and --access-key-id, required; --region default 'auto'; --prefix ''; --path-style true|false (default true); --without-key
 ```
-- **The secret** comes from env `BASALT_RESTORE_SECRET_ACCESS_KEY`, or else one line from stdin. Its absence is an error message, not a prompt loop.
+- **The secret** comes from env `BASALT_RESTORE_SECRET_ACCESS_KEY`, or else one line from stdin. Its absence is an error message, not a prompt loop. This one-off variable exists only for this command; the dashboard never reads storage keys from the environment.
+- **It needs cloud storage.** A bucket with no `manifest.json` is refused with "No recovery list in this bucket. Disaster recovery needs backups in cloud storage."
 - **Steps:**
   1. Take the job advisory lock (fail if held: "Basalt is running a backup; try again in a minute").
   2. **Fresh check:** the meta database must have no admin user and no project. Otherwise refuse with "This install already has an account or projects; restore-from-storage only runs on a fresh install".
   3. Read `manifest.json`. With the key, `verifyManifest` must pass, else refuse "The recovery list's signature doesn't match this BASALT_SECRET_KEY. Use the key from your recovery kit, or --without-key". With `--without-key`, skip the check and say so.
   4. Restore the meta dump into `basalt_incoming` (no `--role`), check its sha256, `DROP DATABASE <meta> WITH (FORCE)`, rename incoming to meta, and run migrations.
-  5. Mark running backup and restore rows failed.
+  5. Mark running backup and restore rows failed, and delete the rows with `location = 'local'`: their files were on the lost VPS.
   6. With the key, `checkSecretKey` must pass. Without it:
      - delete the admin user, sessions and recovery codes (the `reset-admin` repo calls);
      - rewrite `key_check` for the current key;
@@ -721,7 +792,7 @@ export function parseDrArgs(argv: string[]): DrArgs | { error: string };  // --e
 - **CLI output** ends with "Restart the dashboard now: docker compose restart basalt-app".
 
 - [ ] **Step 1: Write the failing tests.**
-  - `cli-args.test.ts`: required flags, defaults, unknown flag, `--path-style maybe` rejected.
+  - `cli-args.test.ts`: required flags, defaults, unknown flag, `--path-style maybe` rejected, `--account-id` derives the R2 endpoint.
   - `dr-drill.int.test.ts` (MinIO; "old" pg17 and pg18 on a network; then fresh pg17 and pg18 with the same admin password):
     - `drill: rebuilds projects, passwords and admin from storage alone`. Build an old install through the real services: admin set up, two projects with data (one on 17, one on 18, one with internet on), `runNightly`. Run `restoreFromStorage` against the fresh servers. Assert:
       - the rows are equal;
@@ -732,6 +803,8 @@ export function parseDrArgs(argv: string[]): DrArgs | { error: string };  // --e
     - `refuses to run on an install that already has an admin`
     - `without the key: restores data and issues new passwords`: passwords differ, rows equal, no admin user, `key_check` matches the new key
     - `a project on a version that isn't turned on is skipped with a reason`
+    - `a bucket without a recovery list is refused`
+    - `backup rows that were on the old VPS are dropped`
 - [ ] **Step 2: Run them and watch them fail.**
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run the tests and see them pass.**
@@ -756,7 +829,7 @@ export function parseDrArgs(argv: string[]): DrArgs | { error: string };  // --e
 export function kindLabel(k: BackupKind): string;                  // Nightly | Manual | Before restore | Before delete
 export function formatWhen(iso: string, now: Date): string;        // 'Today, 03:00' | 'Yesterday, 03:30' | 'Dec 19, 16:42' | 'Dec 19 2025, 16:42' (other year)
 export function formatTook(startIso: string, endIso: string | null, now: Date): string; // '0:42', '12:05', '1:02:10'; running → '0:18 so far'
-export function lastBackupCell(s: ProjectSummary, now: Date): { text: string; tone: 'ok' | 'bad' | 'muted' }; // '✓ Today 03:00' | '✕ Failed' | 'Tonight 03:00' | 'Not set up'
+export function lastBackupCell(s: ProjectSummary, now: Date): { text: string; tone: 'ok' | 'bad' | 'muted' }; // '✓ Today 03:00' | '✕ Failed' | 'Tonight 03:00' (none yet) | 'Off' (the project's backups are off)
 export function nightlyCard(n: NightlySummary): { value: string; tone: 'ok' | 'bad' | 'muted'; note: string | null };
 export function restoreNamePreview(base: string, startedAtIso: string): string; // same rule as server restoreProjectName
 ```
@@ -767,7 +840,7 @@ export function restoreNamePreview(base: string, startedAtIso: string): string; 
   - `formatWhen` covers today, yesterday, this year and another year.
   - `formatTook` covers three lengths and running.
   - `lastBackupCell` covers four states.
-  - `nightlyCard` covers all ok, some failed, never run and not configured.
+  - `nightlyCard` covers all ok, some failed, never run, and the note "Saved on this VPS only" when storage is local.
   - `restoreNamePreview` runs the fixture rows.
 - [ ] **Step 2: Run them and watch them fail.** Run `npm test -w web -- backups`.
 - [ ] **Step 3: Implement the lib, the hooks, the navigation and the two page changes.**
@@ -786,8 +859,8 @@ export function restoreNamePreview(base: string, startedAtIso: string): string; 
 
 **Behaviour (mockup 04 §1, §2):**
 - **Header:** "Back up now" button (disabled while one runs; a 409 shows its message as a toast), and a summary strip with Last backup, Next backup with the time zone, Kept for, and Backups stored.
-- **When storage isn't configured,** a panel replaces the table: "Backups aren't set up", with a link to `/backups`.
-- **The table** shows rows with a running spinner and "so far", a failed row with the error text under the status, and Download (a plain link to the download endpoint) plus Restore… only when `downloadable` / `restorable`. "In previous storage" rows show that text instead of the actions.
+- **Where backups are kept,** from the storage query: with cloud storage the header meta reads "Saved off the VPS to <provider> · <bucket>" (mockup 04 §1). On this VPS it reads "Saved on this VPS", and a slim notice above the table says "Backups are only on this VPS." with a "Set up Cloudflare R2" link to `/backups`.
+- **The table** shows rows with a running spinner and "so far", a failed row with the error text under the status, and Download (a plain link to the download endpoint) plus Restore… only when `downloadable` / `restorable`. "In previous storage" rows (an older cloud location) show that text instead of the actions.
 - **RestoreDialog:**
   - The two choices, with "Into a new database" pre-selected and tagged Recommended.
   - New: shows the name preview and a version select limited to enabled online majors ≥ the backup's.
@@ -817,85 +890,97 @@ export function restoreNamePreview(base: string, startedAtIso: string): string; 
 - Modify: `web/src/pages/project/ProjectSettingsPage.tsx` (delete dialog and Backups section copy)
 
 **Behaviour (mockup 04 §3, §4):**
-- **StorageForm:**
-  - Fields: endpoint, bucket, region, folder (optional), access key ID, and secret. The secret placeholder is "Saved · type to replace" when one is set; it is required on the first save.
-  - A path-style switch (default on) under "More options".
-  - Buttons: "Test connection" (sends the form as typed and shows the ok or failure box) and "Save".
-  - The header badge reads "✓ Connected" after a passing test in this session, and "Not set up" when nothing is configured.
+- **StorageForm ("Where backups go"):**
+  - A `Segmented` choice: **This VPS** (the default), **Cloudflare R2**, **Other S3**.
+  - **This VPS:** the folder path, the free disk ("31 GB free of 80 GB") and the space used by backups. It shows the warning "These backups live on the same disk as your databases. If the VPS is lost, they're lost too." and a "Set up Cloudflare R2" button that switches the choice. Save appears only when switching back from cloud.
+  - **Cloudflare R2:** Account ID (its hint shows the derived endpoint), Bucket, Folder (optional), Access key ID and Secret access key. Below them: "Keys are kept encrypted in Basalt, never in a file on the server." and where to find them (Cloudflare → R2 → Manage API tokens).
+  - **Other S3:** endpoint, region, bucket, folder (optional), access key ID and secret, with a path-style switch (default on) under "More options".
+  - The secret placeholder is "Saved · type to replace" when one is set; it is required on the first cloud save.
+  - Cloud buttons: "Test connection" (sends the form as typed and shows the ok or failure box) and "Save" (the server tests again first; a failure shows the same box and nothing changes).
+  - The header badge reads "This VPS only" for local, "✓ Connected" after a passing test or save in this session, and "Saved" otherwise.
+- **Local banner** at the top of the page while storage is This VPS: "Backups are only on this VPS. They protect against mistakes, not against losing the server." with a "Set up Cloudflare R2" link (mockup 04 §3b).
 - **ScheduleForm:** time and default retention, with the time-zone hint and the keep-3 note.
-- **NightlySummary:** three cards: last night, Basalt's own data, and the recovery list.
+- **NightlySummary:** three cards: last night, Basalt's own data, and the recovery list. With local storage the middle card shows the disk used by backups, the free space and the 15% floor instead (mockup 04 §3b).
 - **The all-backups table:**
   - Filters: All, Failed, and Deleted projects (`Segmented`), plus a project filter.
   - Rows of deleted projects show "deleted <date>" and "Kept until <date>", with "Restore as new…", which opens `RestoreDialog` locked to new.
   - The Basalt's-own-data row offers Download only.
   - Load more, as in the audit log.
 - **Delete dialog** (project settings):
-  - **Configured:** copy "Basalt first backs up <db> (kept for N days)…" and the button "Back up and delete" (spinner text "Backing up…").
+  - **Backs up to the cloud:** copy "Basalt first backs up <db> (kept for N days)…" and the button "Back up and delete" (spinner text "Backing up…").
+  - **Backs up to this VPS:** the same, with "to this VPS" in the copy and the hint "The backup stays on this VPS only." with a "Set up Cloudflare R2" link.
   - **On `backup_failed`:** keep the dialog open with the danger box and the message, and show the "Delete without a backup" checkbox. Ticking it switches the button to "Delete without backup", which sends `skipBackup: true`.
-  - **Not configured:** the warning box with the "Set up storage" link.
 - **The project Backups section** copy drops "arrive in a later update" and reads "Nightly at <time>, kept <N> days".
 
 - [ ] **Step 1: Write the failing tests** in `web/src/lib/backups.ts`:
-  - `storageFormState(view: BackupStorageView, draft: BackupStorageRequest): { secretRequired: boolean; canSave: boolean; canTest: boolean }`:
-    - the secret is required when `!view.secretSet`;
-    - Save needs every required field and a valid `http(s)` endpoint, and a change from the view;
-    - Test needs the same fields, but no change.
-  - `deleteDialogMode(configured: boolean, lastErrorCode: string | null, skipTicked: boolean): 'backup-then-delete' | 'backup-failed' | 'skip-backup' | 'no-storage'`.
+  - `storageFormState(view: BackupStorageView, draft: BackupStorageRequest): { secretRequired: boolean; canSave: boolean; canTest: boolean; endpointPreview: string | null }`:
+    - the secret is required for a cloud mode when `!view.remote?.secretSet`;
+    - R2 needs a 32-character lowercase hex Account ID, and `endpointPreview` is the derived endpoint (S3: the typed endpoint; local: null);
+    - Save needs every required field, a valid `http(s)` endpoint for S3, and a change from the view (a mode switch counts);
+    - Test needs the same fields but no change, and is never available for local.
+  - `deleteDialogMode(lastErrorCode: string | null, skipTicked: boolean): 'backup-then-delete' | 'backup-failed' | 'skip-backup'`. The "to this VPS" copy comes from the storage mode.
 - [ ] **Step 2: Run them and watch them fail.**
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the tests and see them pass.** Run `npm test -w web` and typecheck. Screenshot the page and the three delete states and compare them with mockup 04 §3–§4.
-- [ ] **Step 5: Commit.** `feat(m3-web): backups page with storage, schedule and every backup; delete backs up first`
+- [ ] **Step 4: Run the tests and see them pass.** Run `npm test -w web` and typecheck. Screenshot the page in both storage modes and the three delete states, and compare them with mockup 04 §3, §3b and §4.
+- [ ] **Step 5: Commit.** `feat(m3-web): backups page with storage choice, schedule and every backup; delete backs up first`
 
 ### Task 13: Deploy, install guide and full-stack e2e
 
 **Files:**
 - Modify:
-  - `deploy/docker-compose.yml`: `basalt-app` gets `TZ: ${TZ:-UTC}`
+  - `deploy/docker-compose.yml`: `basalt-app` gets `TZ: ${TZ:-UTC}` and the volume `backups:/var/lib/basalt/backups`, with a top-level `backups` volume
+  - `Dockerfile`: create `/var/lib/basalt/backups` owned by `node`, so a new volume starts writable by the app
   - `deploy/.env.example`: `TZ=UTC`, with the comment "Your VPS time zone, e.g. Europe/Berlin. Nightly backups run at this zone's 03:00."
   - `docs/install.md`
   - `e2e/helpers.ts`
-  - `server/test/compose.test.ts`: the e2e file's MinIO tag equals `MINIO_IMAGE`
+  - `server/test/compose.test.ts`: the e2e file's MinIO tag equals `MINIO_IMAGE`, and `basalt-app` mounts the `backups` volume at `/var/lib/basalt/backups`
 - Create:
   - `deploy/docker-compose.e2e.yml`: a `minio` service with the pinned tag, on `edge`, published on `127.0.0.1:9000` only, dev credentials from the file. Used only with `-f deploy/docker-compose.yml -f deploy/docker-compose.e2e.yml`.
   - `e2e/m3.spec.ts`
 
 **install.md gains these sections:**
-1. **"Set up backup storage":**
-   - Cloudflare R2 (endpoint `https://<account>.r2.cloudflarestorage.com`, region `auto`), Backblaze B2 (`https://s3.<region>.backblazeb2.com`, region as shown), AWS S3 and Wasabi.
-   - Create a bucket-scoped key, and don't add bucket lifecycle rules shorter than your retention.
-   - Use Test connection.
-   - The storage key can read every dump. Keep it bucket-scoped.
+1. **"Backups":**
+   - Out of the box, backups go to the `backups` volume on the VPS. They protect against mistakes, not against losing the VPS. Local backups stop at 15% free disk.
+   - **Set up Cloudflare R2 on the Backups page:**
+     1. In Cloudflare, create a bucket.
+     2. R2 → Manage API tokens → create a token with Object Read & Write, applied to that bucket only.
+     3. Copy the Account ID, Access Key ID and Secret Access Key into the page.
+     4. Test connection, then Save.
+   - The keys are typed only on that page, never into `.env`. Save them in your password manager next to the recovery kit: `restore-from-storage` asks for them if the VPS is lost.
+   - Other S3-compatible services go under "Other S3": Backblaze B2 (`https://s3.<region>.backblazeb2.com`, region as shown), AWS S3, Wasabi, and EU-jurisdiction R2 buckets (`https://<account>.eu.r2.cloudflarestorage.com`).
+   - Don't add bucket lifecycle rules shorter than your retention. The storage key can read every dump, so keep it bucket-scoped.
+   - Switching storage changes where new backups go. Backups already on the VPS stay listed and restorable until they expire.
 2. **"Time zone and schedule":** `TZ`.
 3. **"If the VPS is lost":** the exact sequence:
    1. Install on a new VPS with the recovery-kit `BASALT_SECRET_KEY` in `.env` *before* `init.sh` (init.sh keeps an existing key).
    2. `docker compose up -d --build`.
    3. Don't open the setup page.
    4. `read -rs S3_SECRET`.
-   5. `printf '%s\n' "$S3_SECRET" | docker compose exec -T basalt-app basalt restore-from-storage --endpoint … --bucket … --access-key-id …`.
+   5. `printf '%s\n' "$S3_SECRET" | docker compose exec -T basalt-app basalt restore-from-storage --account-id … --bucket … --access-key-id …` (R2; other services use `--endpoint` and `--region`).
    6. `docker compose restart basalt-app`.
    7. Sign in with your old account.
    8. Point apps (or DNS) at the new VPS.
    - Also the `--without-key` variant, and the manual route with plain `pg_restore` from a downloaded dump.
+   - Disaster recovery needs cloud storage: backups that were only on the VPS are lost with it.
 4. **"First install on your VPS (checklist)":**
    - The git remote clone.
    - DNS A record only.
    - Ports 80/443, and an existing reverse proxy.
    - `BASALT_PG_VERSIONS`, the RAM note, and `TZ`.
-   - `init.sh`, `up`, setup, storage plus Test connection, and **Back up now on a throwaway project, then restore it as new**, before any live app moves.
-5. **"Upgrading from M2":** `git pull`, re-run `init.sh` (no new secrets), and `up -d --build`. Nothing else changes.
+   - `init.sh`, `up`, setup, **Cloudflare R2 on the Backups page** (Test connection, then Save), and **Back up now on a throwaway project, then restore it as new**. Live apps move only after this, once backups leave the VPS.
+5. **"Upgrading from M2":** `git pull`, re-run `init.sh` (no new secrets), and `up -d --build`, which also creates the `backups` volume. Nothing else changes.
 
 **e2e (`m3.spec.ts`, Compose stack with the e2e override):**
-1. Create the bucket with `@aws-sdk/client-s3` from the test against `http://127.0.0.1:9000`.
-2. Sign in.
-3. Fill in storage (`http://minio:9000`), run Test connection (ok), and save.
-4. Create a project and insert rows over the elsewhere URL with internet on, or through a container as M2 did.
-5. Back up now; the row reaches "Done".
-6. Download; the file starts with `PGDMP`.
-7. Restore into new; open the new project; the rows are there.
-8. Change rows, then Replace from the first backup; the rows are back and a "Before restore" backup is listed.
-9. Delete the project; "Back up and delete" succeeds; under Backups → Deleted projects its "Before delete" row offers Restore as new.
-10. `docker compose exec basalt-app pg_dump --version` prints 19.
-11. Clean up the e2e projects, and leave storage configured to MinIO only on this dev stack.
+1. Sign in. The Backups page shows "This VPS" and the local banner, with nothing to set up.
+2. Create a project and insert rows over the elsewhere URL with internet on, or through a container as M2 did.
+3. Back up now; the row reaches "Done". `docker compose exec basalt-app ls /var/lib/basalt/backups/projects/<name>` lists one `.dump`.
+4. Download; the file starts with `PGDMP`.
+5. Restore into new; open the new project; the rows are there.
+6. Create the bucket with `@aws-sdk/client-s3` from the test against `http://127.0.0.1:9000`. Choose Other S3 (`http://minio:9000`) and Save with a wrong secret first: the failure box shows and the mode stays "This VPS". Then Test connection with the right secret (ok) and Save.
+7. Change rows, then Back up now: the new backup is in the bucket. Replace from the first (local) backup: the rows are back and a "Before restore" backup is listed.
+8. Delete the project; "Back up and delete" succeeds; under Backups → Deleted projects its "Before delete" row offers Restore as new.
+9. `docker compose exec basalt-app pg_dump --version` prints 19.
+10. Clean up the e2e projects and switch storage back to This VPS, so the run is repeatable.
 
 - [ ] **Step 1: Write `m3.spec.ts` and the guide sections.**
 - [ ] **Step 2: Rebuild the `basalt` stack with the override** (never `down -v`) and run `npx playwright test -c e2e/playwright.config.ts` with `E2E_COMPOSE=1`. M1, M2 and M3 must all pass.

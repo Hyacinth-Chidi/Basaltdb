@@ -391,7 +391,7 @@
 
   <!-- =============== 3. GLOBAL BACKUPS =============== -->
   <div class="sec-title"><span class="n">3</span><h3>Backups (top menu): storage, schedule, and every backup</h3></div>
-  <p class="sec-note">Where backups go and when they run, set once for every project. <b>Test connection</b> writes, reads and deletes a small test file, so you know it works before tonight. The list on the right shows every backup across all projects, including projects you've deleted. Those can still be restored as a new project until their backups expire.</p>
+  <p class="sec-note">Where backups go and when they run, set once for every project, right on this page: nothing to put in a config file. <b>Test connection</b> writes, reads and deletes a small test file, so you know it works before tonight. The list on the right shows every backup across all projects, including projects you've deleted. Those can still be restored as a new project until their backups expire.</p>
   <div class="scroll">
     <div class="mid page">
       <div class="topnav">
@@ -404,18 +404,19 @@
         <div class="gl">
           <div style="display:flex;flex-direction:column;gap:14px">
             <div class="panel card">
-              <h3>Storage <span class="badge new">✓ Connected</span></h3>
-              <div class="desc">Any S3-compatible storage: Cloudflare R2, Backblaze B2, Wasabi, AWS S3, MinIO.</div>
-              <div class="field"><label>Endpoint</label><div class="input sm"><span class="mono">https://8f2c….r2.cloudflarestorage.com</span></div></div>
+              <h3>Where backups go <span class="badge new">✓ Connected</span></h3>
+              <div class="seg" style="align-self:flex-start"><span>This VPS</span><span class="on">Cloudflare R2</span><span>Other S3</span></div>
+              <div class="desc" style="margin-top:0">Saved off the VPS, so they survive if the VPS is lost. Find these in Cloudflare → R2 → Manage API tokens.</div>
+              <div class="field"><label>Account ID</label><div class="input sm"><span class="mono">8f2c41d0e9b3…a7</span></div><div class="hint">Endpoint: <span class="mono">https://8f2c…a7.r2.cloudflarestorage.com</span></div></div>
               <div class="two">
                 <div class="field"><label>Bucket</label><div class="input sm"><span class="mono">basalt-backups</span></div></div>
-                <div class="field"><label>Region</label><div class="input sm"><span class="mono">auto</span></div></div>
+                <div class="field"><label>Folder <span style="color:var(--d-muted);font-weight:400">(optional)</span></label><div class="input sm"><span class="ph">e.g. vps-1/</span></div></div>
               </div>
-              <div class="field"><label>Folder in the bucket <span style="color:var(--d-muted);font-weight:400">(optional)</span></label><div class="input sm"><span class="ph">e.g. vps-1/</span></div></div>
               <div class="two">
                 <div class="field"><label>Access key ID</label><div class="input sm"><span class="mono">4b1e…9a02</span></div></div>
                 <div class="field"><label>Secret access key</label><div class="input sm"><span class="ph">Saved · type to replace</span></div></div>
               </div>
+              <div class="hint" style="margin-top:-4px">Keys are kept encrypted in Basalt, never in a file on the server.</div>
               <div class="okbox">✓ Wrote, read and deleted a test file in basalt-backups.</div>
               <div style="display:flex;gap:8px;justify-content:flex-end"><span class="btn ghost sm">Test connection</span><span class="btn pri sm">Save</span></div>
             </div>
@@ -452,13 +453,37 @@
     </div>
   </div>
 
+  <!-- =============== 3b. LOCAL DEFAULT =============== -->
+  <div class="sec-title"><span class="n">3b</span><h3>Before R2 is set up: backups stay on this VPS</h3></div>
+  <p class="sec-note">Out of the box, every backup is saved in a folder on the VPS, so nothing goes unprotected while you set things up. They still run nightly, expire the same way and can be restored. But they share the VPS's disk, so they won't survive if the VPS is lost, and Basalt skips a backup rather than fill the disk your live databases need. Once you save R2 settings, new backups go there.</p>
+  <div class="scroll">
+    <div class="backdrop" style="grid-template-columns: 380px 1fr; min-width:1100px">
+      <div class="mid panel card" style="background:#121419">
+        <h3>Where backups go <span class="badge ext">This VPS only</span></h3>
+        <div class="seg" style="align-self:flex-start"><span class="on">This VPS</span><span>Cloudflare R2</span><span>Other S3</span></div>
+        <div class="field"><label>Folder on the VPS</label><div class="input sm"><span class="mono">/var/lib/basalt/backups</span></div><div class="hint">Docker volume <span class="mono">basalt_backups</span> · 31 GB free of 80 GB</div></div>
+        <div class="warnbox">These backups live on the same disk as your databases. If the VPS is lost, they're lost too. Set up Cloudflare R2 to keep them off the VPS.</div>
+        <div style="display:flex;justify-content:flex-end"><span class="btn pri sm">Set up Cloudflare R2</span></div>
+      </div>
+      <div class="mid" style="display:flex;flex-direction:column;gap:14px">
+        <div class="warnbox" style="display:flex;align-items:center;gap:10px"><svg class="ic"><use href="#i-warn"/></svg><div><b style="color:#fde68a">Backups are only on this VPS.</b> They protect against mistakes, not against losing the server. <span class="lnk">Set up Cloudflare R2</span></div></div>
+        <div class="summary">
+          <div class="panel"><div class="k">Last night (03:00)</div><div class="v ok">4 / 4 <small style="font-size:12px;color:var(--d-muted);font-weight:500">projects</small></div><div class="s">Saved on this VPS</div></div>
+          <div class="panel"><div class="k">Disk used by backups</div><div class="v">2.4 GB</div><div class="s">31 GB free · skips a backup below 15% free</div></div>
+          <div class="panel"><div class="k">Recovery list</div><div class="v ok">✓ Updated 03:04</div><div class="s">On this VPS too, until R2 is set up</div></div>
+        </div>
+        <div class="panel" style="padding:12px 14px;font-size:12px;color:var(--d-muted)">After you switch to R2, the backups already on this VPS stay listed and restorable until they expire. Only new backups go to R2.</div>
+      </div>
+    </div>
+  </div>
+
   <!-- =============== 4. DELETE =============== -->
   <div class="sec-title"><span class="n">4</span><h3>Deleting a project now backs it up first</h3></div>
-  <p class="sec-note">The delete dialog from milestone 2, in its three new states. If storage is set up, Basalt backs the project up and only then deletes it, so a mistake can be undone with "Restore as new". If that backup fails, nothing is deleted unless you tick the box.</p>
+  <p class="sec-note">The delete dialog from milestone 2, in its new states. Basalt always backs the project up first (to R2, or to this VPS before R2 is set up) and only then deletes it, so a mistake can be undone with "Restore as new". If that backup fails, nothing is deleted unless you tick the box.</p>
   <div class="scroll">
     <div class="delgrid" style="min-width:1180px">
       <div>
-        <div class="cap">Storage set up</div>
+        <div class="cap">Backups go to R2</div>
         <div class="mid modal">
           <div class="m-h"><div><h4>Delete project</h4></div><svg class="ic close"><use href="#i-x"/></svg></div>
           <div class="m-b">
@@ -481,14 +506,15 @@
         </div>
       </div>
       <div>
-        <div class="cap">Storage not set up</div>
+        <div class="cap">Backups go to this VPS</div>
         <div class="mid modal">
           <div class="m-h"><div><h4>Delete project</h4></div><svg class="ic close"><use href="#i-x"/></svg></div>
           <div class="m-b">
-            <div class="warnbox">Backups aren't set up, so this can't be undone. <span class="lnk">Set up storage</span></div>
+            <p style="margin:0;font-size:12.5px">Basalt first backs up <span class="mono" style="color:var(--d-code-key)">old_crm</span> to this VPS (kept for 14 days), then deletes the database and its user.</p>
+            <div class="hint" style="margin-top:-6px">The backup stays on this VPS only. <span class="lnk">Set up Cloudflare R2</span></div>
             <div class="field"><label>Type <span class="mono" style="color:var(--d-code-key)">old-crm</span> to confirm</label><div class="input">old-crm</div></div>
           </div>
-          <div class="m-f"><span class="btn ghost">Cancel</span><span class="btn danger on">Delete</span></div>
+          <div class="m-f"><span class="btn ghost">Cancel</span><span class="btn danger on">Back up and delete</span></div>
         </div>
       </div>
     </div>
