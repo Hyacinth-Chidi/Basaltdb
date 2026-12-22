@@ -119,15 +119,17 @@ describe('Postgres access rules (deploy/pg/entrypoint.sh)', () => {
 
   // The other values come from the bridge network (172.17.0.0/16 here) and are valid, so each row is refused
   // because of the one value it changes.
-  it.each<{ name: string; env: Record<string, string>; variable: string }>([
-    { name: 'BASALT_NET_SUBNET is invalid', env: { BASALT_NET_SUBNET: 'nope' }, variable: 'BASALT_NET_SUBNET' },
-    { name: 'BASALT_NET_SUBNET is 0.0.0.0/0', env: { BASALT_NET_SUBNET: '0.0.0.0/0' }, variable: 'BASALT_NET_SUBNET' },
-    { name: 'BASALT_NET_SUBNET is a public range', env: { BASALT_NET_SUBNET: '8.8.0.0/16' }, variable: 'BASALT_NET_SUBNET' },
-    { name: 'BASALT_NET_SUBNET is narrower than /30', env: { BASALT_NET_SUBNET: '172.17.0.0/31' }, variable: 'BASALT_NET_SUBNET' },
-    { name: 'BASALT_NET_GATEWAY is outside BASALT_NET_SUBNET', env: { BASALT_NET_GATEWAY: '192.168.0.1' }, variable: 'BASALT_NET_GATEWAY' },
-  ])('refuses to start when $name', async ({ env, variable }) => {
-    await expect(startManagedPg(18, { env })).rejects.toThrow(
-      `basalt: ${variable} is missing or invalid; run deploy/init.sh again`,
-    );
+  const missing = (variable: string) => `basalt: ${variable} is missing or invalid; run deploy/init.sh again`;
+  const notPrivate = (subnet: string) =>
+    `basalt: BASALT_NET_SUBNET (${subnet}) is not a private range from /8 to /30 (inside 10.0.0.0/8, 172.16.0.0/12 or 192.168.0.0/16)`;
+  it.each<{ name: string; env: Record<string, string>; message: string }>([
+    { name: 'BASALT_NET_SUBNET is missing', env: { BASALT_NET_SUBNET: '' }, message: missing('BASALT_NET_SUBNET') },
+    { name: 'BASALT_NET_SUBNET is invalid', env: { BASALT_NET_SUBNET: 'nope' }, message: missing('BASALT_NET_SUBNET') },
+    { name: 'BASALT_NET_SUBNET is 0.0.0.0/0', env: { BASALT_NET_SUBNET: '0.0.0.0/0' }, message: notPrivate('0.0.0.0/0') },
+    { name: 'BASALT_NET_SUBNET is a public range', env: { BASALT_NET_SUBNET: '8.8.0.0/16' }, message: notPrivate('8.8.0.0/16') },
+    { name: 'BASALT_NET_SUBNET is narrower than /30', env: { BASALT_NET_SUBNET: '172.17.0.0/31' }, message: notPrivate('172.17.0.0/31') },
+    { name: 'BASALT_NET_GATEWAY is outside BASALT_NET_SUBNET', env: { BASALT_NET_GATEWAY: '192.168.0.1' }, message: missing('BASALT_NET_GATEWAY') },
+  ])('refuses to start when $name', async ({ env, message }) => {
+    await expect(startManagedPg(18, { env })).rejects.toThrow(message);
   });
 });
