@@ -72,7 +72,36 @@ export class ProjectService {
   }
 
   async create(req: CreateProjectRequest, ctx: { ip: string }): Promise<{ project: ProjectRow; password: string }> {
-    const { repo, settings, pools, hba, meta, registry } = this.o;
+    const made = await this.make(req);
+    await audit(this.o.meta, {
+      action: 'project.created', target: req.name, ip: ctx.ip,
+      detail: { majorVersion: req.majorVersion, internetAccess: req.internetAccess },
+    });
+    return made;
+  }
+
+  /**
+   * The project a restore into new loads into (RestoreService): create's checks, role, marker, row and default limits,
+   * with internet access off and backups on, and no audit row (the restore's own rows record it). `rollback` is
+   * create's undo: the role and database carrying the project's marker are dropped, then the row.
+   */
+  async createForRestore(p: { name: string; majorVersion: number }): Promise<{ project: ProjectRow; password: string; rollback(): Promise<void> }> {
+    const made = await this.make({ name: p.name, majorVersion: p.majorVersion, internetAccess: false, backupsEnabled: true });
+    const { project } = made;
+    return {
+      ...made,
+      rollback: async () => {
+        await this.admin.dropOwnedProject(this.o.pools.get(project.majorVersion), {
+          db: project.dbName, role: project.roleName, marker: `basalt:project:${project.id}`,
+        });
+        await this.o.repo.delete(project.id);
+      },
+    };
+  }
+
+  /** Checks, reserves the name, creates the role and database, and marks the row ready; a failure undoes itself. */
+  private async make(req: CreateProjectRequest): Promise<{ project: ProjectRow; password: string }> {
+    const { repo, settings, pools, hba, registry } = this.o;
     const checked = validateProjectName(req.name);
     if (!checked.ok) throw new AppError(400, 'name_invalid', checked.message);
     const { dbName } = checked;
@@ -143,10 +172,6 @@ export class ProjectService {
       }
       throw new AppError(500, 'create_failed', `Couldn’t create the project: ${reason(e)}`);
     }
-    await audit(meta, {
-      action: 'project.created', target: req.name, ip: ctx.ip,
-      detail: { majorVersion: major, internetAccess: req.internetAccess },
-    });
     const project = await repo.getReady(req.name);
     return { project: project!, password };
   }

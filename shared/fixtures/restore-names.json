@@ -1,0 +1,37 @@
+[
+  {
+    "base": "invoice-app",
+    "startedAt": "2026-12-22T03:00:00",
+    "expected": "invoice-app-restore-20261222-0300"
+  },
+  {
+    "base": "shop",
+    "startedAt": "2027-01-05T09:07:00",
+    "expected": "shop-restore-20270105-0907"
+  },
+  {
+    "base": "customer-relationship-management-service",
+    "startedAt": "2026-12-22T23:59:00",
+    "expected": "customer-relations-restore-20261222-2359"
+  },
+  {
+    "base": "abcdefghijklmnopqr",
+    "startedAt": "2026-07-01T00:00:00",
+    "expected": "abcdefghijklmnopqr-restore-20260701-0000"
+  },
+  {
+    "base": "inventory-service-api",
+    "startedAt": "2026-06-30T14:05:00",
+    "expected": "inventory-service-restore-20260630-1405"
+  },
+  {
+    "base": "billing-worker----queue",
+    "startedAt": "2026-11-11T11:11:00",
+    "expected": "billing-worker-restore-20261111-1111"
+  },
+  {
+    "base": "app-",
+    "startedAt": "2026-12-01T08:30:00",
+    "expected": "app-restore-20261201-0830"
+  }
+]
