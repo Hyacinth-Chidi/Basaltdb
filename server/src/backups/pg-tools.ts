@@ -29,6 +29,10 @@ export class ToolError extends Error {
 }
 
 export interface PgTools {
+  /**
+   * Starts the tool; its failures arrive through `done`. It can also throw synchronously, before anything starts:
+   * for a version with no configured endpoint, or a database name a tool session refuses (toolArgs).
+   */
   run(tool: PgTool, target: ToolTarget, args: string[]): ToolRun;
 }
 

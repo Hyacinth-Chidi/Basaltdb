@@ -11,6 +11,8 @@ export interface BackupRow {
 export interface NewBackup {
   projectId: number | null; projectName: string | null; dbName: string; roleName: string | null; majorVersion: number;
   kind: BackupKind; location: string; storageKey: string; attempt?: number;
+  /** From nextId(), when the storage key has to name the row's id. */
+  id?: number;
 }
 
 interface Raw {
@@ -35,11 +37,17 @@ export class BackupRepo {
     return toBackup(rows[0]!);
   }
 
+  /** Reserves the id of a row about to be inserted. */
+  async nextId(): Promise<number> {
+    const { rows } = await this.meta.query<{ id: number }>("select nextval(pg_get_serial_sequence('backup', 'id'))::int as id");
+    return rows[0]!.id;
+  }
+
   insertRunning(b: NewBackup): Promise<BackupRow> {
     return this.one(
-      `insert into backup (project_id, project_name, db_name, role_name, major_version, kind, location, storage_key, attempt)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning *`,
-      [b.projectId, b.projectName, b.dbName, b.roleName, b.majorVersion, b.kind, b.location, b.storageKey, b.attempt ?? 1],
+      `insert into backup (id, project_id, project_name, db_name, role_name, major_version, kind, location, storage_key, attempt)
+       values (coalesce($10::int, nextval(pg_get_serial_sequence('backup', 'id'))), $1, $2, $3, $4, $5, $6, $7, $8, $9) returning *`,
+      [b.projectId, b.projectName, b.dbName, b.roleName, b.majorVersion, b.kind, b.location, b.storageKey, b.attempt ?? 1, b.id ?? null],
     );
   }
 
@@ -82,6 +90,18 @@ export class BackupRepo {
     return rows[0] ? toBackup(rows[0]) : null;
   }
 
+  /** The newest succeeded backup in `location`: of the project, or with `null`, of Basalt's own database (meta). */
+  async latestSucceededIn(projectId: number | null, location: string): Promise<BackupRow | null> {
+    const { rows } = await this.meta.query<Raw>(
+      `select * from backup
+       where status = 'succeeded' and location = $2
+         and (case when $1::int is null then kind = 'meta' else project_id = $1 and kind <> 'meta' end)
+       order by started_at desc, id desc limit 1`,
+      [projectId, location],
+    );
+    return rows[0] ? toBackup(rows[0]) : null;
+  }
+
   /** The newest backup of any status, leaving out meta backups. */
   async latestAttempt(projectId: number): Promise<BackupRow | null> {
     const { rows } = await this.meta.query<Raw>(
@@ -93,6 +113,11 @@ export class BackupRepo {
   /** The project is about to be deleted; its rows outlive it (the FK nulls project_id) and expire at `expiresAt`. */
   async orphanProject(projectId: number, expiresAt: Date): Promise<void> {
     await this.meta.query('update backup set expires_at = $2 where project_id = $1', [projectId, expiresAt]);
+  }
+
+  async listRunning(): Promise<BackupRow[]> {
+    const { rows } = await this.meta.query<Raw>("select * from backup where status = 'running' order by id");
+    return rows.map(toBackup);
   }
 
   async markRunningFailed(reason: string): Promise<number> {

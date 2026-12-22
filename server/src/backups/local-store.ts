@@ -98,13 +98,15 @@ export class LocalStore implements BackupStore {
     return readJson<T>(await this.get(rel));
   }
 
+  /** Removes the file and any `.partial` of it that a crash mid-write left behind. */
   async delete(rel: string): Promise<void> {
     const file = this.resolve(rel);
-    try {
-      await unlink(file);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return;
-      throw this.wrap(e);
+    for (const p of [file, `${file}.partial`]) {
+      try {
+        await unlink(p);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw this.wrap(e);
+      }
     }
   }
 

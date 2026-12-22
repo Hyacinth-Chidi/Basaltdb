@@ -1,9 +1,12 @@
+import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import pg from 'pg';
 import { Network, type StartedNetwork } from 'testcontainers';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -125,6 +128,18 @@ async function contents(database: string): Promise<unknown> {
            pg_catalog.pg_get_indexdef('public.items_lower_name'::pg_catalog.regclass) as index_def`);
 }
 
+const exec = promisify(execFile);
+
+/** Polls for up to `ms` until `docker ps -a` no longer lists the container (`--rm` removes it once it has stopped). */
+async function containerGone(name: string, ms: number): Promise<boolean> {
+  for (const end = Date.now() + ms; Date.now() < end;) {
+    const { stdout } = await exec('docker', ['ps', '-a', '-q', '--filter', `name=^/${name}$`]);
+    if (stdout.trim() === '') return true;
+    await sleep(200);
+  }
+  return false;
+}
+
 beforeAll(async () => {
   network = await new Network().start();
   pg18 = await startPg(18, undefined, { network, alias: 'pg18' });
@@ -231,6 +246,33 @@ describe('pg_dump and pg_restore', () => {
     expect(long.stderrTail).toContain('TAIL_MARK');
     expect(long.stderrTail).not.toContain('HEAD_MARK');
     expect(Buffer.byteLength(long.message)).toBeLessThan(2048 + 100);
+  });
+
+  it('kill() stops a running dump: done rejects with a ToolError and no container is left', async () => {
+    // A session holds a table lock, so pg_dump waits inside its container (for up to its 60 s lock timeout).
+    const holder = await connect('shop', pg18.user, pg18.password);
+    try {
+      await holder.query('begin');
+      await holder.query('lock table public.items in access exclusive mode');
+      const run = tools.run('pg_dump', { major: 18, database: 'shop' }, [...DUMP_ARGS]);
+      run.stdin.end();
+      run.stdout.resume();
+      const waiting = async () => (await asAdmin<{ n: number }>('postgres', `
+        select pg_catalog.count(*)::int as n from pg_catalog.pg_stat_activity
+         where datname = 'shop' and application_name = 'basalt' and wait_event_type = 'Lock'`))[0]!.n === 1;
+      for (let i = 0; i < 100 && !(await waiting()); i++) await sleep(200);
+      expect(await waiting()).toBe(true);
+
+      run.kill();
+      const err = await run.done.then(() => null, (e: unknown) => e);
+      expect(err).toBeInstanceOf(ToolError);
+      expect((err as ToolError).exitCode).toBeNull();
+      // Well inside the lock timeout: the container was stopped, it didn't just finish.
+      expect(await containerGone(run.container, 15_000)).toBe(true);
+    } finally {
+      await holder.query('rollback').catch(() => {});
+      await holder.end();
+    }
   });
 
   it('a missing binary fails with "isn\'t installed in this container"', async () => {

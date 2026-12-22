@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -96,6 +96,13 @@ describe('LocalStore', () => {
     await expect(store.delete('nope/missing.dump')).resolves.toBeUndefined();
     await store.put('a.dump', Readable.from([Buffer.from('x')]));
     await store.delete('a.dump');
+    expect(await listAll(root)).toEqual([]);
+  });
+
+  it('delete also removes the .partial a crash left of the key', async () => {
+    await mkdir(path.join(root, 'projects/app'), { recursive: true });
+    await writeFile(path.join(root, 'projects/app/b.dump.partial'), 'half an archive');
+    await store.delete('projects/app/b.dump');
     expect(await listAll(root)).toEqual([]);
   });
 

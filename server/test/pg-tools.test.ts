@@ -1,5 +1,6 @@
+import { once } from 'node:events';
 import { describe, expect, it } from 'vitest';
-import { StderrCapture } from '../src/backups/pg-tools.js';
+import { StderrCapture, spawnTool, ToolError } from '../src/backups/pg-tools.js';
 
 /** Feeds `stderr` to a capture in `chunkSize`-byte pieces, as a pipe would, and returns the text errors carry. */
 function errorTextOf(stderr: string, chunkSize = 700): string {
@@ -44,5 +45,18 @@ describe('tool error text', () => {
     const text = errorTextOf(`${line}\n${'w'.repeat(3000)}\n`);
     expect(text.startsWith(`${line.slice(0, 512)}\n…\nwww`)).toBe(true);
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(2048);
+  });
+});
+
+describe('stopping a tool', () => {
+  // LocalPgTools.run returns spawnTool's ToolRun as it is, so this is production's kill().
+  it('kill() ends a running tool: done rejects with a ToolError whose exitCode is null', async () => {
+    const run = spawnTool('pg_dump', process.execPath, ['-e', 'process.stdout.write("PGDMP"); setInterval(() => {}, 1000)'], process.env);
+    run.stdin.end();
+    await once(run.stdout, 'data');
+    run.kill();
+    const err = await run.done.then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(ToolError);
+    expect(err).toMatchObject({ exitCode: null, stderrTail: '', message: 'pg_dump failed: stopped by SIGTERM' });
   });
 });

@@ -86,6 +86,12 @@ export async function databaseExists(pool: pg.Pool, db: string): Promise<boolean
   return (rowCount ?? 0) > 0;
 }
 
+/** `pg_database_size` in bytes: the estimate a backup's disk check uses. */
+export async function databaseSize(pool: pg.Pool, db: string): Promise<number> {
+  const { rows } = await pool.query<{ size: string }>('select pg_catalog.pg_database_size($1::pg_catalog.name) as size', [db]);
+  return Number(rows[0]!.size);
+}
+
 /** `ALTER ROLE … PASSWORD '<verifier>'`: only a SCRAM verifier is ever interpolated. */
 export async function setRolePassword(pool: pg.Pool, p: { role: string; verifier: string }): Promise<void> {
   const role = ident(p.role);
@@ -114,7 +120,7 @@ export async function terminateOutsideSessions(
 
 /** Injectable so tests can override a single function. */
 export const pgAdmin = {
-  dbOrRoleExists, createRoleAndDatabase, dropRoleAndDatabase, dropOwnedProject, databaseExists,
+  dbOrRoleExists, createRoleAndDatabase, dropRoleAndDatabase, dropOwnedProject, databaseExists, databaseSize,
   setRolePassword, setConnectionLimit, terminateOutsideSessions,
 };
 export type PgAdmin = typeof pgAdmin;
