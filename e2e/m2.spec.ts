@@ -24,6 +24,8 @@ let watch: ConsoleWatch;
 let password = '';
 let newPassword = '';
 let open: Client | null = null;
+/** The FATAL a terminated session sends arrives as an 'error' event, possibly before the next query reports it. */
+let fatal: Error | null = null;
 
 const urlFor = (pw: string, host: string, tail = ''): string => `postgresql://${ROLE}:${encodeURIComponent(pw)}@${host}/${DB}${tail}`;
 const nodeUrl = (pw: string): string => urlFor(pw, `127.0.0.1:${PG_PORT}`, '?sslmode=require&uselibpqcompat=true');
@@ -164,6 +166,7 @@ test.describe.serial('M2: projects, access rules and audit', () => {
     await expect(url).toContainText(`@127.0.0.1:${PG_PORT}/${DB}?sslmode=require`);
     // Wait out the (masked) URL appearing, then connect the way the Node snippets do.
     open = new Client({ connectionString: nodeUrl(password) });
+    open.on('error', (e) => (fatal = e));
     await open.connect();
     const { rows } = await open.query<{ ssl: boolean }>('select ssl from pg_stat_ssl where pid = pg_backend_pid()');
     expect(rows[0]!.ssl).toBe(true);
@@ -174,15 +177,20 @@ test.describe.serial('M2: projects, access rules and audit', () => {
     await openProjectPage(page, 'Settings');
     const toggle = page.getByRole('switch', { name: /Allow connections from the internet/ });
     await expect(toggle).toHaveAttribute('aria-checked', 'true');
+    const patch = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().endsWith(`/api/projects/${NAME}`));
     await toggle.click();
-    await expect(toggle).toHaveAttribute('aria-checked', 'false');
+    expect((await patch).status()).toBe(200);
 
-    // Postgres ends the session a moment after the toggle returns: poll until the open client is cut.
+    // The API cuts the session before it answers, so the very next query on the open client must fail.
+    // Through Docker's published port and TLS the server's FATAL (57P01) does not reach pg: the socket just ends
+    // ("Connection terminated unexpectedly", then "not queryable"). So assert the session is gone, and the code when pg has it.
     const cut = open!;
-    cut.on('error', () => undefined);
-    await expect
-      .poll(async () => cut.query('select 1').then(() => 'alive', () => 'cut'), { timeout: 10_000 })
-      .toBe('cut');
+    const err = await cut.query('select 1').then(() => null, (e: Error) => e);
+    expect(err, 'the open session is terminated by the time the PATCH returns').not.toBeNull();
+    expect((err as Error).message + ' ' + (fatal?.message ?? '')).toMatch(/terminat|not queryable/);
+    const code = (err as { code?: string }).code ?? (fatal as { code?: string } | null)?.code;
+    if (code !== undefined) expect(code).toBe('57P01');
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
     open = null;
     expect(await connectError(nodeUrl(password))).toBe('28000');
   });

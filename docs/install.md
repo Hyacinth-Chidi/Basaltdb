@@ -123,16 +123,19 @@ Locked out by too many wrong attempts? The login throttle lives in memory, so `d
 
 ## Upgrading from M1
 
-Run these in `deploy/`:
+Do this at a quiet time: `docker compose down` stops every database, so your apps lose their connections until `up` finishes. Run these in `deploy/`:
 
 ```
+git pull
 bash init.sh
 docker compose down
 docker compose up -d --build
 ```
 
+- `git pull` comes first: the old `init.sh` knows nothing about the new `basalt_net` values, and the old code would be rebuilt for nothing.
 - `init.sh` adds the new `basalt_net` values to `.env` and keeps everything already there.
 - The `down` is needed because the private network now has a fixed subnet, and Compose can't change a network that is in use. **Never add `-v`**: the volumes hold your data. A plain `down` keeps them.
+- After the upgrade the Postgres ports are published on all interfaces of the VPS (`0.0.0.0:5417` and so on). Postgres refuses projects whose internet access is off, but read "Ports and the firewall" above before you go on.
 
 ## Upgrade
 
