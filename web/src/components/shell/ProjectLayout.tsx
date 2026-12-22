@@ -1,7 +1,7 @@
 import { Link, Outlet, useParams } from '@tanstack/react-router';
 import { Plus, SearchX } from 'lucide-react';
-import { ApiError } from '../../api/client';
 import { useProject } from '../../api/queries';
+import { projectView } from '../../lib/project-view';
 import { NewProjectProvider, useOpenNewProject } from '../projects/NewProjectProvider';
 import { Button, EmptyState } from '../ui';
 import { AccountMenu } from './AccountMenu';
@@ -48,7 +48,8 @@ function ProjectNotFound() {
 export function ProjectLayout() {
   const { name } = useParams({ strict: false }) as { name: string };
   const project = useProject(name);
-  const notFound = project.error instanceof ApiError && project.error.status === 404;
+  const view = projectView(project);
+  const notFound = view === 'not-found';
 
   return (
     <NewProjectProvider>
@@ -59,11 +60,11 @@ export function ProjectLayout() {
           <main className="flex w-full max-w-[1100px] flex-col gap-4 px-[22px] py-5">
             {notFound ? (
               <ProjectNotFound />
-            ) : project.isError ? (
+            ) : view === 'error' ? (
               <p role="alert" className="text-md text-danger-soft">
                 Couldn’t load the project.
               </p>
-            ) : project.isPending ? (
+            ) : view === 'loading' ? (
               <p className="text-md text-muted">Loading project…</p>
             ) : (
               <Outlet key={name} />
