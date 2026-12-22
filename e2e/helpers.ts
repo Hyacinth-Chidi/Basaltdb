@@ -97,3 +97,37 @@ export async function loginWithTotp(
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page).toHaveURL(/\/projects$/);
 }
+
+export interface Credentials {
+  username: string;
+  password: string;
+  secret: string;
+}
+
+/**
+ * Runs first-run setup (the stack must be at first-run state) and leaves the page signed in on /projects.
+ * Returns the credentials, including the TOTP secret, so later tests can sign in again.
+ */
+export async function setUpAndSignIn(
+  page: Page,
+  account: { username: string; password: string },
+): Promise<Credentials> {
+  await page.goto('/setup');
+  await page.getByLabel('Setup token').fill(SETUP_TOKEN);
+  await page.getByLabel('Username').fill(account.username);
+  await page.getByLabel('Password', { exact: true }).fill(account.password);
+  await page.getByLabel('Confirm password').fill(account.password);
+  await page.getByRole('button', { name: 'Continue' }).click();
+
+  const secret = (await page.getByTestId('totp-secret').innerText()).replace(/\s/g, '');
+  await page.getByLabel('6-digit code').fill(await nextTotpCode(secret));
+  await page.getByRole('button', { name: 'Verify' }).click();
+
+  await expect(page.getByTestId('recovery-code')).toHaveCount(10);
+  await page.getByLabel('I saved these codes somewhere safe').check();
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.getByLabel('I saved the recovery kit').check();
+  await page.getByRole('button', { name: 'Finish setup' }).click();
+  await expect(page).toHaveURL(/\/projects$/);
+  return { ...account, secret };
+}

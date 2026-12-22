@@ -1,6 +1,6 @@
 # Installing Basalt
 
-Basalt is a self-hosted Postgres dashboard. This guide covers milestone M1: the dashboard, one Postgres container per enabled major version, and Caddy for HTTPS.
+Basalt is a self-hosted Postgres dashboard. This guide covers milestones M1 and M2: the dashboard, one Postgres container per enabled major version, Caddy for HTTPS, and projects (a database and user per app) with their access rules and an audit log.
 
 ## What you need
 
@@ -13,13 +13,13 @@ Basalt is a self-hosted Postgres dashboard. This guide covers milestone M1: the 
 ## Install
 
 1. Clone the repo on the VPS, for example into `/opt/basalt`, and `cd /opt/basalt/deploy`.
-2. Run `bash init.sh`. It creates `deploy/.env` from `.env.example`, fills the three empty secrets (`BASALT_SECRET_KEY`, `BASALT_PG_ADMIN_PASSWORD`, `BASALT_SETUP_TOKEN`), creates the Docker network `basalt_net`, and prints the setup token. It never overwrites a value that is already set, so you can run it again safely.
+2. Run `bash init.sh`. It creates `deploy/.env` from `.env.example`, fills the three empty secrets (`BASALT_SECRET_KEY`, `BASALT_PG_ADMIN_PASSWORD`, `BASALT_SETUP_TOKEN`), creates the Docker network `basalt_net`, records its subnet and gateway in `.env`, and prints the setup token. It never overwrites a value that is already set, so you can run it again safely.
 3. Edit `deploy/.env`: set `BASALT_DOMAIN` and `BASALT_PUBLIC_ORIGIN` (`https://` plus the same domain, no trailing slash). Check the Postgres versions (see below).
 4. Run `docker compose up -d --build`. The first build takes a few minutes.
 5. Open `https://<your domain>`. Enter the setup token, then create the admin account (a password of at least 12 characters) and enrol 2FA by scanning the QR code with an authenticator app.
 6. Save the **recovery kit** (next section), tick "I saved it", and finish setup.
 
-Later milestones add backup storage, project creation and connecting existing Postgres servers.
+Later milestones add backup storage and connecting existing Postgres servers.
 
 ## Save the recovery kit
 
@@ -27,7 +27,7 @@ The kit is `BASALT_SECRET_KEY`. Setup shows it with a copy button and will not f
 
 - Put it **off the VPS**, for example in a password manager.
 - It also lives in `deploy/.env`, but a lost VPS takes that copy with it.
-- Without it, the stored 2FA secrets (and, in later milestones, project passwords) cannot be decrypted. Every secret would have to be reset from the dashboard.
+- Without it, the stored 2FA secrets and project passwords cannot be decrypted. Every secret would have to be reset from the dashboard.
 - Also store the 10 one-time recovery codes the setup page shows. Each works once, in place of a 6-digit code.
 
 ## Choose Postgres versions
@@ -50,10 +50,66 @@ Each version has its own volume (`pg<major>_data`). Removing a version from `COM
 
 ## Networking
 
-- **Postgres is not exposed outside Docker in M1.** No Postgres port is published on the host. Port publishing, `pg_hba` rules and TLS arrive in M2.
-- Apps on the same VPS reach Postgres by joining the external Docker network `basalt_net` and connecting to `basalt-pg<major>:5432`. `init.sh` creates the network.
 - The dashboard is reachable **only through Caddy**. `basalt-app` sits on two project networks: `internal` (shared with the Postgres containers) and `edge` (shared with Caddy). It is deliberately not on `basalt_net`, so your own app containers cannot reach port 8080 directly. They could otherwise spoof `X-Forwarded-For` and get around the login throttle. Basalt trusts exactly one proxy hop: Caddy.
+- The Postgres containers sit on `internal` and `basalt_net`. Ports and who may connect are covered under "Ports and the firewall" and "Connecting apps" above.
+
+## Settings in `.env`
+
+`bash init.sh` fills these, and `.env.example` has a comment on every key. The ones M2 added:
+
+| Key | What it is for |
+| --- | --- |
+| `BASALT_PG_PORT_17`, `_18`, `_19` | The host port each Postgres server is published on (default 5417, 5418, 5419), IPv4 only. This is how apps hosted elsewhere reach a project. |
+| `BASALT_INTERNAL_SUBNET`, `BASALT_APP_INTERNAL_IP` | The private network between the dashboard and the Postgres containers, and the dashboard's fixed address in it. Only `basalt_admin` may log in from that address. Change them only if Compose says "Pool overlaps" (see below). |
+| `BASALT_NET_SUBNET`, `BASALT_NET_GATEWAY` | The subnet and gateway of `basalt_net`. `init.sh` reads them from Docker; don't edit them by hand. |
+
+## Ports and the firewall
+
+- Each Postgres server is published on the VPS (`0.0.0.0:5417`, `:5418`, `:5419` by default), whether or not any project needs it.
+- Postgres itself decides who gets in. A project whose **internet access is off** is refused from the internet: its connection attempt fails with `pg_hba.conf rejects connection`. Turn internet access on for a project and Postgres lets that one project's user in, over TLS only, with its password.
+- Docker's published ports bypass UFW (Docker writes its own iptables rules ahead of it), so **don't rely on UFW to close them**. If you want the ports closed at the network edge, use your VPS provider's firewall.
 - Basalt never mounts the Docker socket.
+
+## Connecting apps
+
+Each project has a connection URL and ready-made snippets (`.env`, Prisma, Drizzle, Node, psql) on its Overview page. Pick the case that matches where your app runs.
+
+**Docker apps on this VPS.** Join the external network `basalt_net` and use the "App on this VPS" URL (host `basalt-pg<major>`, port 5432). Internet access can stay off:
+
+```yaml
+services:
+  my-app:
+    image: my-app
+    environment:
+      DATABASE_URL: postgresql://<user>:<password>@basalt-pg18:5432/<database>
+    networks: [basalt_net]
+
+networks:
+  basalt_net:
+    external: true
+```
+
+**Apps hosted elsewhere.** Turn on **Allow connections from the internet** for the project (the Overview panel has a button for it, and so does the project's Settings page). Set **Settings → Public host** to the hostname apps should connect to (it defaults to the dashboard's domain), then use the "Hosted elsewhere" URL: `postgresql://<user>:<password>@<public host>:<published port>/<database>?sslmode=require`.
+
+**Apps on this VPS, outside Docker.** Turn internet access on and use the "Hosted elsewhere" URL with host `127.0.0.1` and the published port.
+
+**The self-signed certificate.** Each server makes its own TLS certificate, so traffic is encrypted but apps can't verify who they are talking to. With `sslmode=require` that is fine for `psql` and most drivers. Node's `pg` needs `uselibpqcompat=true` too, or it rejects the certificate:
+
+```
+postgresql://<user>:<password>@<public host>:5418/<database>?sslmode=require&uselibpqcompat=true
+```
+
+The Node, Drizzle and Prisma snippets in the dashboard already include it.
+
+Turning internet access off takes effect at once: Postgres drops that project's open connections from the internet and refuses new ones.
+
+## If `basalt_net` is recreated
+
+Postgres's access rules are built from `basalt_net`'s real subnet and gateway. If you ever delete and recreate the network, run `bash init.sh` again (it records the new values), then `docker compose up -d`.
+
+## If Compose reports "Pool overlaps"
+
+The private network uses a fixed subnet (`10.213.47.0/28`). If another network on the VPS already uses that range, change `BASALT_INTERNAL_SUBNET` and `BASALT_APP_INTERNAL_IP` in `deploy/.env` to a free `/28` and an address inside it, then run `docker compose up -d`.
 
 ## Locked out?
 
@@ -64,6 +120,19 @@ docker compose exec basalt-app basalt reset-admin
 ```
 
 Locked out by too many wrong attempts? The login throttle lives in memory, so `docker compose restart basalt-app` clears it.
+
+## Upgrading from M1
+
+Run these in `deploy/`:
+
+```
+bash init.sh
+docker compose down
+docker compose up -d --build
+```
+
+- `init.sh` adds the new `basalt_net` values to `.env` and keeps everything already there.
+- The `down` is needed because the private network now has a fixed subnet, and Compose can't change a network that is in use. **Never add `-v`**: the volumes hold your data. A plain `down` keeps them.
 
 ## Upgrade
 
