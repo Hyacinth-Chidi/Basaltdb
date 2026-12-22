@@ -31,6 +31,7 @@ export interface ProjectSummary {
   name: string; displayName: string; majorVersion: number; serverName: string;
   sizeBytes: number | null; connections: number | null; connectionLimit: number;
   internetAccess: boolean; backupsEnabled: boolean; source: 'created' | 'adopted'; createdAt: string; health: ProjectHealth;
+  lastBackup: { at: string; status: BackupStatus } | null; nextBackupAt: string | null;
 }
 export interface ProjectDetail extends ProjectSummary {
   dbName: string; roleName: string; retentionDays: number; editorTimeoutSeconds: number; connection: ConnectionInfo;
@@ -42,7 +43,7 @@ export interface UpdateProjectRequest {
   displayName?: string; connectionLimit?: number; editorTimeoutSeconds?: number;
   internetAccess?: boolean; backupsEnabled?: boolean; retentionDays?: number;
 }
-export interface DeleteProjectRequest { confirmName: string }
+export interface DeleteProjectRequest { confirmName: string; skipBackup?: boolean }
 export interface TableSize { schema: string; name: string; totalBytes: number; rowEstimate: number | null }
 export interface ProjectOverview {
   health: ProjectHealth; sizeBytes: number | null; connections: number | null; connectionLimit: number;
@@ -57,3 +58,45 @@ export interface ReauthRequest { currentPassword: string }
 export type TotpEnrolment = SetupStartResponse;
 export interface TotpConfirmRequest { code: string }
 export interface RecoveryCodesResponse { recoveryCodes: string[] }
+
+export type BackupKind = 'scheduled' | 'manual' | 'pre-restore' | 'pre-delete' | 'meta';
+export type BackupStatus = 'running' | 'succeeded' | 'failed';
+export interface BackupView {
+  id: number; projectName: string | null; projectDeleted: boolean; majorVersion: number; kind: BackupKind;
+  status: BackupStatus; startedAt: string; finishedAt: string | null; sizeBytes: number | null; error: string | null;
+  attempt: number; expiresAt: string | null; storage: 'vps' | 'cloud' | 'previous'; restorable: boolean; downloadable: boolean;
+}
+export interface BackupPage { entries: BackupView[]; nextBefore: number | null }
+export interface ProjectBackupInfo {
+  storage: 'vps' | 'cloud'; backupsEnabled: boolean; nightlyEnabled: boolean;   // the project's switch and the server's
+  last: { at: string; status: BackupStatus; sizeBytes: number | null } | null;
+  nextAt: string | null; storedCount: number; storedBytes: number;
+}
+export interface ProjectBackups { info: ProjectBackupInfo; entries: BackupView[] }
+export type StorageMode = 'local' | 'r2' | 's3';
+export interface RemoteStorageView {
+  accountId: string | null; endpoint: string; region: string; bucket: string; prefix: string;
+  accessKeyId: string; secretSet: boolean; forcePathStyle: boolean;
+}
+export interface BackupStorageView {
+  mode: StorageMode;
+  remote: RemoteStorageView | null;   // the saved cloud settings, kept while the mode is local
+  local: { path: string; freeBytes: number | null; totalBytes: number | null; backupBytes: number };
+}
+export type BackupStorageRequest =    // a secret left out keeps the saved one; the first cloud save needs one
+  | { mode: 'local' }
+  | { mode: 'r2'; accountId: string; bucket: string; prefix: string; accessKeyId: string; secretAccessKey?: string }
+  | { mode: 's3'; endpoint: string; region: string; bucket: string; prefix: string; accessKeyId: string; secretAccessKey?: string; forcePathStyle: boolean };
+export interface StorageTestResult { ok: boolean; message: string }
+export interface BackupSchedule { enabled: boolean; time: string; defaultRetentionDays: number; timeZone: string }   // timeZone is read-only
+export interface BackupScheduleRequest { enabled: boolean; time: string; defaultRetentionDays: number }
+export interface NightlySummary {
+  slot: string | null; projectsTotal: number; projectsOk: number; metaOk: boolean | null; manifestOk: boolean | null;
+  manifestAt: string | null; nextRunAt: string | null; firstBackupTonight: string[]; storage: 'vps' | 'cloud'; nightlyEnabled: boolean;
+}
+export interface RestoreRequest { mode: 'new' | 'replace'; targetMajor?: number; confirmName?: string }
+export type RestoreStep = 'starting' | 'pre-backup' | 'creating' | 'loading' | 'checking' | 'swapping' | 'done';
+export interface RestoreJobView {
+  id: number; mode: 'new' | 'replace'; status: BackupStatus; step: RestoreStep; targetName: string;
+  error: string | null; startedAt: string; finishedAt: string | null; preBackupId: number | null;
+}

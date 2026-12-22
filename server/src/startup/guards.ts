@@ -99,6 +99,6 @@ export async function checkRemovedVersions(meta: pg.Pool, config: Config): Promi
   throw new StartupError(
     `${andList(counts)}, but BASALT_PG_VERSIONS doesn’t list ${rows.length === 1 ? 'it' : 'them'}. ` +
     `Add ${andList(majors)} back to BASALT_PG_VERSIONS (and ${andList(majors.map((m) => `pg${m}`))} to COMPOSE_PROFILES) in deploy/.env, then start again. ` +
-    'A version can be turned off only when it has no projects.',
+    'A version can be turned off only when it has no projects (including unfinished creates or deletes).',
   );
 }

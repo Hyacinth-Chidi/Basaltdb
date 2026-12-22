@@ -52,6 +52,7 @@ export function registerProjectRoutes(app: FastifyInstance, deps: RouteDeps): vo
     sizeBytes: (s ?? UNREACHABLE).sizeBytes, connections: (s ?? UNREACHABLE).connections, connectionLimit: row.connectionLimit,
     internetAccess: row.internetAccess, backupsEnabled: row.backupsEnabled, source: row.source,
     createdAt: row.createdAt.toISOString(), health: (s ?? UNREACHABLE).health,
+    lastBackup: null, nextBackupAt: null,   // filled in by the backup routes task
   });
 
   /** The one row → DTO mapping behind list, detail, create and PATCH. */

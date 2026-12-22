@@ -13,7 +13,7 @@ export function validateProjectName(name: string): NameResult {
   if (!/^[A-Za-z]/.test(name)) return { ok: false, message: 'Start with a letter.' };
   if (!/^[a-z][a-z0-9-]*$/.test(name)) return { ok: false, message: 'Use lowercase letters, digits and hyphens.' };
   const dbName = name.replaceAll('-', '_');
-  if (RESERVED_NAMES.includes(dbName) || dbName.startsWith('pg_')) {
+  if (RESERVED_NAMES.includes(dbName) || dbName.startsWith('pg_') || dbName.startsWith('basalt_')) {
     return { ok: false, message: `“${name}” is reserved. Pick another name.` };
   }
   return { ok: true, dbName };

@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ProjectDefaults } from '@basalt/shared';
+import { BackupSettings } from '../src/backups/settings.js';
 import { open } from '../src/crypto/secretbox.js';
 import { createPool, ensureMetaDatabase, runMigrations } from '../src/db/meta.js';
 import { HbaManager } from '../src/hba/manager.js';
@@ -105,6 +106,17 @@ describe('ProjectService', () => {
     expect(open(KEY, raw.rows[0].password_enc)).toBe(password);
   });
 
+  it('takes a new project\'s retention_days from the backup schedule\'s default', async () => {
+    const backupSettings = new BackupSettings(meta, KEY);
+    await backupSettings.setSchedule({ enabled: true, time: '03:00', defaultRetentionDays: 30 });
+    try {
+      const { project } = await makeService({ backupSettings }).create({ name: 'retained-app', majorVersion: 18, backupsEnabled: true, internetAccess: false }, ctx);
+      expect(project.retentionDays).toBe(30);
+    } finally {
+      await meta.query("delete from setting where key = 'backup_schedule'");
+    }
+  });
+
   it('creates on the requested version', async () => {
     const { project, password } = await service.create({ name: 'on-seventeen', majorVersion: 17, backupsEnabled: false, internetAccess: false }, ctx);
     expect(project).toMatchObject({ majorVersion: 17, serverName: 'basalt-pg17', backupsEnabled: false });
@@ -169,7 +181,7 @@ describe('ProjectService', () => {
     const server = (await registry.managedServer(18))!;
     const row = await repo.insertCreating({
       name: 'stuck-app', displayName: 'stuck-app', serverId: server.id, dbName: 'stuck_app', roleName: 'stuck_app',
-      internetAccess: false, backupsEnabled: true, connectionLimit: 40, editorTimeoutSeconds: 60,
+      internetAccess: false, backupsEnabled: true, connectionLimit: 40, editorTimeoutSeconds: 60, retentionDays: 14,
     });
     expect((await repo.listInterrupted()).map((r) => r.id)).toContain(row.id);
     await pgAdmin.createRoleAndDatabase(pools.get(18), { db: 'stuck_app', role: 'stuck_app', verifier: scramVerifier('x'), connectionLimit: 5, marker: `basalt:project:${row.id}` });
@@ -184,7 +196,7 @@ describe('ProjectService', () => {
     const db = name.replaceAll('-', '_');
     const row = await repo.insertCreating({
       name, displayName: name, serverId: server.id, dbName: db, roleName: db,
-      internetAccess: false, backupsEnabled: true, connectionLimit: 40, editorTimeoutSeconds: 60,
+      internetAccess: false, backupsEnabled: true, connectionLimit: 40, editorTimeoutSeconds: 60, retentionDays: 14,
     });
     if (status !== 'creating') await repo.setStatus(row.id, status);
     return { row, db };
@@ -338,7 +350,7 @@ describe('ProjectRepo', () => {
     const server = (await registry.managedServer(17))!;
     const row = await repo.insertCreating({
       name: 'half-made', displayName: 'half-made', serverId: server.id, dbName: 'half_made', roleName: 'half_made',
-      internetAccess: true, backupsEnabled: true, connectionLimit: 40, editorTimeoutSeconds: 60,
+      internetAccess: true, backupsEnabled: true, connectionLimit: 40, editorTimeoutSeconds: 60, retentionDays: 14,
     });
     expect((await repo.listReady()).map((r) => r.name)).not.toContain('half-made');
     expect(await repo.getReady('half-made')).toBeNull();

@@ -96,7 +96,7 @@ describe('project routes', () => {
     const server = (await t.registry.managedServer(18))!;
     await new (await import('../src/projects/repo.js')).ProjectRepo(t.deps.meta, t.deps.config.secretKey).insertCreating({
       name: 'half-made', displayName: 'half-made', serverId: server.id, dbName: 'half_made', roleName: 'half_made',
-      internetAccess: false, backupsEnabled: true, connectionLimit: 40, editorTimeoutSeconds: 60,
+      internetAccess: false, backupsEnabled: true, connectionLimit: 40, editorTimeoutSeconds: 60, retentionDays: 14,
     });
     const res = await call('GET', '/api/projects');
     expect(res.statusCode).toBe(200);

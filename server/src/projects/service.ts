@@ -2,6 +2,7 @@ import type pg from 'pg';
 import { z } from 'zod';
 import type { CreateProjectRequest, UpdateProjectRequest } from '@basalt/shared';
 import { audit } from '../audit/audit.js';
+import type { BackupSettings } from '../backups/settings.js';
 import type { Config } from '../config.js';
 import { AppError } from '../errors.js';
 import type { HbaLogger, HbaManager } from '../hba/manager.js';
@@ -22,6 +23,8 @@ export interface ProjectServiceOptions {
   config: Config;
   registry: ServerRegistry;
   logger?: HbaLogger;
+  /** Source of the default retention for new projects (14 days when absent). */
+  backupSettings?: BackupSettings;
   /** Overridable so tests can replace a single admin function. */
   pgAdmin?: PgAdmin;
   /** Delay of the second cut-off pass, from authentication_timeout in seconds. Default: that plus 2 s. */
@@ -86,11 +89,12 @@ export class ProjectService {
     }
 
     const defaults = await settings.getDefaults();
+    const retentionDays = (await this.o.backupSettings?.getSchedule())?.defaultRetentionDays ?? 14;
     // The row reserves the name before anything is created on the server.
     const row = await repo.insertCreating({
       name: req.name, displayName: req.name, serverId: server.id, dbName, roleName: dbName,
       internetAccess: req.internetAccess, backupsEnabled: req.backupsEnabled,
-      connectionLimit: defaults.connectionLimit, editorTimeoutSeconds: defaults.editorTimeoutSeconds,
+      connectionLimit: defaults.connectionLimit, editorTimeoutSeconds: defaults.editorTimeoutSeconds, retentionDays,
     });
 
     // Outside the rollback below: a database or role that was already there is not ours to drop.

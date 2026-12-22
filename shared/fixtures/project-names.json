@@ -108,5 +108,15 @@
     "name": "current-user",
     "ok": false,
     "message": "“current-user” is reserved. Pick another name."
+  },
+  {
+    "name": "basalt-tmp",
+    "ok": false,
+    "message": "“basalt-tmp” is reserved. Pick another name."
+  },
+  {
+    "name": "basalt-restore-x",
+    "ok": false,
+    "message": "“basalt-restore-x” is reserved. Pick another name."
   }
 ]

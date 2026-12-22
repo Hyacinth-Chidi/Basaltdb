@@ -12,7 +12,7 @@ export interface ProjectRow {
 
 export interface NewProject {
   name: string; displayName: string; serverId: number; dbName: string; roleName: string;
-  internetAccess: boolean; backupsEnabled: boolean; connectionLimit: number; editorTimeoutSeconds: number;
+  internetAccess: boolean; backupsEnabled: boolean; connectionLimit: number; editorTimeoutSeconds: number; retentionDays: number;
 }
 
 export interface ProjectPatch {
@@ -68,9 +68,9 @@ export class ProjectRepo {
     try {
       const { rows } = await this.meta.query<{ id: number }>(
         `insert into project (name, display_name, server_id, db_name, role_name, internet_access, backups_enabled,
-                              connection_limit, editor_timeout_seconds, status)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'creating') returning id`,
-        [i.name, i.displayName, i.serverId, i.dbName, i.roleName, i.internetAccess, i.backupsEnabled, i.connectionLimit, i.editorTimeoutSeconds],
+                              connection_limit, editor_timeout_seconds, retention_days, status)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'creating') returning id`,
+        [i.name, i.displayName, i.serverId, i.dbName, i.roleName, i.internetAccess, i.backupsEnabled, i.connectionLimit, i.editorTimeoutSeconds, i.retentionDays],
       );
       id = rows[0]!.id;
     } catch (e) {

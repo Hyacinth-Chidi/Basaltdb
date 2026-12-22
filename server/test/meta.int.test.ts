@@ -19,10 +19,10 @@ it('creates the meta database idempotently', async () => {
 it('applies migrations once, even when run concurrently', async () => {
   const pool = createPool(pg.endpoint, pg.user, pg.password, 'basalt');
   const [a, b] = await Promise.all([runMigrations(pool, MIGRATIONS_DIR), runMigrations(pool, MIGRATIONS_DIR)]);
-  expect([...a, ...b]).toEqual(['001_init.sql', '002_projects.sql', '003_totp_pending_session.sql']);
+  expect([...a, ...b]).toEqual(['001_init.sql', '002_projects.sql', '003_totp_pending_session.sql', '004_backups.sql']);
   expect(await runMigrations(pool, MIGRATIONS_DIR)).toEqual([]);
   const t = await pool.query("select table_name from information_schema.tables where table_schema='public' order by 1");
-  expect(t.rows.map(r => r.table_name)).toEqual(['admin_user','audit_log','basalt_migration','project','recovery_code','server','session','setting']);
+  expect(t.rows.map(r => r.table_name)).toEqual(['admin_user','audit_log','backup','basalt_migration','nightly_run','project','recovery_code','restore_job','server','session','setting']);
   await pool.end();
 });
 
