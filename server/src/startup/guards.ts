@@ -62,3 +62,27 @@ export async function checkPrimaryVersion(config: Config): Promise<void> {
     }
   }
 }
+
+const andList = (xs: string[]): string => (xs.length === 1 ? xs[0]! : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)!}`);
+
+/**
+ * Spec §8.11: a Postgres version can be turned off only when it has no projects. Refuses to start while a managed
+ * version left out of BASALT_PG_VERSIONS still has projects (of any status): their apps would lose their database.
+ */
+export async function checkRemovedVersions(meta: pg.Pool, config: Config): Promise<void> {
+  const { rows } = await meta.query<{ major: number; n: string }>(
+    `select s.major_version as major, count(*) as n
+     from project p join server s on s.id = p.server_id
+     where s.kind = 'managed' and not (s.major_version = any($1::int[]))
+     group by s.major_version order by s.major_version`,
+    [config.pgVersions],
+  );
+  if (rows.length === 0) return;
+  const majors = rows.map((r) => String(r.major));
+  const counts = rows.map((r) => `Postgres ${r.major} still has ${Number(r.n)} ${Number(r.n) === 1 ? 'project' : 'projects'}`);
+  throw new StartupError(
+    `${andList(counts)}, but BASALT_PG_VERSIONS doesn’t list ${rows.length === 1 ? 'it' : 'them'}. ` +
+    `Add ${andList(majors)} back to BASALT_PG_VERSIONS (and ${andList(majors.map((m) => `pg${m}`))} to COMPOSE_PROFILES) in deploy/.env, then start again. ` +
+    'A version can be turned off only when it has no projects.',
+  );
+}

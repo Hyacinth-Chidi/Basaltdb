@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createPool, ensureMetaDatabase, runMigrations } from '../src/db/meta.js';
-import { checkPrimaryVersion, checkSecretKey, StartupError } from '../src/startup/guards.js';
+import { checkPrimaryVersion, checkRemovedVersions, checkSecretKey, StartupError } from '../src/startup/guards.js';
 import { testConfig } from './helpers/app.js';
 import { startPg, type TestPg } from './helpers/pg.js';
 
@@ -68,5 +68,58 @@ describe('checkPrimaryVersion', () => {
   it('skips an unreachable server', async () => {
     const dead = { 17: { host: '127.0.0.1', port: 1 }, 18: c18.endpoint };
     await checkPrimaryVersion(testConfig(c18, { pgVersions: [17, 18], pgPrimaryVersion: 18, pgEndpoints: dead }));
+  });
+});
+
+describe('checkRemovedVersions', () => {
+  let c: TestPg;
+  let meta: pg.Pool;
+  beforeAll(async () => {
+    c = await startPg(18);
+    await ensureMetaDatabase(c.endpoint, c.user, c.password, 'basalt');
+    meta = createPool(c.endpoint, c.user, c.password, 'basalt');
+    await runMigrations(meta, MIGRATIONS_DIR);
+  }, 120_000);
+  afterAll(async () => { await meta?.end(); await c?.stop(); });
+
+  const versions = (...pgVersions: number[]) => testConfig(c, { pgVersions, pgPrimaryVersion: 18 });
+  const server = async (name: string, kind: 'managed' | 'connected', major: number): Promise<number> =>
+    (await meta.query("insert into server (name, kind, major_version, host, port, status) values ($1, $2, $3, 'h', 5432, 'disabled') returning id",
+      [name, kind, major])).rows[0].id;
+  const project = (serverId: number, name: string, status: 'creating' | 'ready' | 'deleting') => meta.query(
+    'insert into project (name, display_name, server_id, db_name, role_name, status) values ($1, $1, $2, $3, $3, $4)',
+    [name, serverId, name.replaceAll('-', '_'), status]);
+
+  it('passes on a fresh install', async () => {
+    await checkRemovedVersions(meta, versions(18));
+  });
+
+  it('passes when a turned-off version has no projects', async () => {
+    const s16 = await server('basalt-pg16', 'managed', 16);
+    await server('basalt-pg19', 'managed', 19);
+    await project(await server('basalt-pg18', 'managed', 18), 'on-eighteen', 'ready');
+    // Projects on a connected server are not governed by BASALT_PG_VERSIONS.
+    await project(await server('elsewhere', 'connected', 15), 'on-connected', 'ready');
+    await checkRemovedVersions(meta, versions(18));
+    await project(s16, 'on-sixteen', 'creating');
+    await checkRemovedVersions(meta, versions(16, 18));
+  });
+
+  it('refuses while a version left out of BASALT_PG_VERSIONS still has projects, of any status', async () => {
+    const s17 = await server('basalt-pg17', 'managed', 17);
+    await project(s17, 'on-seventeen', 'ready');
+    await project(s17, 'leaving-seventeen', 'deleting');
+    const p = checkRemovedVersions(meta, versions(16, 18));
+    await expect(p).rejects.toBeInstanceOf(StartupError);
+    await expect(p).rejects.toThrow(
+      'Postgres 17 still has 2 projects, but BASALT_PG_VERSIONS doesn’t list it. Add 17 back to BASALT_PG_VERSIONS ' +
+      '(and pg17 to COMPOSE_PROFILES) in deploy/.env, then start again. A version can be turned off only when it has no projects.',
+    );
+    await expect(checkRemovedVersions(meta, versions(18))).rejects.toThrow(
+      'Postgres 16 still has 1 project and Postgres 17 still has 2 projects, but BASALT_PG_VERSIONS doesn’t list them. ' +
+      'Add 16 and 17 back to BASALT_PG_VERSIONS (and pg16 and pg17 to COMPOSE_PROFILES) in deploy/.env, then start again. ' +
+      'A version can be turned off only when it has no projects.',
+    );
+    await checkRemovedVersions(meta, versions(16, 17, 18));
   });
 });

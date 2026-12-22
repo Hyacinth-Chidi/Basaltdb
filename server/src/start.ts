@@ -16,7 +16,7 @@ import { ProjectStats } from './projects/stats.js';
 import { AdminPools } from './servers/admin-pools.js';
 import { ServerRegistry } from './servers/registry.js';
 import { SettingsRepo } from './settings/settings-repo.js';
-import { checkPrimaryVersion, checkSecretKey } from './startup/guards.js';
+import { checkPrimaryVersion, checkRemovedVersions, checkSecretKey } from './startup/guards.js';
 
 const MIGRATIONS_DIR = fileURLToPath(new URL('./db/migrations', import.meta.url));
 
@@ -44,6 +44,7 @@ export async function startServer(
   try {
     await runMigrations(meta, MIGRATIONS_DIR);
     await checkSecretKey(meta, config.secretKey);
+    await checkRemovedVersions(meta, config);
     const repo = new ProjectRepo(meta, config.secretKey);
     const hba = new HbaManager({
       store: config.hbaDir === null ? null : new FileHbaStore(config.hbaDir),
