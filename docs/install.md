@@ -53,7 +53,7 @@ Each version has its own volume (`pg<major>_data`). Removing a version from `COM
 ## Networking
 
 - The dashboard is reachable **only through Caddy**. `basalt-app` sits on two project networks: `internal` (shared with the Postgres containers) and `edge` (shared with Caddy). It is deliberately not on `basalt_net`, so your own app containers cannot reach port 8080 directly. They could otherwise spoof `X-Forwarded-For` and get around the login throttle. Basalt trusts exactly one proxy hop: Caddy.
-- The Postgres containers sit on `internal` and `basalt_net`. Ports and who may connect are covered under "Ports and the firewall" and "Connecting apps" above.
+- The Postgres containers sit on `internal` and `basalt_net`. Ports and who may connect are covered under "Ports and the firewall" and "Connecting apps" below.
 
 ## Settings in `.env`
 
@@ -70,6 +70,7 @@ Each version has its own volume (`pg<major>_data`). Removing a version from `COM
 - Each Postgres server is published on the VPS (`0.0.0.0:5417`, `:5418`, `:5419` by default), whether or not any project needs it.
 - Postgres itself decides who gets in. A project whose **internet access is off** is refused from the internet: its connection attempt fails with `pg_hba.conf rejects connection`. Turn internet access on for a project and Postgres lets that one project's user in, over TLS only, with its password.
 - Docker's published ports bypass UFW (Docker writes its own iptables rules ahead of it), so **don't rely on UFW to close them**. If you want the ports closed at the network edge, use your VPS provider's firewall.
+- At the provider's firewall, allow 5417–5419 only from the addresses of the hosts your outside apps run on. While no project has internet access on, you can close those ports there entirely: Docker apps on this VPS reach Postgres over `basalt_net` and don't use them.
 - Basalt never mounts the Docker socket.
 
 ## Connecting apps
@@ -91,7 +92,9 @@ networks:
     external: true
 ```
 
-**Apps hosted elsewhere.** Turn on **Allow connections from the internet** for the project (the Overview panel has a button for it, and so does the project's Settings page). Set **Settings → Public host** to the hostname apps should connect to (it defaults to the dashboard's domain), then use the "Hosted elsewhere" URL: `postgresql://<user>:<password>@<public host>:<published port>/<database>?sslmode=require`.
+Don't give a container the "Hosted elsewhere" URL or `127.0.0.1`. Inside a container, `127.0.0.1` is the container itself. Reaching the VPS's public address from a container depends on how Docker routes that traffic back in, and it needs the project's internet access turned on anyway. Use `basalt-pg<major>:5432`.
+
+**Apps hosted elsewhere.** Turn on **Allow connections from the internet** for the project (the Overview panel has a button for it, and so does the project's Settings page). Set **Settings → Public host** to the hostname apps should connect to (it defaults to the dashboard's domain). Give that name an A record only, no AAAA record: the database ports are published on IPv4 only, so a client that tries IPv6 first can fail to connect. Then use the "Hosted elsewhere" URL: `postgresql://<user>:<password>@<public host>:<published port>/<database>?sslmode=require`.
 
 **Apps on this VPS, outside Docker.** Turn internet access on and use the "Hosted elsewhere" URL with host `127.0.0.1` and the published port.
 
