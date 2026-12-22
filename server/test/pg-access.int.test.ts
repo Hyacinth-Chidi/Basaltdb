@@ -77,6 +77,16 @@ describe('Postgres access rules (deploy/pg/entrypoint.sh)', () => {
     expect(r).toMatchObject({ exitCode: 0, output: expect.stringContaining('app_a') });
   });
 
+  it('asks for the password on the rules that let someone in (scram-sha-256, never trust)', async () => {
+    // The sameuser rule, from inside basalt_net.
+    const r = await managed.runPsql(innerUrl('app_a', 'not-the-password', 'app_a'), 'select 1');
+    expect(r.exitCode).not.toBe(0);
+    expect(r.output).toMatch(/password authentication failed for user "app_a"/);
+    // The basalt_admin rule, from the dashboard address.
+    await expect(withClient(hostUrl('basalt_admin', 'not-the-password', 'postgres'), async () => undefined))
+      .rejects.toMatchObject({ code: '28P01' });
+  });
+
   it('keeps a project role out of other databases', async () => {
     for (const db of ['app_b', 'postgres']) {
       const r = await managed.runPsql(innerUrl('app_a', passwords.app_a, db), 'select 1');
