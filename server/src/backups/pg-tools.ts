@@ -14,7 +14,7 @@ export interface ToolRun {
 }
 
 /** Error messages carry at most this much of a tool's stderr: its end, where the error is. */
-export const STDERR_TAIL_BYTES = 2048;
+const STDERR_TAIL_BYTES = 2048;
 
 export class ToolError extends Error {
   constructor(message: string, readonly exitCode: number | null, readonly stderrTail: string) {

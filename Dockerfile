@@ -9,6 +9,15 @@ RUN npm ci \
 
 FROM node:26.15-bookworm-slim
 ENV NODE_ENV=production
+# pg_dump and pg_restore for backups: the newest client (server/test/compose.test.ts keeps it at the newest version
+# Compose runs) reads and writes every older server. The PGDG key comes over HTTPS; apt then checks every package list
+# against it, so the repository itself can be plain http like Debian's own, and no download tools are installed.
+ADD --chmod=644 https://www.postgresql.org/media/keys/ACCC4CF8.asc /usr/share/keyrings/apt.postgresql.org.asc
+RUN echo 'deb [signed-by=/usr/share/keyrings/apt.postgresql.org.asc] http://apt.postgresql.org/pub/repos/apt bookworm-pgdg main' \
+      > /etc/apt/sources.list.d/pgdg.list \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends postgresql-client-19 \
+ && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/server/dist ./server/dist

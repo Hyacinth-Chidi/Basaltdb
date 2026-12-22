@@ -20,6 +20,8 @@ const compose = parse(
   volumes: Record<string, unknown>;
 };
 
+const dockerfile = readFileSync(fileURLToPath(new URL('../../Dockerfile', import.meta.url)), 'utf8');
+
 const pgServices = Object.entries(compose.services)
   .filter(([name]) => /^basalt-pg\d+$/.test(name))
   .map(([name, svc]) => ({ major: Number(name.slice('basalt-pg'.length)), name, svc }));
@@ -133,5 +135,13 @@ describe('deploy/docker-compose.yml drift guard', () => {
       'pg${BASALT_PG_PRIMARY_VERSION}_data:/pgdata-probe:ro',
       ...pgServices.map(({ major }) => `pg${major}_hba:/basalt/hba/${major}`),
     ]);
+  });
+});
+
+describe('Dockerfile drift guard', () => {
+  it('installs the postgresql-client of the newest Postgres version Compose runs, in the runtime image', () => {
+    const newest = Math.max(...COMPOSE_PG_VERSIONS);
+    const runtimeStage = dockerfile.slice(dockerfile.lastIndexOf('\nFROM '));
+    expect(runtimeStage).toMatch(new RegExp(`apt-get install [^&]*\\bpostgresql-client-${newest}\\b`));
   });
 });
