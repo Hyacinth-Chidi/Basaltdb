@@ -1,7 +1,7 @@
 import type { RestoreJobView } from '@basalt/shared';
 import { QueryClient } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
-import { fetchRestoreJob } from './queries';
+import { fetchRestoreJob, refreshAfterBackUpNow } from './queries';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -27,4 +27,13 @@ it('refreshes nothing while the job is still running', async () => {
   const spy = vi.spyOn(qc, 'invalidateQueries');
   await fetchRestoreJob(qc, 7, 'shop');
   expect(spy).not.toHaveBeenCalled();
+});
+
+it('Back up now refreshes the list, the projects, the overview and the nightly card', async () => {
+  const qc = new QueryClient();
+  const spy = vi.spyOn(qc, 'invalidateQueries');
+  await refreshAfterBackUpNow(qc, 'shop');
+  for (const queryKey of [['project', 'shop', 'backups'], ['projects'], ['project', 'shop', 'overview'], ['backups', 'summary']]) {
+    expect(spy).toHaveBeenCalledWith({ queryKey });
+  }
 });

@@ -177,12 +177,22 @@ export function useRestoreJob(id: number | null, projectName: string | null = nu
   });
 }
 
+/** What Back up now changes: the project's list (the running row), the projects list, its Overview card and the nightly card. */
+export function refreshAfterBackUpNow(qc: QueryClient, name: string): Promise<unknown> {
+  return Promise.all([
+    qc.invalidateQueries({ queryKey: backupsKey(name) }),
+    qc.invalidateQueries({ queryKey: ['projects'] }),
+    qc.invalidateQueries({ queryKey: ['project', name, 'overview'] }),
+    qc.invalidateQueries({ queryKey: ['backups', 'summary'] }),
+  ]);
+}
+
 /** Back up now. Refreshes that project's list at once, so the running row shows. */
 export function useBackUpNow(name: string): UseMutationResult<BackupView, Error, void> {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => api<BackupView>(`/api/projects/${encodeURIComponent(name)}/backups`, { method: 'POST' }),
-    onSettled: () => Promise.all([qc.invalidateQueries({ queryKey: backupsKey(name) }), qc.invalidateQueries({ queryKey: ['projects'] })]),
+    onSettled: () => refreshAfterBackUpNow(qc, name),
   });
 }
 

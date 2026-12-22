@@ -11,7 +11,7 @@ const FALLBACK = "Couldn't save. Try again.";
 const messageOf = (e: unknown, fallback: string): string => (e instanceof ApiError ? e.message : fallback);
 
 /** One PATCH for a settings section; on success the project and the projects list refresh. */
-function useUpdateProject(name: string) {
+export function useUpdateProject(name: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: UpdateProjectRequest) => api<ProjectDetail>(`/api/projects/${encodeURIComponent(name)}`, { method: 'PATCH', body }),
