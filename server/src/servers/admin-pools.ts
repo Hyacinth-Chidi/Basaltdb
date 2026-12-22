@@ -3,6 +3,8 @@ import type { Config } from '../config.js';
 import { createPool } from '../db/meta.js';
 
 const CONNECT_TIMEOUT_MS = 5000;
+/** Startup option for sessions inside a project database: only the system catalog, then (never for functions) temp. */
+export const PINNED_SEARCH_PATH = '-c search_path=pg_catalog,pg_temp';
 
 /** Per-server connections for basalt_admin: a small pool on `postgres`, and short-lived clients for other databases. */
 export class AdminPools {
@@ -26,11 +28,16 @@ export class AdminPools {
     return pool;
   }
 
+  /**
+   * A superuser session inside a project database, whose contents (and database-level settings) the project role
+   * controls. The search_path is pinned in the startup packet, which outranks ALTER DATABASE/ROLE … SET, so look-alike
+   * functions, operators and relations the role plants in `public` (or a `basalt_admin` schema) are never resolved.
+   */
   async withDatabase<T>(major: number, db: string, fn: (c: pg.Client) => Promise<T>): Promise<T> {
     const ep = this.endpoint(major);
     const client = new pg.Client({
       host: ep.host, port: ep.port, user: this.config.pgAdminUser, password: this.config.pgAdminPassword, database: db,
-      connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
+      connectionTimeoutMillis: CONNECT_TIMEOUT_MS, options: PINNED_SEARCH_PATH,
     });
     // An idle-connection error would otherwise crash the process; the failure surfaces from the running query.
     client.on('error', () => {});

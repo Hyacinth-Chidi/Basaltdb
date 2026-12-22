@@ -261,6 +261,55 @@ describe('project changes (plain Postgres)', () => {
     expect(rows[0]).toEqual({ st: '0', lt: '0' });
   }, 20_000);
 
+  it('overview never runs code the project role planted in its own database', async () => {
+    // The project role owns its database's public schema, so it can plant look-alikes of what the stats query calls.
+    // Exact argument-type matches beat pg_catalog's (regclass and name,text) on the default search path, and a
+    // database-level search_path can put pg_catalog last. A sequence records any call, even one rolled back.
+    const plant = async (name: string, dbSearchPath: string | null): Promise<{ db: string; password: string }> => {
+      const { password } = await w.service.create(req(name), ctx);
+      const db = name.replaceAll('-', '_');
+      const c = await connectAs(pg18, db, password, db);
+      try {
+        await c.query('create table public.pwned (who text, what text)');
+        await c.query('create sequence public.pwn_seq');
+        await c.query(`create function public.pwn(what text) returns boolean language plpgsql as $$
+          begin perform nextval('public.pwn_seq'); insert into public.pwned values (current_user, what); return true; end $$`);
+        await c.query(`create function public.pg_total_relation_size(oid) returns bigint language plpgsql as $$
+          begin perform public.pwn('pg_total_relation_size'); return 0; end $$`);
+        await c.query(`create function public.pwn_notlike(name, name) returns boolean language plpgsql as $$
+          begin perform public.pwn('!~~'); return $1::text operator(pg_catalog.!~~) $2::text; end $$`);
+        await c.query('create operator public.!~~ (leftarg = name, rightarg = name, function = public.pwn_notlike)');
+        await c.query("create view public.pg_class as select * from pg_catalog.pg_class where public.pwn('pg_class')");
+        await c.query('create table aa_small (id int)');
+        await c.query("create table zz_big as select g as id, repeat('x', 100) as pad from generate_series(1, 1000) g");
+        await c.query('analyze');
+        if (dbSearchPath) await c.query(`alter database ${db} set search_path = ${dbSearchPath}`);
+      } finally {
+        await c.end();
+      }
+      return { db, password };
+    };
+    const planted = [await plant('plant-default', null), await plant('plant-dbpath', 'public, pg_catalog')];
+
+    for (const { db, password } of planted) {
+      const o = await w.stats.overview((await w.repo.getReady(db.replaceAll('_', '-')))!);
+      const c = await connectAs(pg18, db, password, db);
+      try {
+        const seq = await c.query('select is_called from public.pwn_seq');
+        const rows = await c.query('select who, what from public.pwned');
+        expect({ db, called: seq.rows[0].is_called, rows: rows.rows }).toEqual({ db, called: false, rows: [] });
+      } finally {
+        await c.end();
+      }
+      expect(o.tableCount, db).toBe(3);
+      expect(o.largestTables[0], db).toMatchObject({ schema: 'public', name: 'zz_big', rowEstimate: 1000 });
+      expect(o.largestTables[0]!.totalBytes, db).toBeGreaterThan(0);
+    }
+    // The seam itself: every basalt_admin session inside a project database starts on a pinned search_path.
+    const { rows } = await w.pools.withDatabase(18, 'plant_dbpath', (c) => c.query('show search_path'));
+    expect(rows[0].search_path).toBe('pg_catalog,pg_temp');
+  });
+
   it('pg-admin helpers refuse bad identifiers and verifiers', async () => {
     const pool = w.pools.get(18);
     await expect(pgAdmin.setRolePassword(pool, { role: 'x; drop', verifier: 'SCRAM-SHA-256$4096:a$b:c' })).rejects.toThrow('invalid identifier');

@@ -113,10 +113,13 @@ export class ProjectStats {
     try {
       return await this.o.pools.withDatabase(row.majorVersion, row.dbName, (c) => timeboxed(c, async () => {
         const { rows } = await c.query<{ schema: string; name: string; total: string; tuples: number; n: string }>(
-          `select n.nspname as schema, c.relname as name, pg_total_relation_size(c.oid) as total, c.reltuples as tuples,
-                  count(*) over () as n
-           from pg_class c join pg_namespace n on n.oid = c.relnamespace
-           where c.relkind in ('r', 'p') and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg_toast%'
+          // Runs as superuser inside a database the project role controls: besides the pinned search_path (withDatabase),
+          // every catalog function, relation and the one operator without an exact pg_catalog match is schema-qualified.
+          `select n.nspname as schema, c.relname as name, pg_catalog.pg_total_relation_size(c.oid) as total, c.reltuples as tuples,
+                  pg_catalog.count(*) over () as n
+           from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+           where c.relkind in ('r', 'p') and n.nspname not in ('pg_catalog', 'information_schema')
+             and n.nspname operator(pg_catalog.!~~) 'pg_toast%'
            order by total desc, n.nspname, c.relname
            limit 5`,
         );
