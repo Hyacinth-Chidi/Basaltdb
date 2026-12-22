@@ -6,6 +6,7 @@ import { useState, type FormEvent } from 'react';
 import { ApiError, api } from '../../api/client';
 import { useNewProjectOptions } from '../../api/queries';
 import { validateProjectName } from '../../lib/project-name';
+import { preselectedVersion } from '../../lib/servers';
 import { Button, Dialog, Field, Input, Switch } from '../ui';
 import { ConnectionPanel } from './ConnectionPanel';
 import { VersionCards } from './VersionCards';
@@ -38,9 +39,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
 
   const versions = options.data?.versions ?? [];
   const defaults = options.data?.defaults;
-  const firstOnline = versions.find((v) => v.status === 'online')?.majorVersion ?? null;
-  const defaultVersion = versions.find((v) => v.majorVersion === defaults?.majorVersion && v.status === 'online')?.majorVersion ?? firstOnline;
-  const version = picked ?? defaultVersion;
+  const version = picked ?? preselectedVersion(versions);
   const backupsOn = backups ?? defaults?.backupsEnabled ?? true;
   const internetOn = internet ?? defaults?.internetAccess ?? false;
 

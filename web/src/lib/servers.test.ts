@@ -1,6 +1,6 @@
-import type { ServerStatus, ServerView } from '@basalt/shared';
+import type { ServerStatus, ServerView, VersionOption } from '@basalt/shared';
 import { describe, expect, it } from 'vitest';
-import { countServers, enabledManagedServers, turnOnVersionLines } from './servers';
+import { countServers, enabledManagedServers, preselectedVersion, turnOnVersionLines } from './servers';
 
 function server(name: string, status: ServerStatus, kind: ServerView['kind'] = 'managed', majorVersion = 18): ServerView {
   return {
@@ -51,5 +51,22 @@ describe('turnOnVersionLines', () => {
   });
   it('is null when every version the install defines is already on', () => {
     expect(turnOnVersionLines([17, 18, 19])).toBeNull();
+  });
+});
+
+describe('preselectedVersion', () => {
+  const v = (majorVersion: number, status: ServerStatus, tag: VersionOption['tag'] = null): VersionOption =>
+    ({ majorVersion, serverName: `basalt-pg${majorVersion}`, status, projectCount: 0, tag });
+
+  it('pre-selects the version tagged Recommended, even when a lower one is online', () => {
+    // The configured default isn't enabled, so the server tagged the primary (18) Recommended.
+    expect(preselectedVersion([v(17, 'online'), v(18, 'online', 'recommended'), v(19, 'online', 'newest')])).toBe(18);
+  });
+  it('falls back to the first online version while the recommended one is down', () => {
+    expect(preselectedVersion([v(17, 'offline', 'recommended'), v(18, 'online'), v(19, 'online', 'newest')])).toBe(18);
+  });
+  it('is null when nothing is online', () => {
+    expect(preselectedVersion([v(17, 'offline', 'recommended')])).toBeNull();
+    expect(preselectedVersion([])).toBeNull();
   });
 });

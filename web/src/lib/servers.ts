@@ -1,4 +1,4 @@
-import type { ServerView } from '@basalt/shared';
+import type { ServerView, VersionOption } from '@basalt/shared';
 
 /**
  * The Postgres majors deploy/docker-compose.yml has a `basalt-pg<major>` service (and `pg<major>` profile) for.
@@ -31,4 +31,10 @@ export function turnOnVersionLines(enabled: number[]): { major: number; env: str
     major,
     env: `BASALT_PG_VERSIONS=${versions.join(',')}\nCOMPOSE_PROFILES=${versions.map((v) => `pg${v}`).join(',')}`,
   };
+}
+
+/** The New project dialog's pre-selected version: the online one tagged Recommended, else the first online one. */
+export function preselectedVersion(versions: VersionOption[]): number | null {
+  const online = versions.filter((v) => v.status === 'online');
+  return (online.find((v) => v.tag === 'recommended') ?? online[0])?.majorVersion ?? null;
 }
