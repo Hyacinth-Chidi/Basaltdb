@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { BackupKind, BackupStatus } from '@basalt/shared';
-import { selectExpired, type RetentionRow } from '../src/backups/retention.js';
+import type { BackupRepo, RestoreJobRepo } from '../src/backups/repo.js';
+import { applyRetention, selectExpired, type RetentionRow } from '../src/backups/retention.js';
+import type { BackupSettings } from '../src/backups/settings.js';
+import { StorageError, type BackupStore } from '../src/backups/store.js';
+import type { ProjectRepo } from '../src/projects/repo.js';
 
 const DAY = 86_400_000;
 const NOW = new Date('2026-12-22T03:00:00Z');
@@ -130,5 +134,43 @@ describe('selectExpired', () => {
   it("keeps the rows of a project that isn't live (being created or deleted)", () => {
     const rows = [row(1, { projectId: 99 }), row(30, { projectId: 99 }), row(40, { projectId: 99, status: 'failed' })];
     expect(selectExpired(rows, base)).toEqual([]);
+  });
+});
+
+describe('applyRetention', () => {
+  /** One expired failed row in the current cloud location; the store's delete fails with `error`. */
+  async function runWith(error: StorageError) {
+    const row = {
+      id: 41, projectId: PROJECT, projectName: 'shop', dbName: 'shop', roleName: 'shop', majorVersion: 18, kind: 'scheduled' as const,
+      status: 'failed' as const, location: CLOUD, storageKey: 'projects/shop/x-scheduled-41.dump', sizeBytes: null, sha256: null,
+      error: 'boom', attempt: 1, startedAt: new Date(NOW.getTime() - 30 * DAY), finishedAt: null, expiresAt: null,
+    };
+    const deletedRows: number[] = [];
+    const warnings: string[] = [];
+    const store = { location: () => CLOUD, delete: async () => { throw error; } } as unknown as BackupStore;
+    const result = await applyRetention({
+      repo: { listAll: async () => [row], delete: async (id: number) => { deletedRows.push(id); } } as unknown as BackupRepo,
+      storeAt: async (l) => (l === CLOUD ? store : null),
+      projects: { listReady: async () => [{ id: PROJECT, retentionDays: 14 }] } as unknown as ProjectRepo,
+      settings: { getSchedule: async () => ({ enabled: true, time: '03:00', defaultRetentionDays: 14 }) } as unknown as BackupSettings,
+      restores: { listRunning: async () => [] } as unknown as RestoreJobRepo,
+      clock: () => NOW,
+      logger: { info: () => {}, warn: (m) => warnings.push(m), error: (m) => warnings.push(m) },
+    });
+    return { result, deletedRows, warnings };
+  }
+
+  it('a store whose delete throws a storage error other than not_found keeps the row, logged', async () => {
+    // A missing bucket (the storage is misconfigured or gone) is such an error.
+    const { result, deletedRows, warnings } = await runWith(new StorageError('other', "bucket backups doesn't exist"));
+    expect(result).toEqual({ deleted: 0, kept: 1 });
+    expect(deletedRows).toEqual([]);
+    expect(warnings).toEqual([expect.stringMatching(/kept backup 41.*bucket backups doesn't exist/)]);
+  });
+
+  it('only a missing object (not_found) counts as already gone', async () => {
+    const { result, deletedRows } = await runWith(new StorageError('not_found', 'projects/shop/x-scheduled-41.dump was not found in bucket backups'));
+    expect(result).toEqual({ deleted: 1, kept: 0 });
+    expect(deletedRows).toEqual([41]);
   });
 });

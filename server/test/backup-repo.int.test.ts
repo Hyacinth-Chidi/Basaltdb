@@ -189,11 +189,8 @@ it('switching to local keeps the saved cloud settings', async () => {
   expect(await settings.getStorage()).toMatchObject({ mode: 'r2', remote: { secretAccessKey: SECRET } });
 });
 
-it('schedule defaults to on at 03:00 with 14 days, and round-trips with the last nightly slot', async () => {
+it('schedule defaults to on at 03:00 with 14 days, and round-trips', async () => {
   expect(await settings.getSchedule()).toEqual({ enabled: true, time: '03:00', defaultRetentionDays: 14 });
   await settings.setSchedule({ enabled: false, time: '01:30', defaultRetentionDays: 30 });
   expect(await settings.getSchedule()).toEqual({ enabled: false, time: '01:30', defaultRetentionDays: 30 });
-  expect(await settings.getLastNightlySlot()).toBeNull();
-  await settings.setLastNightlySlot('2026-12-23T03:00:00.000Z');
-  expect(await settings.getLastNightlySlot()).toBe('2026-12-23T03:00:00.000Z');
 });

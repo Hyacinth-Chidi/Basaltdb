@@ -5,7 +5,6 @@ import { AppError } from '../errors.js';
 
 const STORAGE_KEY = 'backup_storage';
 const SCHEDULE_KEY = 'backup_schedule';
-const LAST_SLOT_KEY = 'backup_last_nightly_slot';
 
 export interface RemoteConfig {
   endpoint: string; region: string; bucket: string; prefix: string; accessKeyId: string; secretAccessKey: string; forcePathStyle: boolean;
@@ -108,14 +107,5 @@ export class BackupSettings {
 
   async setSchedule(s: ScheduleSettings): Promise<void> {
     await this.put(SCHEDULE_KEY, { enabled: s.enabled, time: s.time, defaultRetentionDays: s.defaultRetentionDays });
-  }
-
-  async getLastNightlySlot(): Promise<string | null> {
-    const v = await this.get(LAST_SLOT_KEY);
-    return typeof v === 'string' ? v : null;
-  }
-
-  async setLastNightlySlot(slot: string): Promise<void> {
-    await this.put(LAST_SLOT_KEY, slot);
   }
 }

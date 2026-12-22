@@ -75,12 +75,13 @@ export class ObjectStore implements BackupStore {
     return readJson<T>(await this.get(rel));
   }
 
+  /** A missing object counts as deleted; a missing bucket doesn't (it is kind `other`, see wrap). */
   async delete(rel: string): Promise<void> {
     try {
       await this.client.send(new DeleteObjectCommand({ Bucket: this.cfg.bucket, Key: this.key(rel) }));
     } catch (e) {
       const w = this.wrap(e, rel);
-      if (w instanceof StorageError && w.kind === 'not_found' && !/^bucket /.test(w.message)) return;
+      if (w instanceof StorageError && w.kind === 'not_found') return;
       throw w;
     }
   }
@@ -93,12 +94,16 @@ export class ObjectStore implements BackupStore {
     return this.prefix + rel;
   }
 
+  /**
+   * `not_found` means only that the object is missing. A missing bucket is `other`, naming the bucket: the storage is
+   * misconfigured or gone, so nothing in it may be taken as deleted (retention keeps such rows).
+   */
   private wrap(e: unknown, rel?: string): Error {
     if (e instanceof StorageError || (e as Error).name === 'AbortError') return e as Error;
     const err = e as { name?: string; message?: string; code?: string; $metadata?: { httpStatusCode?: number }; cause?: unknown; errors?: unknown[] };
     const status = err.$metadata?.httpStatusCode;
     const clean = (s: string): string => (this.cfg.secretAccessKey === '' ? s : s.split(this.cfg.secretAccessKey).join('***'));
-    if (err.name === 'NoSuchBucket') return new StorageError('not_found', `bucket ${this.cfg.bucket} doesn't exist`, { cause: e });
+    if (err.name === 'NoSuchBucket') return new StorageError('other', `bucket ${this.cfg.bucket} doesn't exist`, { cause: e });
     if (status === 401 || status === 403) {
       return new StorageError('auth', `the storage refused the credentials (${status})`, { cause: e });
     }

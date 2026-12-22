@@ -83,10 +83,24 @@ describe('ObjectStore', () => {
     expect((err as StorageError).message).not.toContain(secret);
   });
 
-  it('test() fails with kind not_found for a missing bucket', async () => {
+  it('test() names a missing bucket, and never as not_found (that means a missing object)', async () => {
     const err = await new ObjectStore({ ...minio.remote, bucket: 'no-such-bucket' }).test().catch((e: unknown) => e);
-    expect((err as StorageError).kind).toBe('not_found');
+    expect(err).toBeInstanceOf(StorageError);
+    expect((err as StorageError).kind).toBe('other');
     expect((err as StorageError).message).toContain("bucket no-such-bucket doesn't exist");
+  });
+
+  it('delete and get against a missing bucket fail, and not as not_found', async () => {
+    const gone = new ObjectStore({ ...minio.remote, bucket: 'no-such-bucket' });
+    for (const attempt of [gone.delete('projects/shop/x.dump'), gone.get('projects/shop/x.dump')]) {
+      const err = await attempt.then(() => null, (e: unknown) => e);
+      expect(err).toBeInstanceOf(StorageError);
+      expect((err as StorageError).kind).toBe('other');
+      expect((err as StorageError).message).toContain("bucket no-such-bucket doesn't exist");
+    }
+    // A missing object in a bucket that exists is still not_found for get, and success for delete.
+    expect(((await store.get('nope/missing.dump').catch((e: unknown) => e)) as StorageError).kind).toBe('not_found');
+    await expect(store.delete('nope/missing.dump')).resolves.toBeUndefined();
   });
 
   it('an unreachable endpoint is kind network', async () => {
