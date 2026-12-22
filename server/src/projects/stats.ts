@@ -1,30 +1,63 @@
 import type pg from 'pg';
-import type { ProjectHealth, ProjectOverview, TableSize, VpsStats } from '@basalt/shared';
+import type { BackupStatus, ProjectHealth, ProjectOverview, ProjectSummary, TableSize, VpsStats } from '@basalt/shared';
+import type { BackupRepo } from '../backups/repo.js';
+import { nextRun } from '../backups/schedule.js';
+import type { BackupSettings } from '../backups/settings.js';
 import type { AdminPools } from '../servers/admin-pools.js';
 import type { ServerRegistry } from '../servers/registry.js';
 import type { ProjectRow } from './repo.js';
 
-export interface ProjectSummaryStats { sizeBytes: number | null; connections: number | null; health: ProjectHealth }
+export interface ProjectSummaryStats {
+  sizeBytes: number | null; connections: number | null; health: ProjectHealth;
+  lastBackup: ProjectSummary['lastBackup']; nextBackupAt: string | null;
+}
+
+/** What the backups add to a project's health. */
+export interface BackupHealth { lastAttemptFailed: boolean; noGoodBackupFor48h: boolean }
 
 const CONNECTION_WARN = 0.8;
 const DISK_WARN = 0.85;
+const GOOD_BACKUP_WINDOW_MS = 48 * 3_600_000;
 
 /**
  * Unreachable if the server is offline, disabled or unknown, or no connection figure exists;
- * warning above 80 % of the connection limit or above 85 % disk; healthy otherwise.
+ * warning above 80 % of the connection limit, above 85 % disk, or for either backup problem; healthy otherwise.
  */
 export function projectHealth(
   connections: number | null,
   limit: number,
   serverStatus: string | null,
   disk: Pick<VpsStats, 'diskTotalBytes' | 'diskUsedBytes'>,
+  backup: BackupHealth,
 ): ProjectHealth {
   if (serverStatus === null || serverStatus === 'offline' || serverStatus === 'disabled' || connections === null) return 'unreachable';
   if (limit > 0 && connections > limit * CONNECTION_WARN) return 'warning';
   const { diskTotalBytes: total, diskUsedBytes: used } = disk;
   if (total !== null && used !== null && total > 0 && used / total > DISK_WARN) return 'warning';
+  if (backup.lastAttemptFailed || backup.noGoodBackupFor48h) return 'warning';
   return 'healthy';
 }
+
+/**
+ * The latest backup attempt failed (whatever its kind); or nightly backups are on (`nightlyOn`: the project's switch
+ * and the server's), the project is at least 48 hours old, and no backup has succeeded in the last 48 hours.
+ */
+export function backupHealth(f: {
+  now: Date; createdAt: Date; nightlyOn: boolean; lastAttempt: BackupStatus | null; lastGoodAt: Date | null;
+}): BackupHealth {
+  const since = f.now.getTime() - GOOD_BACKUP_WINDOW_MS;
+  return {
+    lastAttemptFailed: f.lastAttempt === 'failed',
+    noGoodBackupFor48h: f.nightlyOn && f.createdAt.getTime() <= since && (f.lastGoodAt === null || f.lastGoodAt.getTime() < since),
+  };
+}
+
+/** A project's backup fields for the Projects table, and its health input. */
+interface BackupFacts { lastBackup: ProjectSummary['lastBackup']; nextBackupAt: string | null; health: BackupHealth }
+
+const NO_BACKUP_FACTS: BackupFacts = {
+  lastBackup: null, nextBackupAt: null, health: { lastAttemptFailed: false, noGoodBackupFor48h: false },
+};
 
 /** Runs `fn` in a transaction whose timeouts are local to it, so a pooled connection never carries them into DDL. */
 async function timeboxed<T>(client: pg.ClientBase, fn: () => Promise<T>): Promise<T> {
@@ -50,39 +83,80 @@ async function timeboxedOnPool<T>(pool: pg.Pool, fn: (c: pg.PoolClient) => Promi
   }
 }
 
-const UNREACHABLE: ProjectSummaryStats = { sizeBytes: null, connections: null, health: 'unreachable' };
+const UNREACHABLE = { sizeBytes: null, connections: null, health: 'unreachable' } as const;
 
-/** Size, connections, tables and slow-query figures for the Projects table and the Overview. Never throws for a server problem. */
+export interface ProjectStatsOptions {
+  pools: AdminPools; registry: ServerRegistry; vps: { latest(): VpsStats };
+  /** Without them, summaries carry no backup fields and health ignores backups. */
+  backups?: { repo: BackupRepo; settings: BackupSettings };
+  clock?: () => Date;
+}
+
+/**
+ * Size, connections, tables and slow-query figures for the Projects table and the Overview, with each project's latest
+ * backup and next nightly run. Never throws for a server problem.
+ */
 export class ProjectStats {
-  constructor(private readonly o: { pools: AdminPools; registry: ServerRegistry; vps: { latest(): VpsStats } }) {}
+  private readonly clock: () => Date;
 
-  /** One query per server. */
+  constructor(private readonly o: ProjectStatsOptions) {
+    this.clock = o.clock ?? (() => new Date());
+  }
+
+  /** One query per server, and two on Basalt's database for the backups. */
   async summaries(rows: ProjectRow[]): Promise<Map<number, ProjectSummaryStats>> {
     const byMajor = new Map<number, ProjectRow[]>();
     for (const r of rows) byMajor.set(r.majorVersion, [...(byMajor.get(r.majorVersion) ?? []), r]);
+    const backups = await this.backupFacts(rows);
     const out = new Map<number, ProjectSummaryStats>();
     await Promise.all([...byMajor].map(async ([major, projects]) => {
       const figures = await this.serverFigures(major, projects.map((p) => p.dbName));
       for (const p of projects) {
-        const f = figures.figures.get(p.dbName);
-        out.set(p.id, f ? this.summary(f, p.connectionLimit, figures.status) : UNREACHABLE);
+        out.set(p.id, this.summary(figures.figures.get(p.dbName), p.connectionLimit, figures.status, backups.get(p.id) ?? NO_BACKUP_FACTS));
       }
     }));
     return out;
   }
 
   async overview(row: ProjectRow): Promise<ProjectOverview> {
+    const backups = (await this.backupFacts([row])).get(row.id) ?? NO_BACKUP_FACTS;
     const { figures, status } = await this.serverFigures(row.majorVersion, [row.dbName]);
     const f = figures.get(row.dbName);
     const base = { connectionLimit: row.connectionLimit };
     if (!f) return { ...base, ...UNREACHABLE, tableCount: null, largestTables: [], slowestQuery: null };
-    const summary = this.summary(f, row.connectionLimit, status);
+    const { sizeBytes, connections, health } = this.summary(f, row.connectionLimit, status, backups);
     const tables = await this.tables(row);
-    return { ...base, ...summary, ...tables, slowestQuery: await this.slowestQuery(row) };
+    return { ...base, sizeBytes, connections, health, ...tables, slowestQuery: await this.slowestQuery(row) };
   }
 
-  private summary(f: { sizeBytes: number; connections: number }, limit: number, status: string | null): ProjectSummaryStats {
-    return { ...f, health: projectHealth(f.connections, limit, status, this.o.vps.latest()) };
+  /** Unreachable (no figures) wins over everything else; the backup fields come from Basalt's database either way. */
+  private summary(
+    f: { sizeBytes: number; connections: number } | undefined, limit: number, status: string | null, b: BackupFacts,
+  ): ProjectSummaryStats {
+    const backup = { lastBackup: b.lastBackup, nextBackupAt: b.nextBackupAt };
+    if (!f) return { ...UNREACHABLE, ...backup };
+    return { ...f, health: projectHealth(f.connections, limit, status, this.o.vps.latest(), b.health), ...backup };
+  }
+
+  /** Each project's latest attempt (never meta), the next nightly run while its and the server's are on, and health input. */
+  private async backupFacts(rows: ProjectRow[]): Promise<Map<number, BackupFacts>> {
+    const out = new Map<number, BackupFacts>();
+    if (!this.o.backups || rows.length === 0) return out;
+    const [schedule, latest] = await Promise.all([
+      this.o.backups.settings.getSchedule(), this.o.backups.repo.latestByProject(rows.map((r) => r.id)),
+    ]);
+    const now = this.clock();
+    const next = schedule.enabled ? nextRun(now, schedule.time).toISOString() : null;
+    for (const p of rows) {
+      const l = latest.get(p.id);
+      const nightlyOn = schedule.enabled && p.backupsEnabled;
+      out.set(p.id, {
+        lastBackup: l ? { at: l.attempt.startedAt.toISOString(), status: l.attempt.status } : null,
+        nextBackupAt: nightlyOn ? next : null,
+        health: backupHealth({ now, createdAt: p.createdAt, nightlyOn, lastAttempt: l?.attempt.status ?? null, lastGoodAt: l?.lastGoodAt ?? null }),
+      });
+    }
+    return out;
   }
 
   /** Empty `figures` means the server could not be asked (offline, disabled or the query failed). */

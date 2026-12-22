@@ -224,7 +224,7 @@ describe('project changes (plain Postgres)', () => {
     await w.meta.query("update server set status = 'offline' where major_version = 18 and kind = 'managed'");
     try {
       const map = await w.stats.summaries([a, b]);
-      expect(map.get(a.id)).toEqual({ sizeBytes: null, connections: null, health: 'unreachable' });
+      expect(map.get(a.id)).toEqual({ sizeBytes: null, connections: null, health: 'unreachable', lastBackup: null, nextBackupAt: null });
       expect((await w.stats.overview(a))).toMatchObject({ health: 'unreachable', sizeBytes: null, connections: null, tableCount: null, largestTables: [], slowestQuery: null });
     } finally {
       await w.meta.query("update server set status = 'online' where major_version = 18 and kind = 'managed'");
@@ -237,7 +237,7 @@ describe('project changes (plain Postgres)', () => {
       pools: { get: () => ({ query: async () => { throw new Error('boom'); } }) } as unknown as AdminPools,
       registry: w.registry, vps: { latest: () => ({ cpuPercent: null, memTotalBytes: null, memUsedBytes: null, diskTotalBytes: null, diskUsedBytes: null, sampledAt: '' }) },
     });
-    expect((await broken.summaries([a])).get(a.id)).toEqual({ sizeBytes: null, connections: null, health: 'unreachable' });
+    expect((await broken.summaries([a])).get(a.id)).toEqual({ sizeBytes: null, connections: null, health: 'unreachable', lastBackup: null, nextBackupAt: null });
     expect(await broken.overview(a)).toMatchObject({ health: 'unreachable', tableCount: null, largestTables: [], slowestQuery: null });
   });
 
@@ -378,7 +378,7 @@ describe('projectHealth', () => {
     ['no connection figure', null, 40, 'online', disk(10), 'unreachable'],
     ['offline beats warning', 39, 40, 'offline', disk(99), 'unreachable'],
   ])('%s', (_n, connections, limit, status, d, expected) => {
-    expect(projectHealth(connections, limit, status, d)).toBe(expected);
+    expect(projectHealth(connections, limit, status, d, { lastAttemptFailed: false, noGoodBackupFor48h: false })).toBe(expected);
   });
 });
 

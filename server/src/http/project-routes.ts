@@ -21,7 +21,7 @@ const auditQuery = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 
-const UNREACHABLE: ProjectSummaryStats = { sizeBytes: null, connections: null, health: 'unreachable' };
+const UNREACHABLE: ProjectSummaryStats = { sizeBytes: null, connections: null, health: 'unreachable', lastBackup: null, nextBackupAt: null };
 
 /**
  * The versions a new project can be placed on: the enabled managed servers, ascending.
@@ -47,13 +47,15 @@ export function registerProjectRoutes(app: FastifyInstance, deps: RouteDeps): vo
   const { projects, stats, settings, config } = deps;
   const guard = { preHandler: requireAdmin };
 
-  const summary = (row: ProjectRow, s: ProjectSummaryStats | undefined): ProjectSummary => ({
-    name: row.name, displayName: row.displayName, majorVersion: row.majorVersion, serverName: row.serverName,
-    sizeBytes: (s ?? UNREACHABLE).sizeBytes, connections: (s ?? UNREACHABLE).connections, connectionLimit: row.connectionLimit,
-    internetAccess: row.internetAccess, backupsEnabled: row.backupsEnabled, source: row.source,
-    createdAt: row.createdAt.toISOString(), health: (s ?? UNREACHABLE).health,
-    lastBackup: null, nextBackupAt: null,   // filled in by the backup routes task
-  });
+  const summary = (row: ProjectRow, stat: ProjectSummaryStats | undefined): ProjectSummary => {
+    const s = stat ?? UNREACHABLE;
+    return {
+      name: row.name, displayName: row.displayName, majorVersion: row.majorVersion, serverName: row.serverName,
+      sizeBytes: s.sizeBytes, connections: s.connections, connectionLimit: row.connectionLimit,
+      internetAccess: row.internetAccess, backupsEnabled: row.backupsEnabled, source: row.source,
+      createdAt: row.createdAt.toISOString(), health: s.health, lastBackup: s.lastBackup, nextBackupAt: s.nextBackupAt,
+    };
+  };
 
   /** The one row → DTO mapping behind list, detail, create and PATCH. */
   const detail = async (row: ProjectRow): Promise<ProjectDetail> => {

@@ -122,6 +122,26 @@ export class BackupRepo {
     return rows.map(toBackup);
   }
 
+  /** Every row, for retention. */
+  async listAll(): Promise<BackupRow[]> {
+    const { rows } = await this.meta.query<Raw>('select * from backup order by id');
+    return rows.map(toBackup);
+  }
+
+  /** For each of the projects that has backups: its newest attempt (of any status, never meta) and when its newest succeeded one started. */
+  async latestByProject(projectIds: number[]): Promise<Map<number, { attempt: BackupRow; lastGoodAt: Date | null }>> {
+    const { rows } = await this.meta.query<Raw & { last_good_at: Date | null }>(
+      `select distinct on (b.project_id) b.*, g.last_good_at
+       from backup b
+       left join (select project_id, max(started_at) as last_good_at from backup
+                  where status = 'succeeded' and project_id = any($1::int[]) group by project_id) g on g.project_id = b.project_id
+       where b.project_id = any($1::int[]) and b.kind <> 'meta'
+       order by b.project_id, b.started_at desc, b.id desc`,
+      [projectIds],
+    );
+    return new Map(rows.map((r) => [r.project_id!, { attempt: toBackup(r), lastGoodAt: r.last_good_at }]));
+  }
+
   async markRunningFailed(reason: string): Promise<number> {
     const r = await this.meta.query(
       "update backup set status = 'failed', error = $1, finished_at = now() where status = 'running'", [reason],
