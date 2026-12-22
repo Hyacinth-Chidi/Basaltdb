@@ -12,7 +12,7 @@ import {
   Table2,
   type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { useProject, useProjects, useVpsStats } from '../../api/queries';
 import { APP_NAME } from '../../brand';
 import { formatPercent, usageRatio } from '../../lib/format';
@@ -50,17 +50,15 @@ function LaterItem({ icon: Icon, label }: { icon: LucideIcon; label: string }) {
 
 /** Settings: a link to the section plus a chevron that opens its pages. Open on every /settings page. */
 function SettingsItem({ forcedOpen }: { forcedOpen: boolean }) {
-  const [open, setOpen] = useState(forcedOpen);
+  const [toggled, setToggled] = useState(false);
   const submenuId = useId();
-  // Arriving on a Settings page (a link, the back button) opens the submenu; leaving it keeps it as the user left it.
-  useEffect(() => {
-    if (forcedOpen) setOpen(true);
-  }, [forcedOpen]);
+  // On a Settings page the submenu can't be closed; elsewhere the chevron toggles it.
+  const open = forcedOpen || toggled;
 
   return (
     <>
-      <div className="flex items-center gap-px">
-        <Link to="/settings" className={`${ACTIVE_ITEM} min-w-0 flex-1`}>
+      <div className="relative">
+        <Link to="/settings" className={`${ITEM} pr-9 hover:text-strong`}>
           <SlidersHorizontal className="size-4" aria-hidden="true" />
           Settings
         </Link>
@@ -68,9 +66,9 @@ function SettingsItem({ forcedOpen }: { forcedOpen: boolean }) {
           type="button"
           aria-label="Settings pages"
           aria-expanded={open}
-          aria-controls={submenuId}
-          onClick={() => setOpen((o) => !o)}
-          className="grid size-[30px] shrink-0 cursor-pointer place-items-center rounded-[7px] text-muted transition-colors duration-150 hover:text-strong focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+          aria-controls={open ? submenuId : undefined}
+          onClick={() => setToggled((o) => !o)}
+          className="absolute top-0 right-0 grid size-[34px] cursor-pointer place-items-center rounded-[7px] text-muted transition-colors duration-150 hover:text-strong focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
         >
           <ChevronDown aria-hidden="true" className={`size-[13px] transition-transform duration-150 ${open ? 'rotate-180' : ''}`} />
         </button>

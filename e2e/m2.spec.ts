@@ -120,7 +120,7 @@ test.describe.serial('M2: projects, access rules and audit', () => {
 
   test('creates a project on the default version and shows the connection', async () => {
     await page.goto('/projects');
-    await page.getByRole('button', { name: 'New project' }).first().click();
+    await page.getByRole('complementary').getByRole('button', { name: 'New project' }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByLabel('Project name').fill(NAME);
     await expect(dialog.getByText(DB)).toBeVisible();

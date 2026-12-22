@@ -8,7 +8,7 @@ import { Button, EmptyState, Input, PageHeader } from '../components/ui';
 import { plural } from '../lib/format';
 import { countServers } from '../lib/servers';
 
-/** Home after login (mockup 02 §2): server strip, search, New project and the projects table. */
+/** Home after login (mockup 02 §2): server strip, search and the projects table. New project is the sidebar's button; the empty state repeats it. */
 export function ProjectsPage() {
   const servers = useServers();
   const projects = useProjects();

@@ -11,7 +11,11 @@ function Breadcrumb() {
       <nav aria-label="Breadcrumb" className="text-muted">
         {crumbs.map((crumb, i) => (
           <span key={crumb.label}>
-            {i > 0 && <span className="px-2">/</span>}
+            {i > 0 && (
+              <span aria-hidden="true" className="px-2">
+                /
+              </span>
+            )}
             {crumb.to !== undefined ? (
               <Link to={crumb.to} className="hover:text-text hover:underline">
                 {crumb.label}
