@@ -1,0 +1,40 @@
+import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import type { StartedNetwork } from 'testcontainers';
+import {
+  spawnTool, toolArgs, toolEnv, type PgTool, type PgTools, type ToolRun, type ToolTarget,
+} from '../../src/backups/pg-tools.js';
+import { PG_IMAGES } from './images.js';
+
+/**
+ * LocalPgTools for tests: the newest client runs in a throwaway container on `network`, where `hostFor(major)` names
+ * the server. It gets the production environment (bar PATH) through `-e NAME`, which docker reads from its own
+ * environment, so no value (the password included) is on any command line. Stdio is piped as in production.
+ */
+export class DockerPgTools implements PgTools {
+  constructor(
+    private readonly network: StartedNetwork,
+    private readonly hostFor: (major: number) => string,
+    private readonly password: string,
+  ) {}
+
+  run(tool: PgTool, target: ToolTarget, args: string[]): ToolRun {
+    const { PATH: _hostPath, ...env } = toolEnv(
+      { host: this.hostFor(target.major), port: 5432 }, 'basalt_admin', this.password, target.database,
+    );
+    const name = `basalt-tool-${randomBytes(6).toString('hex')}`;
+    const run = spawnTool(tool, 'docker', [
+      'run', '--rm', '-i', '--name', name, '--network', this.network.getName(),
+      ...Object.keys(env).flatMap((key) => ['-e', key]),
+      PG_IMAGES[19], tool, ...toolArgs(target, args),
+    ], { ...process.env, ...env });
+    return {
+      ...run,
+      kill: () => {
+        // Ending the docker CLI alone would leave the tool running in its container.
+        execFile('docker', ['kill', name], () => {});
+        run.kill();
+      },
+    };
+  }
+}
