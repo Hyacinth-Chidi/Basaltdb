@@ -7,10 +7,12 @@ import type { RouteDeps } from './app.js';
 import { requireAdmin } from './security.js';
 
 const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/;
+/** A last label of digits only (`999.1.1.1`, `db.123`) is an IPv4-looking name, never a real hostname: it makes broken URLs. */
+const NUMERIC_LAST_LABEL = /(?:^|\.)[0-9]+$/;
 
 const publicHostBody = z.object({
   publicHost: z.string().nullable().transform((v) => (v === null ? null : v.trim().toLowerCase()))
-    .refine((v) => v === null || isIP(v) === 4 || (isIP(v) === 0 && HOSTNAME.test(v)), 'Use a hostname or an IPv4 address. Basalt’s database ports are IPv4-only for now.'),
+    .refine((v) => v === null || isIP(v) === 4 || (isIP(v) === 0 && HOSTNAME.test(v) && !NUMERIC_LAST_LABEL.test(v)), 'Use a hostname or an IPv4 address. Basalt’s database ports are IPv4-only for now.'),
 });
 
 const defaultsBody = z.object({

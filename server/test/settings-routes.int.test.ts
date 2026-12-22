@@ -28,7 +28,7 @@ describe('settings routes', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json<SettingsView>()).toMatchObject({ publicHost: 'db.example.org', publicHostIsDefault: false });
     expect((await get('/api/settings')).json<SettingsView>().publicHost).toBe('db.example.org');
-    for (const ok of ['203.0.113.7', 'localhost', 'a-b.c1']) {
+    for (const ok of ['203.0.113.7', 'localhost', 'a-b.c1', '123.example.org', '1.2.3.example']) {
       expect((await put('/api/settings/public-host', { publicHost: ok })).statusCode, ok).toBe(200);
     }
     const reset = await put('/api/settings/public-host', { publicHost: null });
@@ -36,7 +36,9 @@ describe('settings routes', () => {
   });
 
   it('rejects public hosts that are neither an IPv4 literal nor a hostname', async () => {
-    for (const bad of ['fe80::1%eth0', '2001:db8::1', '::1', '[2001:db8::1]', '', 'has space', 'under_score.org', '-lead.org', 'trail-.org', 'a..b', 'x/y', 'http://db.org', `${'a'.repeat(64)}.org`, `${'a.'.repeat(130)}org`, 'db.org:5432']) {
+    for (const bad of ['fe80::1%eth0', '2001:db8::1', '::1', '[2001:db8::1]', '', 'has space', 'under_score.org', '-lead.org', 'trail-.org', 'a..b', 'x/y', 'http://db.org', `${'a'.repeat(64)}.org`, `${'a.'.repeat(130)}org`, 'db.org:5432',
+      // All-numeric last label: an IPv4-looking name that isn't a valid address, which no DNS name can be.
+      '999.1.1.1', '10.0.0.256', '1.2.3', '1.2.3.4.5', 'db.123', '42']) {
       const res = await put('/api/settings/public-host', { publicHost: bad });
       expect(res.statusCode, JSON.stringify(bad)).toBe(400);
       expect(res.json().error).toBe('invalid_input');
