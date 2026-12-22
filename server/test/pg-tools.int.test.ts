@@ -218,13 +218,15 @@ describe('pg_dump and pg_restore', () => {
     expect(garbage.stderrTail).toContain('input file does not appear to be a valid archive');
     expect(garbage.message).toContain('input file does not appear to be a valid archive');
 
-    // pg_restore echoes a failing statement in full, so a long one runs the stderr past 2 KB: only its end is kept.
+    // pg_restore echoes a failing statement in full after the error, so a long one runs the stderr past 2 KB: the
+    // error line leads, then as much of the end as fits.
     await createProject('noisy');
     await asRole('noisy', `create table t (v text check (v <> 'HEAD_MARK${'x'.repeat(4000)}TAIL_MARK'))`);
     const archive = await dump('noisy');
     await createProject('noisy_copy');
     await restore(archive, 'noisy_copy', 'noisy_copy');
-    const long = await restoreError(archive, 'noisy_copy', 'noisy_copy'); // relation "t" already exists
+    const long = await restoreError(archive, 'noisy_copy', 'noisy_copy');
+    expect(long.stderrTail).toMatch(/^pg_restore: error: [^\n]*relation "t" already exists\n…\n/);
     expect(Buffer.byteLength(long.stderrTail)).toBeLessThanOrEqual(2048);
     expect(long.stderrTail).toContain('TAIL_MARK');
     expect(long.stderrTail).not.toContain('HEAD_MARK');

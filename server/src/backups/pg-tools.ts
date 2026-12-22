@@ -13,10 +13,15 @@ export interface ToolRun {
   kill(): void;
 }
 
-/** Error messages carry at most this much of a tool's stderr: its end, where the error is. */
-const STDERR_TAIL_BYTES = 2048;
+/** Error messages carry at most this much of a tool's stderr (see errorText). */
+const STDERR_BUDGET_BYTES = 2048;
+/** The most of the first error line that errorText puts in front of the end of stderr. */
+const LEAD_BYTES = 512;
+const ERROR_MARK = /error:|ERROR:/;
+const LEAD_SEPARATOR = '\n…\n';
 
 export class ToolError extends Error {
+  /** `stderrTail`: the part of stderr error messages carry, ≤ 2 KB (errorText). */
   constructor(message: string, readonly exitCode: number | null, readonly stderrTail: string) {
     super(message);
     this.name = 'ToolError';
@@ -72,25 +77,101 @@ export function toolArgs(target: ToolTarget, args: readonly string[]): string[] 
   return [...args, '-d', target.database];
 }
 
-/** The last STDERR_TAIL_BYTES of `bytes` as text, starting on a whole character. */
-function tailText(bytes: Buffer): string {
-  const fit = (b: Buffer): Buffer => {
-    let i = Math.max(0, b.length - STDERR_TAIL_BYTES);
-    while (i < b.length && (b[i]! & 0xc0) === 0x80) i++;
-    return b.subarray(i);
-  };
-  // Invalid bytes decode to U+FFFD (3 bytes each), so cut once more after decoding to stay within the limit.
-  return fit(Buffer.from(fit(bytes).toString('utf8'))).toString('utf8').trim();
+const isContinuation = (byte: number): boolean => (byte & 0xc0) === 0x80;
+
+/** Decoded and re-encoded: invalid bytes become U+FFFD (3 bytes each), so cuts are counted in valid UTF-8. */
+const utf8 = (b: Buffer): Buffer => Buffer.from(b.toString('utf8'));
+
+/** The last `max` bytes of `b` as text, starting on a whole character. */
+function lastBytes(b: Buffer, max: number): string {
+  let skip = 0;
+  while (skip < b.length && isContinuation(b[skip]!)) skip++; // a tail can start inside a character
+  const text = utf8(b.subarray(skip));
+  let start = Math.max(0, text.length - max);
+  while (start < text.length && isContinuation(text[start]!)) start++;
+  return text.subarray(start).toString('utf8');
+}
+
+/** The first `max` bytes of `b` as text, ending on a whole character. */
+function firstBytes(b: Buffer, max: number): string {
+  const text = utf8(b);
+  let end = Math.min(text.length, max);
+  while (end > 0 && end < text.length && isContinuation(text[end]!)) end--;
+  return text.subarray(0, end).toString('utf8');
+}
+
+interface StderrSummary { total: number; tail: Buffer; firstError: { at: number; line: Buffer } | null }
+
+/**
+ * The part of a tool's stderr that error messages carry, at most 2 KB: all of it if it fits, otherwise its end. When
+ * the first error line isn't inside that end (pg_restore echoes a failing statement after the error, so a long one
+ * would push the error out), the end is led by that line, cut to 512 bytes, and "…".
+ */
+function errorText(s: StderrSummary): string {
+  if (s.firstError === null || s.firstError.at >= s.total - STDERR_BUDGET_BYTES) {
+    return lastBytes(s.tail, STDERR_BUDGET_BYTES).trim();
+  }
+  const lead = firstBytes(s.firstError.line, LEAD_BYTES).trim();
+  const room = STDERR_BUDGET_BYTES - Buffer.byteLength(lead) - Buffer.byteLength(LEAD_SEPARATOR);
+  return `${lead}${LEAD_SEPARATOR}${lastBytes(s.tail, room).trim()}`;
+}
+
+/**
+ * What errorText needs of a tool's stderr, in bounded memory however much the tool writes: its length, its last 2 KB,
+ * and the offset and first 512 bytes of its first line containing "error:" or "ERROR:".
+ */
+export class StderrCapture {
+  private total = 0;
+  private tail = Buffer.alloc(0);
+  private firstError: StderrSummary['firstError'] = null;
+  // The line being read: its offset, its first LEAD_BYTES, whether a mark was seen in it, and its last 5 characters
+  // (a mark split across two reads is still found).
+  private lineAt = 0;
+  private lineStart = Buffer.alloc(0);
+  private lineMarked = false;
+  private carry = '';
+
+  push(chunk: Buffer): void {
+    if (this.firstError === null) this.scan(chunk);
+    this.total += chunk.length;
+    this.tail = Buffer.concat([this.tail, chunk]);
+    if (this.tail.length > STDERR_BUDGET_BYTES) this.tail = this.tail.subarray(this.tail.length - STDERR_BUDGET_BYTES);
+  }
+
+  text(): string {
+    // A last line without a newline counts too.
+    const firstError = this.firstError ?? (this.lineMarked ? { at: this.lineAt, line: this.lineStart } : null);
+    return errorText({ total: this.total, tail: this.tail, firstError });
+  }
+
+  private scan(chunk: Buffer): void {
+    for (let from = 0; ;) {
+      const nl = chunk.indexOf(0x0a, from);
+      const part = chunk.subarray(from, nl === -1 ? chunk.length : nl);
+      if (this.lineStart.length < LEAD_BYTES) {
+        this.lineStart = Buffer.concat([this.lineStart, part.subarray(0, LEAD_BYTES - this.lineStart.length)]);
+      }
+      const seen = this.carry + part.toString('latin1');
+      this.lineMarked ||= ERROR_MARK.test(seen);
+      this.carry = seen.slice(-5);
+      if (nl === -1) return;
+      if (this.lineMarked) {
+        this.firstError = { at: this.lineAt, line: this.lineStart };
+        return;
+      }
+      this.lineAt = this.total + nl + 1; // `total` doesn't count this chunk yet
+      this.lineStart = Buffer.alloc(0);
+      this.carry = '';
+      from = nl + 1;
+    }
+  }
 }
 
 /** Starts `command` with piped stdio and turns its exit into `done`. The tests' Docker runner shares it. */
 export function spawnTool(tool: PgTool, command: string, args: string[], env: NodeJS.ProcessEnv): ToolRun {
   const child = spawn(command, args, { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-  let stderr = Buffer.alloc(0);
-  child.stderr.on('data', (chunk: Buffer) => {
-    stderr = Buffer.concat([stderr, chunk]);
-    if (stderr.length > STDERR_TAIL_BYTES) stderr = stderr.subarray(stderr.length - STDERR_TAIL_BYTES);
-  });
+  const stderr = new StderrCapture();
+  child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
   // A tool that fails stops reading its input, so writes then fail with EPIPE; `done` reports the actual failure.
   child.stdin.on('error', () => {});
   const done = new Promise<void>((resolve, reject) => {
@@ -101,7 +182,7 @@ export function spawnTool(tool: PgTool, command: string, args: string[], env: No
     });
     child.on('close', (code, signal) => {
       if (code === 0) return resolve();
-      const stderrTail = tailText(stderr);
+      const stderrTail = stderr.text();
       const why = stderrTail !== '' ? stderrTail : signal !== null ? `stopped by ${signal}` : `exit code ${code}`;
       reject(new ToolError(`${tool} failed: ${why}`, code, stderrTail));
     });
