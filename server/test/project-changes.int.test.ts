@@ -7,6 +7,7 @@ import { ZodError } from 'zod';
 import type { ProjectHealth, ServerStatus } from '@basalt/shared';
 import { createPool, ensureMetaDatabase, runMigrations } from '../src/db/meta.js';
 import { HbaManager } from '../src/hba/manager.js';
+import { renderInternetRules } from '../src/hba/render.js';
 import { pgAdmin } from '../src/projects/pg-admin.js';
 import { ProjectRepo } from '../src/projects/repo.js';
 import { ProjectService } from '../src/projects/service.js';
@@ -15,6 +16,7 @@ import { AdminPools } from '../src/servers/admin-pools.js';
 import { ServerRegistry } from '../src/servers/registry.js';
 import { SettingsRepo } from '../src/settings/settings-repo.js';
 import { testConfig } from './helpers/app.js';
+import { fakeHbaPools, MemoryHbaStore } from './helpers/fake-hba.js';
 import { ContainerHbaStore, startManagedPg, type ManagedPg } from './helpers/managed-pg.js';
 import { startPg, type TestPg } from './helpers/pg.js';
 
@@ -308,6 +310,48 @@ describe('project changes (plain Postgres)', () => {
     // The seam itself: every basalt_admin session inside a project database starts on a pinned search_path.
     const { rows } = await w.pools.withDatabase(18, 'plant_dbpath', (c) => c.query('show search_path'));
     expect(rows[0].search_path).toBe('pg_catalog,pg_temp');
+  });
+
+  it.each(['throw', 'false'] as const)('a pg_hba reload that fails (%s) reverts internet access and leaves internet.conf matching the row', async (failure) => {
+    const store = new MemoryHbaStore();
+    const serviceWith = (reloads: Array<'ok' | 'false' | 'throw'>) => new ProjectService({
+      repo: w.repo, settings: new SettingsRepo(w.meta), pools: w.pools, meta: w.meta, registry: w.registry, config: w.config, logger,
+      hba: new HbaManager({ store, pools: fakeHbaPools(reloads).pools, listInternetProjects: (m) => w.repo.internetProjects(m), logger }),
+    });
+    const fileMatchesDb = async () => expect(store.files.get(18)).toBe(renderInternetRules(await w.repo.internetProjects(18)));
+
+    // Turning on fails at the reload: the row goes back to off and the rule leaves the file.
+    await serviceWith(['ok']).create(req(`hba-on-${failure}`), ctx);
+    await expect(serviceWith([failure, 'ok']).update(`hba-on-${failure}`, { internetAccess: true }, ctx)).rejects.toBeInstanceOf(Error);
+    expect((await w.repo.getReady(`hba-on-${failure}`))!.internetAccess).toBe(false);
+    await fileMatchesDb();
+    expect(store.files.get(18)).not.toContain(`hba_on_${failure}`);
+
+    // Turning off fails at the reload: the row goes back to on and the rule stays.
+    await serviceWith(['ok']).create(req(`hba-off-${failure}`, true), ctx);
+    await expect(serviceWith([failure, 'ok']).update(`hba-off-${failure}`, { internetAccess: false }, ctx)).rejects.toBeInstanceOf(Error);
+    expect((await w.repo.getReady(`hba-off-${failure}`))!.internetAccess).toBe(true);
+    await fileMatchesDb();
+    expect(store.files.get(18)).toContain(`"hba_off_${failure}"`);
+  });
+
+  it('when the old internet.conf cannot be put back either, the re-sync after the revert puts the file right', async () => {
+    const store = new MemoryHbaStore((n) => n === 2); // the restore is the second write
+    const errors: string[] = [];
+    const svc = new ProjectService({
+      repo: w.repo, settings: new SettingsRepo(w.meta), pools: w.pools, meta: w.meta, registry: w.registry, config: w.config,
+      logger: { ...logger, error: (m) => errors.push(m) },
+      hba: new HbaManager({
+        store, pools: fakeHbaPools(['throw', 'ok']).pools, listInternetProjects: (m) => w.repo.internetProjects(m),
+        logger: { ...logger, error: (m) => errors.push(m) },
+      }),
+    });
+    await svc.create(req('hba-stuck'), ctx);
+    await expect(svc.update('hba-stuck', { internetAccess: true }, ctx)).rejects.toThrow('connection lost');
+    expect((await w.repo.getReady('hba-stuck'))!.internetAccess).toBe(false);
+    expect(store.files.get(18)).toBe(renderInternetRules(await w.repo.internetProjects(18)));
+    expect(store.files.get(18)).not.toContain('hba_stuck');
+    expect(errors).toHaveLength(1);
   });
 
   it('pg-admin helpers refuse bad identifiers and verifiers', async () => {

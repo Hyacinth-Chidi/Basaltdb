@@ -257,6 +257,10 @@ export class ProjectService {
         await repo.update(project.id, { internetAccess: project.internetAccess }).catch((re: unknown) => {
           this.logger.error(`Could not revert internet access of “${name}” after a failed pg_hba sync: ${reason(re)}`);
         });
+        // The failed sync may have left (or loaded) other rules than the row now says: render the file from the row again.
+        await hba.sync(project.majorVersion).catch((se: unknown) => {
+          this.logger.error(`Could not refresh pg_hba after reverting internet access of “${name}”: ${reason(se)}`);
+        });
         if (otherFields.length > 0) await auditUpdated();
         throw e;
       }
