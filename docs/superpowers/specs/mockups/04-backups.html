@@ -1,0 +1,496 @@
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7.5" ry="3"/><path d="M4.5 5.5v6.5c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3V5.5"/><path d="M4.5 12v6.5c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3V12"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><polyline points="7 10 12 15 17 10"/></symbol>
+    <symbol id="i-chevr" viewBox="0 0 24 24"><polyline points="10 7 15 12 10 17"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></symbol>
+    <symbol id="i-term" viewBox="0 0 24 24"><polyline points="5 16 10 11 5 6"/><line x1="12.5" y1="18" x2="19" y2="18"/></symbol>
+    <symbol id="i-table" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><line x1="3.5" y1="9.5" x2="20.5" y2="9.5"/><line x1="9.5" y1="9.5" x2="9.5" y2="19.5"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1.2"/><path d="M5 9v9.5a1.5 1.5 0 0 0 1.5 1.5h11a1.5 1.5 0 0 0 1.5-1.5V9"/><line x1="10" y1="13" x2="14" y2="13"/></symbol>
+    <symbol id="i-pulse" viewBox="0 0 24 24"><polyline points="21 12 17 12 14.5 19 9.5 5 7 12 3 12"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><line x1="5" y1="20" x2="5" y2="14"/><line x1="5" y1="10" x2="5" y2="4"/><line x1="12" y1="20" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="4"/><line x1="19" y1="20" x2="19" y2="16"/><line x1="19" y1="12" x2="19" y2="4"/><line x1="2.5" y1="14" x2="7.5" y2="14"/><line x1="9.5" y1="8" x2="14.5" y2="8"/><line x1="16.5" y1="16" x2="21.5" y2="16"/></symbol>
+    <symbol id="i-stack" viewBox="0 0 24 24"><polygon points="12 3 21 8 12 13 3 8 12 3"/><polyline points="3 12.5 12 17.5 21 12.5"/><polyline points="3 16.5 12 21.5 21 16.5"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="1.8"/><rect x="3" y="13" width="18" height="7" rx="1.8"/><line x1="7" y1="7.5" x2="7.01" y2="7.5"/><line x1="7" y1="16.5" x2="7.01" y2="16.5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="20.5" y1="20.5" x2="16" y2="16"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><polyline points="5 12.5 10 17.5 19 7.5"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><polygon points="7 4.5 19 12 7 19.5 7 4.5"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z"/><rect x="8" y="13" width="8" height="7"/><line x1="8" y1="4" x2="8" y2="8"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3.5 2.5 20h19z"/><line x1="12" y1="10" x2="12" y2="14"/><line x1="12" y1="17" x2="12.01" y2="17"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11"/><polyline points="7 10.5 12 15.5 17 10.5"/><line x1="5" y1="20" x2="19" y2="20"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></symbol>
+  </defs>
+</svg>
+
+<style>
+  .wrap { max-width: 1320px; margin: 0 auto; }
+  .wrap .lead { color: var(--text-secondary); font-size: .9rem; margin: -0.75rem 0 1.75rem; }
+  .sec-title { display: flex; align-items: baseline; gap: 10px; margin: 2.2rem 0 .35rem; }
+  .sec-title .n { font-size: .8rem; font-weight: 700; color: var(--accent); }
+  .sec-title h3 { margin: 0; }
+  .sec-note { color: var(--text-secondary); font-size: .88rem; margin: 0 0 1rem; max-width: 980px; }
+  .scroll { overflow-x: auto; padding-bottom: 6px; }
+
+  /* ---------- Midnight tokens ---------- */
+  .mid {
+    --mono: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+    --d-bg:#0b0c10; --d-top:#0b0c10; --d-panel:#121419; --d-border:#23272f; --d-border-soft:#1b1e25;
+    --d-text:#d9dde5; --d-strong:#f3f5f8; --d-muted:#8a93a5; --d-faint:#5d6676;
+    --d-accent:#34d399; --d-on-accent:#03140c; --d-link:#4ade80;
+    --d-sb:#0e1014; --d-sb-border:#1f232b; --d-sb-text:#b8bfcc; --d-sb-strong:#eef1f5; --d-sb-muted:#6c7586; --d-sb-raise:#14171d;
+    --d-sb-active-bg:rgba(52,211,153,.10); --d-sb-active-fg:#4ade80;
+    --d-ok:#34d399; --d-ok-ring:rgba(52,211,153,.18); --d-ok-bg:rgba(52,211,153,.12); --d-ok-fg:#4ade80;
+    --d-input:#0f1116; --d-input-border:#2a2f39; --d-seg:#0e1014; --d-seg-on:#1d2129;
+    --d-code-bg:#08090c; --d-code-fg:#cfd5df; --d-code-key:#7ee2b8; --d-code-muted:#5d6676;
+    --d-track:#1d2129; --d-danger:#f87171; --d-danger-bg:rgba(248,113,113,.10); --d-danger-strong:#ef4444;
+    --d-warn:#fbbf24; --d-warn-bg:rgba(251,191,36,.10);
+    color: var(--d-text); font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif; font-size: 13px; line-height: 1.45; text-align: left;
+  }
+  .mid * { box-sizing: border-box; }
+  .mid .mono { font-family: var(--mono); font-size: .95em; }
+  .mid .ic { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+  .mid .btn { display: inline-flex; align-items: center; gap: 6px; border-radius: 8px; padding: 7px 12px; font-weight: 550; font-size: 12.5px; border: 1px solid transparent; white-space: nowrap; }
+  .mid .btn.pri { background: var(--d-accent); color: var(--d-on-accent); }
+  .mid .btn.sec { background: var(--d-panel); border-color: var(--d-border); color: var(--d-text); }
+  .mid .btn.ghost { background: transparent; border-color: var(--d-input-border); color: var(--d-text); }
+  .mid .btn.danger { background: var(--d-danger-strong); color: #fff; opacity: .55; }
+  .mid .btn.sm { padding: 5px 10px; font-size: 12px; }
+  .mid .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--d-ok); box-shadow: 0 0 0 3px var(--d-ok-ring); flex-shrink: 0; display: inline-block; }
+  .mid .dot.off { background: #4b5363; box-shadow: none; }
+  .mid .panel { background: var(--d-panel); border: 1px solid var(--d-border); border-radius: 10px; }
+  .mid .badge { display: inline-flex; align-items: center; gap: 5px; padding: 1px 7px; border-radius: 6px; font-size: 11px; font-weight: 550; border: 1px solid var(--d-border); color: var(--d-muted); white-space: nowrap; }
+  .mid .badge.new { color: var(--d-ok-fg); background: var(--d-ok-bg); border-color: transparent; }
+  .mid .badge.ext { color: var(--d-warn); background: var(--d-warn-bg); border-color: transparent; }
+  .mid kbd { font: 10.5px/1 var(--mono); padding: 3px 5px; border: 1px solid var(--d-border); border-radius: 4px; color: var(--d-muted); }
+  .mid .seg { display: inline-flex; padding: 3px; border-radius: 8px; background: var(--d-seg); border: 1px solid var(--d-border); font-size: 12px; }
+  .mid .seg span { padding: 4px 10px; border-radius: 6px; color: var(--d-muted); }
+  .mid .seg span.on { background: var(--d-seg-on); color: var(--d-text); font-weight: 550; box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+  .mid .sw { width: 30px; height: 17px; border-radius: 999px; background: var(--d-accent); position: relative; display: inline-block; flex-shrink: 0; }
+  .mid .sw::after { content: ""; position: absolute; top: 2.5px; right: 2.5px; width: 12px; height: 12px; border-radius: 50%; background: #fff; }
+  .mid .sw.off { background: #2a2f39; }
+  .mid .sw.off::after { right: auto; left: 2.5px; background: #8a93a5; }
+
+  /* ---------- 1. create-project modals ---------- */
+  .backdrop { background: radial-gradient(1200px 400px at 50% 0%, #11151b 0%, #07080a 70%); border: 1px solid #1a1d23; border-radius: 14px; padding: 28px; display: grid; grid-template-columns: 1fr 1fr; gap: 28px; min-width: 980px; }
+  .step-label { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--d-muted); margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
+  .step-label b { width: 18px; height: 18px; border-radius: 50%; background: var(--d-ok-bg); color: var(--d-ok-fg); display: grid; place-items: center; font-size: 10.5px; }
+  .modal { background: #111318; border: 1px solid #262a33; border-radius: 14px; box-shadow: 0 24px 60px rgba(0,0,0,.55); overflow: hidden; }
+  .modal .m-h { padding: 18px 20px 6px; display: flex; align-items: flex-start; justify-content: space-between; }
+  .modal .m-h h4 { margin: 0; font-size: 16px; font-weight: 650; color: var(--d-strong); }
+  .modal .m-h p { margin: 3px 0 0; color: var(--d-muted); font-size: 12.5px; }
+  .modal .m-h .close { color: var(--d-faint); }
+  .modal .m-b { padding: 12px 20px 4px; display: flex; flex-direction: column; gap: 14px; }
+  .modal .m-f { padding: 14px 20px; margin-top: 12px; border-top: 1px solid var(--d-border); display: flex; justify-content: flex-end; gap: 8px; background: #0f1115; }
+  .field label { display: block; font-size: 12px; font-weight: 550; color: var(--d-text); margin-bottom: 6px; }
+  .input { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 8px; background: var(--d-input); border: 1px solid var(--d-input-border); color: var(--d-strong); }
+  .input.focus { border-color: var(--d-accent); box-shadow: 0 0 0 3px rgba(52,211,153,.15); }
+  .input .caret { width: 1.5px; height: 15px; background: var(--d-accent); margin-left: -6px; }
+  .input .chev { margin-left: auto; color: var(--d-muted); width: 14px; height: 14px; }
+  .hint { font-size: 11.5px; color: var(--d-muted); margin-top: 6px; }
+  .hint .mono { color: var(--d-code-key); }
+  .opt-row { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; border: 1px solid var(--d-border); border-radius: 9px; background: #0f1115; }
+  .opt-row .t { font-weight: 550; color: var(--d-strong); font-size: 12.5px; }
+  .opt-row .d { color: var(--d-muted); font-size: 11.5px; }
+  .opt-row .sw { margin-top: 2px; margin-left: auto; }
+  .ready-ic { width: 34px; height: 34px; border-radius: 10px; background: var(--d-ok-bg); color: var(--d-ok-fg); display: grid; place-items: center; margin-bottom: 10px; }
+  .ready-ic .ic { width: 19px; height: 19px; stroke-width: 2.4; }
+  .codebox { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; border-radius: 8px; background: var(--d-code-bg); border: 1px solid var(--d-border); }
+  .codebox code { font-family: var(--mono); font-size: 12px; color: var(--d-code-fg); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .codebox .ck { color: var(--d-code-key); } .codebox .cm { color: var(--d-code-muted); }
+  .snip-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--d-border); margin-bottom: 8px; }
+  .snip-tabs span { padding: 6px 10px; font-size: 12px; color: var(--d-muted); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .snip-tabs span.on { color: var(--d-strong); border-color: var(--d-accent); font-weight: 550; }
+  .snip { font-family: var(--mono); font-size: 11.8px; background: var(--d-code-bg); border: 1px solid var(--d-border); border-radius: 8px; padding: 10px 12px; color: var(--d-code-fg); white-space: pre; overflow: hidden; }
+  .snip .k { color: #a78bfa; } .snip .s { color: #fbbf24; }
+
+  /* ---------- 2. projects page (no sidebar) ---------- */
+  .page { background: var(--d-bg); border: 1px solid var(--d-border); border-radius: 12px; overflow: hidden; min-width: 980px; box-shadow: 0 12px 32px rgba(0,0,0,.2); }
+  .topnav { height: 54px; display: flex; align-items: center; gap: 26px; padding: 0 22px; border-bottom: 1px solid var(--d-border); background: #0d0f13; }
+  .brand { display: flex; align-items: center; gap: 9px; font-weight: 650; font-size: 14px; color: var(--d-strong); }
+  .mark { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; background: linear-gradient(135deg,#34d399,#059669); color: #03140c; }
+  .mark .ic { width: 15px; height: 15px; stroke-width: 2; }
+  .topnav nav { display: flex; gap: 4px; height: 100%; }
+  .topnav nav a { display: flex; align-items: center; padding: 0 12px; color: var(--d-muted); border-bottom: 2px solid transparent; font-weight: 500; }
+  .topnav nav a.on { color: var(--d-strong); border-color: var(--d-accent); }
+  .topnav .r { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+  .search { display: flex; align-items: center; gap: 8px; width: 240px; padding: 6px 10px; border: 1px solid var(--d-border); border-radius: 8px; color: var(--d-muted); background: var(--d-input); }
+  .search kbd { margin-left: auto; }
+  .avatar { width: 26px; height: 26px; border-radius: 50%; background: #10b981; color: #fff; display: grid; place-items: center; font-size: 10px; font-weight: 700; }
+  .pbody { padding: 22px 24px 24px; display: flex; flex-direction: column; gap: 16px; }
+  .phead { display: flex; align-items: flex-end; justify-content: space-between; }
+  .phead h1 { margin: 0 0 3px; font-size: 21px; font-weight: 650; color: var(--d-strong); }
+  .phead .meta { color: var(--d-muted); font-size: 12.5px; }
+  .srv { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .srv .panel { padding: 12px 14px; }
+  .srv .k { color: var(--d-muted); font-size: 12px; margin-bottom: 3px; display: flex; justify-content: space-between; }
+  .srv .v { font-size: 18px; font-weight: 650; color: var(--d-strong); }
+  .srv .v small { font-size: 12px; font-weight: 500; color: var(--d-muted); }
+  .bar { height: 5px; border-radius: 999px; background: var(--d-track); margin-top: 9px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--d-accent); border-radius: 999px; }
+  .ptable { width: 100%; border-collapse: collapse; }
+  .ptable th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--d-faint); font-weight: 600; padding: 10px 16px; border-bottom: 1px solid var(--d-border); }
+  .ptable td { padding: 11px 16px; border-bottom: 1px solid var(--d-border-soft); color: var(--d-text); white-space: nowrap; }
+  .ptable tr:last-child td { border-bottom: none; }
+  .ptable .pn { display: flex; align-items: center; gap: 10px; font-weight: 600; color: var(--d-strong); }
+  .ptable .num { font-variant-numeric: tabular-nums; color: var(--d-muted); }
+  .ptable .okt { color: var(--d-ok-fg); }
+  .ptable .go { color: var(--d-faint); text-align: right; }
+  .ptable tr.hl td { background: rgba(52,211,153,.04); }
+
+  /* ---------- 3. SQL editor ---------- */
+  .dash { display: grid; grid-template-columns: 200px 1fr; height: 640px; min-width: 1020px; border-radius: 12px; overflow: hidden; border: 1px solid var(--d-border); background: var(--d-bg); box-shadow: 0 12px 32px rgba(0,0,0,.2); }
+  .sb { background: var(--d-sb); border-right: 1px solid var(--d-sb-border); display: flex; flex-direction: column; padding: 14px 10px; color: var(--d-sb-text); }
+  .sb .brand { padding: 4px 8px 14px; }
+  .sb .switch { display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin: 0 0 12px; border: 1px solid var(--d-sb-border); border-radius: 8px; background: var(--d-sb-raise); color: var(--d-sb-strong); font-weight: 550; }
+  .sb .switch .chev { margin-left: auto; width: 14px; height: 14px; color: var(--d-sb-muted); }
+  .sb .navlabel { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--d-sb-muted); padding: 6px 10px; }
+  .sb nav a { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 7px; color: var(--d-sb-text); margin-bottom: 1px; }
+  .sb nav a.on { background: var(--d-sb-active-bg); color: var(--d-sb-active-fg); font-weight: 550; }
+  .mn { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+  .tb { height: 50px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 18px; border-bottom: 1px solid var(--d-border); }
+  .crumb { color: var(--d-muted); }
+  .crumb b { color: var(--d-text); font-weight: 600; }
+  .sqlgrid { flex: 1; display: grid; grid-template-columns: 228px 1fr; min-height: 0; }
+  .schema { border-right: 1px solid var(--d-border); background: #0d0f13; padding: 12px 10px; display: flex; flex-direction: column; gap: 4px; overflow: hidden; }
+  .schema .search { width: auto; margin-bottom: 8px; padding: 5px 9px; font-size: 12px; }
+  .schema .grp { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--d-faint); padding: 8px 6px 4px; display: flex; justify-content: space-between; }
+  .schema .tbl { display: flex; align-items: center; gap: 6px; padding: 5px 6px; border-radius: 6px; color: var(--d-text); font-family: var(--mono); font-size: 12px; }
+  .schema .tbl .ic { width: 13px; height: 13px; color: var(--d-faint); }
+  .schema .tbl .rc { margin-left: auto; font-family: "Inter","Segoe UI",sans-serif; font-size: 11px; color: var(--d-faint); }
+  .schema .tbl.open { background: #14171d; }
+  .schema .col { display: flex; justify-content: space-between; padding: 3px 6px 3px 26px; font-family: var(--mono); font-size: 11.5px; color: var(--d-muted); }
+  .schema .col i { font-style: normal; color: var(--d-faint); }
+  .schema .col .pk { color: var(--d-warn); }
+  .schema .saved { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 6px; color: var(--d-text); font-size: 12px; }
+  .schema .saved .ic { width: 13px; height: 13px; color: var(--d-faint); }
+  .edcol { display: flex; flex-direction: column; min-width: 0; }
+  .etabs { display: flex; align-items: stretch; height: 38px; border-bottom: 1px solid var(--d-border); background: #0d0f13; }
+  .etabs > span { display: flex; align-items: center; gap: 8px; padding: 0 14px; color: var(--d-muted); border-right: 1px solid var(--d-border); font-size: 12.5px; }
+  .etabs > span.on { background: var(--d-bg); color: var(--d-strong); box-shadow: inset 0 2px 0 var(--d-accent); }
+  .etabs .x { width: 12px; height: 12px; color: var(--d-faint); }
+  .etabs .mod { width: 7px; height: 7px; border-radius: 50%; background: var(--d-muted); }
+  .etabs .add { border-right: none; color: var(--d-faint); }
+  .etool { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--d-border); }
+  .etool .sp { flex: 1; }
+  .etool .db { display: flex; align-items: center; gap: 7px; padding: 5px 10px; border: 1px solid var(--d-border); border-radius: 7px; font-size: 12px; }
+  .etool .db .chev { width: 13px; height: 13px; color: var(--d-muted); }
+  .editor { display: grid; grid-template-columns: 40px 1fr; font-family: var(--mono); font-size: 12.8px; line-height: 21px; padding: 10px 0; border-bottom: 1px solid var(--d-border); }
+  .editor .ln { text-align: right; padding-right: 12px; color: #3f4654; user-select: none; white-space: pre; }
+  .editor pre { margin: 0; font: inherit; color: var(--d-text); white-space: pre; }
+  .editor .kw { color: #a78bfa; } .editor .fn { color: #60a5fa; } .editor .st { color: #fbbf24; } .editor .nu { color: #f472b6; } .editor .cmt { color: #5d6676; font-style: italic; }
+  .editor .cur { display: inline-block; width: 1.5px; height: 16px; background: var(--d-accent); vertical-align: -3px; }
+  .rhead { display: flex; align-items: center; gap: 12px; padding: 9px 14px; border-bottom: 1px solid var(--d-border); }
+  .rhead .t { font-weight: 600; color: var(--d-strong); }
+  .rhead .m { color: var(--d-muted); font-size: 12px; display: flex; align-items: center; gap: 6px; }
+  .rhead .sp { flex: 1; }
+  .rgrid { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 12px; }
+  .rgrid th { text-align: left; font-family: "Inter","Segoe UI",sans-serif; font-size: 11.5px; font-weight: 600; color: var(--d-muted); background: #0d0f13; padding: 7px 14px; border-bottom: 1px solid var(--d-border); border-right: 1px solid var(--d-border-soft); }
+  .rgrid th small { color: var(--d-faint); font-weight: 500; margin-left: 6px; font-family: var(--mono); }
+  .rgrid td { padding: 6px 14px; border-bottom: 1px solid var(--d-border-soft); border-right: 1px solid var(--d-border-soft); color: var(--d-text); }
+  .rgrid td.r { text-align: right; font-variant-numeric: tabular-nums; }
+  .rgrid .rn { color: var(--d-faint); width: 36px; text-align: right; }
+
+  /* ---------- 4. guard ---------- */
+  .guard-wrap { display: grid; grid-template-columns: 520px 1fr; gap: 28px; align-items: start; }
+  .guard .m-h { gap: 14px; justify-content: flex-start; }
+  .warn-ic { width: 36px; height: 36px; border-radius: 10px; background: var(--d-danger-bg); color: var(--d-danger); display: grid; place-items: center; flex-shrink: 0; }
+  .warn-ic .ic { width: 19px; height: 19px; stroke-width: 2.2; }
+  .impact { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .impact .panel { padding: 10px 12px; background: #0f1115; }
+  .impact .k { font-size: 11.5px; color: var(--d-muted); }
+  .impact .v { font-size: 15px; font-weight: 650; color: var(--d-strong); }
+  .impact .v.bad { color: var(--d-danger); }
+  .rules { color: var(--text-secondary); font-size: .9rem; }
+  .rules h4 { color: var(--text-primary); font-size: .95rem; margin: 0 0 .5rem; }
+  .rules ul { margin: 0 0 1rem 1.1rem; }
+  .rules li { margin-bottom: .3rem; }
+  .rules code { font-family: "Cascadia Code", Consolas, monospace; font-size: .85em; padding: 1px 5px; border-radius: 4px; background: var(--bg-tertiary); color: var(--text-primary); }
+</style>
+<style>
+  .mid .btn.danger.on { opacity: 1; }
+  .mid .btn.dis { opacity: .45; }
+  .mid .okc { color: var(--d-ok-fg); font-weight: 700; }
+  .mid .badc { color: var(--d-danger); font-weight: 700; }
+  .mid .runc { color: var(--d-warn); }
+  .mid .kind { display:inline-flex; padding:1px 7px; border-radius:6px; font-size:11px; font-weight:550; border:1px solid var(--d-border); color: var(--d-muted); }
+  .mid .kind.man { color:#93c5fd; border-color: rgba(147,197,253,.25); }
+  .mid .kind.pre { color: var(--d-warn); border-color: rgba(251,191,36,.25); }
+  .mid .kind.del { color: var(--d-danger); border-color: rgba(248,113,113,.25); }
+  .mid .lnk { color: var(--d-link); font-weight: 550; }
+  .mid .lnk.mut { color: var(--d-muted); font-weight: 500; }
+  .acts { display:flex; gap:14px; justify-content:flex-end; }
+  .bk-strip { display:grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .bk-strip .panel { padding: 12px 14px; }
+  .bk-strip .k { color: var(--d-muted); font-size: 12px; margin-bottom: 3px; }
+  .bk-strip .v { font-size: 17px; font-weight: 650; color: var(--d-strong); }
+  .bk-strip .v small { font-size: 12px; font-weight: 500; color: var(--d-muted); }
+  .bk-strip .s { font-size: 11.5px; color: var(--d-muted); margin-top: 5px; }
+  .bk-strip .s.ok { color: var(--d-ok-fg); }
+  .errline { font-size: 11.5px; color: var(--d-danger); margin-top: 2px; white-space: normal; }
+  .subline { font-size: 11.5px; color: var(--d-muted); margin-top: 2px; }
+  .spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid rgba(251,191,36,.25); border-top-color: var(--d-warn); display:inline-block; vertical-align:-1px; margin-right:6px; }
+  .pmain { padding: 18px 22px 22px; display:flex; flex-direction:column; gap:14px; overflow:hidden; }
+  .pmain .phead h1 { font-size: 19px; }
+  .dash.tall { height: auto; min-height: 560px; }
+  .modals { display:grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items:start; }
+  .choice { display:flex; gap:12px; padding:12px 14px; border:1px solid var(--d-border); border-radius:10px; background:#0f1115; }
+  .choice.on { border-color: var(--d-accent); box-shadow: 0 0 0 3px rgba(52,211,153,.12); }
+  .radio { width:16px; height:16px; border-radius:50%; border:2px solid var(--d-input-border); flex-shrink:0; margin-top:2px; }
+  .choice.on .radio { border-color: var(--d-accent); box-shadow: inset 0 0 0 3px #111318; background: var(--d-accent); }
+  .choice .t { font-weight:600; color:var(--d-strong); font-size:13px; display:flex; gap:8px; align-items:center; }
+  .choice .d { color:var(--d-muted); font-size:12px; margin-top:3px; }
+  .warnbox { border:1px solid rgba(251,191,36,.28); background: var(--d-warn-bg); border-radius:9px; padding:10px 12px; color:#f5d68a; font-size:12px; }
+  .dangerbox { border:1px solid rgba(248,113,113,.3); background: var(--d-danger-bg); border-radius:9px; padding:10px 12px; color:#fca5a5; font-size:12px; }
+  .okbox { border:1px solid rgba(52,211,153,.28); background: var(--d-ok-bg); border-radius:9px; padding:10px 12px; color:#a7f3d0; font-size:12px; }
+  .steps { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px; }
+  .steps li { display:flex; gap:10px; align-items:flex-start; font-size:12.5px; color:var(--d-text); }
+  .steps .n { width:18px; height:18px; border-radius:50%; display:grid; place-items:center; font-size:10.5px; font-weight:700; background:#1d2129; color:var(--d-muted); flex-shrink:0; }
+  .steps .n.ok { background: var(--d-ok-bg); color: var(--d-ok-fg); }
+  .steps .n.run { background: var(--d-warn-bg); color: var(--d-warn); }
+  .steps .sub { color: var(--d-muted); font-size: 11.5px; }
+  .gl { display:grid; grid-template-columns: 380px 1fr; gap: 16px; align-items:start; }
+  .card { padding: 14px 16px; display:flex; flex-direction:column; gap:12px; }
+  .card h3 { margin:0; font-size:14px; font-weight:650; color:var(--d-strong); display:flex; justify-content:space-between; align-items:center; }
+  .card .desc { color:var(--d-muted); font-size:12px; margin-top:-6px; }
+  .two { display:grid; grid-template-columns: 1fr 1fr; gap:10px; }
+  .input.sm { padding: 7px 10px; font-size: 12.5px; }
+  .input .ph { color: var(--d-faint); }
+  .filters { display:flex; gap:8px; align-items:center; padding: 10px 16px; border-bottom:1px solid var(--d-border); }
+  .filters .sp { flex:1; }
+  .summary { display:grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .summary .panel { padding: 12px 14px; }
+  .summary .k { color: var(--d-muted); font-size: 12px; }
+  .summary .v { font-size: 17px; font-weight: 650; color: var(--d-strong); margin-top:2px; }
+  .summary .v.ok { color: var(--d-ok-fg); }
+  .summary .s { font-size: 11.5px; color: var(--d-muted); margin-top: 4px; }
+  .ptable td.wrapcell { white-space: normal; }
+  .chk { width:15px; height:15px; border-radius:4px; border:1.5px solid var(--d-input-border); display:inline-block; flex-shrink:0; margin-top:1px; }
+  .chk.on { background: var(--d-danger-strong); border-color: var(--d-danger-strong); }
+  .chkrow { display:flex; gap:10px; align-items:flex-start; font-size:12.5px; }
+  .delgrid { display:grid; grid-template-columns: repeat(3, 1fr); gap: 20px; align-items:start; }
+  .delgrid .cap { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--text-secondary); margin-bottom: 8px; }
+</style>
+
+<div class="wrap">
+  <h2>Backups, in Midnight</h2>
+  <p class="lead">New screens for milestone 3. The Overview's "Last backup" card and Backups panel, and the Projects page's "Last backup" column and "Last night's backups" card, stay as you already approved them in mockups 01 and 02.</p>
+
+  <!-- =============== 1. PROJECT BACKUPS =============== -->
+  <div class="sec-title"><span class="n">1</span><h3>A project's Backups page</h3></div>
+  <p class="sec-note">Every backup of this project, newest first, with what kind it was, how big, how long it took and whether it worked. <b>Back up now</b> runs one immediately. A failed nightly backup shows why, and is retried once 30 minutes later.</p>
+  <div class="scroll">
+    <div class="mid dash tall">
+      <aside class="sb">
+        <div class="brand"><span class="mark"><svg class="ic"><use href="#i-db"/></svg></span>Basalt</div>
+        <div class="switch"><span class="dot"></span>shop-api<svg class="ic chev"><use href="#i-chev"/></svg></div>
+        <div class="navlabel">Project</div>
+        <nav>
+          <a><svg class="ic"><use href="#i-grid"/></svg>Overview</a>
+          <a><svg class="ic"><use href="#i-term"/></svg>SQL Editor</a>
+          <a><svg class="ic"><use href="#i-table"/></svg>Tables</a>
+          <a class="on"><svg class="ic"><use href="#i-box"/></svg>Backups</a>
+          <a><svg class="ic"><use href="#i-pulse"/></svg>Monitoring</a>
+          <a><svg class="ic"><use href="#i-sliders"/></svg>Settings</a>
+        </nav>
+        <div class="navlabel" style="margin-top:10px">Server</div>
+        <nav>
+          <a><svg class="ic"><use href="#i-stack"/></svg>All projects</a>
+          <a><svg class="ic"><use href="#i-server"/></svg>Server health</a>
+        </nav>
+      </aside>
+      <section class="mn">
+        <div class="tb"><div class="crumb">Projects / <b>shop-api</b> / Backups</div><span class="avatar">ME</span></div>
+        <div class="pmain">
+          <div class="phead">
+            <div><h1>Backups</h1><div class="meta">Saved off the VPS to <span class="mono">r2 · basalt-backups</span></div></div>
+            <span class="btn pri"><svg class="ic"><use href="#i-save"/></svg>Back up now</span>
+          </div>
+          <div class="bk-strip">
+            <div class="panel"><div class="k">Last backup</div><div class="v">Today <small>03:00</small></div><div class="s ok">✓ 141 MB, checked</div></div>
+            <div class="panel"><div class="k">Next backup</div><div class="v">Tonight <small>03:00</small></div><div class="s">Europe/Berlin, the VPS's time</div></div>
+            <div class="panel"><div class="k">Kept for</div><div class="v">14 <small>days</small></div><div class="s">The newest 3 are always kept</div></div>
+            <div class="panel"><div class="k">Backups stored</div><div class="v">16 <small>· 2.2 GB</small></div><div class="s">Change retention in Settings</div></div>
+          </div>
+          <div class="panel" style="overflow:hidden">
+            <table class="ptable">
+              <tr><th>When</th><th>Kind</th><th>Size</th><th>Took</th><th>Status</th><th></th></tr>
+              <tr><td>Today, 10:14</td><td><span class="kind man">Manual</span></td><td class="num">—</td><td class="num">0:18 so far</td><td class="runc"><span class="spin"></span>Backing up…</td><td></td></tr>
+              <tr><td>Today, 03:00</td><td><span class="kind">Nightly</span></td><td class="num">141 MB</td><td class="num">0:42</td><td class="okt">✓ Done</td><td><div class="acts"><span class="lnk mut"><svg class="ic" style="width:13px;height:13px;vertical-align:-2px"><use href="#i-download"/></svg> Download</span><span class="lnk">Restore…</span></div></td></tr>
+              <tr><td>Yesterday, 03:30</td><td><span class="kind">Nightly</span></td><td class="num">140 MB</td><td class="num">0:41</td><td class="okt">✓ Done <span class="subline" style="display:inline;margin-left:6px">retry</span></td><td><div class="acts"><span class="lnk mut">Download</span><span class="lnk">Restore…</span></div></td></tr>
+              <tr><td>Yesterday, 03:00</td><td><span class="kind">Nightly</span></td><td class="num">—</td><td class="num">0:05</td><td class="wrapcell"><span class="badc">✕ Failed</span><div class="errline">Couldn't upload: the storage said "Access denied" (403). Retried at 03:30.</div></td><td></td></tr>
+              <tr><td>Dec 19, 16:42</td><td><span class="kind pre">Before restore</span></td><td class="num">139 MB</td><td class="num">0:40</td><td class="okt">✓ Done</td><td><div class="acts"><span class="lnk mut">Download</span><span class="lnk">Restore…</span></div></td></tr>
+              <tr><td>Dec 19, 03:00</td><td><span class="kind">Nightly</span></td><td class="num">139 MB</td><td class="num">0:40</td><td class="okt">✓ Done</td><td><div class="acts"><span class="lnk mut">Download</span><span class="lnk">Restore…</span></div></td></tr>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- =============== 2. RESTORE =============== -->
+  <div class="sec-title"><span class="n">2</span><h3>Restore a backup</h3></div>
+  <p class="sec-note">Two ways. <b>Into a new database</b> is the default and can't hurt anything: it becomes its own project next to the original, so you can look inside and copy data back. <b>Replace the current database</b> backs up what's there first, loads the backup into a fresh copy, and only swaps it in once the load has fully worked. Your apps see errors for a few seconds during the swap.</p>
+  <div class="scroll">
+    <div class="backdrop" style="grid-template-columns: 1fr 1fr 1fr; min-width:1240px">
+      <div>
+        <div class="step-label"><b>A</b>Into a new database (default)</div>
+        <div class="mid modal">
+          <div class="m-h"><div><h4>Restore backup</h4><p>Today, 03:00 · Nightly · 141 MB</p></div><svg class="ic close"><use href="#i-x"/></svg></div>
+          <div class="m-b">
+            <div class="choice on"><span class="radio"></span><div><div class="t">Into a new database <span class="badge new">Recommended</span></div><div class="d">Nothing changes in shop-api.</div></div></div>
+            <div class="choice"><span class="radio"></span><div><div class="t">Replace the current database</div><div class="d">Overwrites shop-api with this backup.</div></div></div>
+            <div class="field"><label>New project</label><div class="input"><span class="mono">shop-api-restore-20261222-0300</span></div><div class="hint">Gets its own user and password. Internet access off.</div></div>
+            <div class="field"><label>Postgres version</label><div class="input">Postgres 18 <span style="color:var(--d-muted)">· same as the backup</span><svg class="ic chev"><use href="#i-chev"/></svg></div><div class="hint">Pick a newer version to move the data up a version.</div></div>
+          </div>
+          <div class="m-f"><span class="btn ghost">Cancel</span><span class="btn pri">Restore into new database</span></div>
+        </div>
+      </div>
+      <div>
+        <div class="step-label"><b>B</b>Replace the current database</div>
+        <div class="mid modal">
+          <div class="m-h"><div><h4>Restore backup</h4><p>Today, 03:00 · Nightly · 141 MB</p></div><svg class="ic close"><use href="#i-x"/></svg></div>
+          <div class="m-b">
+            <div class="choice"><span class="radio"></span><div><div class="t">Into a new database <span class="badge new">Recommended</span></div><div class="d">Nothing changes in shop-api.</div></div></div>
+            <div class="choice on" style="border-color:var(--d-danger);box-shadow:0 0 0 3px rgba(248,113,113,.12)"><span class="radio" style="border-color:var(--d-danger);background:var(--d-danger)"></span><div><div class="t">Replace the current database</div><div class="d">Overwrites shop-api with this backup.</div></div></div>
+            <div class="warnbox">
+              <ul class="steps">
+                <li><span class="n">1</span><div>Back up shop-api as it is now <div class="sub">Kept 14 days, so you can undo this.</div></div></li>
+                <li><span class="n">2</span><div>Load the backup into a fresh copy <div class="sub">shop-api keeps running meanwhile. Needs about 141 MB free disk.</div></div></li>
+                <li><span class="n">3</span><div>Swap it in <div class="sub">Apps see errors for a few seconds and reconnect.</div></div></li>
+              </ul>
+            </div>
+            <div class="field"><label>Type <span class="mono" style="color:var(--d-code-key)">shop-api</span> to replace it</label><div class="input focus">shop-api<span class="caret"></span></div></div>
+          </div>
+          <div class="m-f"><span class="btn ghost">Cancel</span><span class="btn danger on">Replace shop-api</span></div>
+        </div>
+      </div>
+      <div>
+        <div class="step-label"><b>C</b>While it runs, and after</div>
+        <div class="mid modal">
+          <div class="m-h"><div><h4>Replacing shop-api</h4><p>You can close this; it keeps going.</p></div></div>
+          <div class="m-b">
+            <ul class="steps">
+              <li><span class="n ok">✓</span><div>Backed up shop-api as it was <div class="sub">Dec 22, 10:20 · 142 MB</div></div></li>
+              <li><span class="n run">2</span><div>Loading the backup into a fresh copy… <div class="sub">1 min so far</div></div></li>
+              <li><span class="n">3</span><div style="color:var(--d-muted)">Swap it in</div></li>
+            </ul>
+          </div>
+          <div class="m-f"><span class="btn ghost">Close</span></div>
+        </div>
+        <div class="mid modal" style="margin-top:16px">
+          <div class="m-b" style="padding-top:16px">
+            <div class="okbox">✓ Restored into <b>shop-api-restore-20261222-0300</b>. Your apps on shop-api weren't touched.</div>
+          </div>
+          <div class="m-f"><span class="btn ghost">Close</span><span class="btn pri">Open new project</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =============== 3. GLOBAL BACKUPS =============== -->
+  <div class="sec-title"><span class="n">3</span><h3>Backups (top menu): storage, schedule, and every backup</h3></div>
+  <p class="sec-note">Where backups go and when they run, set once for every project. <b>Test connection</b> writes, reads and deletes a small test file, so you know it works before tonight. The list on the right shows every backup across all projects, including projects you've deleted. Those can still be restored as a new project until their backups expire.</p>
+  <div class="scroll">
+    <div class="mid page">
+      <div class="topnav">
+        <div class="brand"><span class="mark"><svg class="ic"><use href="#i-db"/></svg></span>Basalt</div>
+        <nav><a>Projects</a><a>Server health</a><a class="on">Backups</a><a>Settings</a></nav>
+        <div class="r"><span class="btn pri"><svg class="ic"><use href="#i-plus"/></svg>New project</span><span class="avatar">ME</span></div>
+      </div>
+      <div class="pbody">
+        <div class="phead"><div><h1>Backups</h1><div class="meta">Nightly at 03:00 · 5 projects · stored in Cloudflare R2</div></div></div>
+        <div class="gl">
+          <div style="display:flex;flex-direction:column;gap:14px">
+            <div class="panel card">
+              <h3>Storage <span class="badge new">✓ Connected</span></h3>
+              <div class="desc">Any S3-compatible storage: Cloudflare R2, Backblaze B2, Wasabi, AWS S3, MinIO.</div>
+              <div class="field"><label>Endpoint</label><div class="input sm"><span class="mono">https://8f2c….r2.cloudflarestorage.com</span></div></div>
+              <div class="two">
+                <div class="field"><label>Bucket</label><div class="input sm"><span class="mono">basalt-backups</span></div></div>
+                <div class="field"><label>Region</label><div class="input sm"><span class="mono">auto</span></div></div>
+              </div>
+              <div class="field"><label>Folder in the bucket <span style="color:var(--d-muted);font-weight:400">(optional)</span></label><div class="input sm"><span class="ph">e.g. vps-1/</span></div></div>
+              <div class="two">
+                <div class="field"><label>Access key ID</label><div class="input sm"><span class="mono">4b1e…9a02</span></div></div>
+                <div class="field"><label>Secret access key</label><div class="input sm"><span class="ph">Saved · type to replace</span></div></div>
+              </div>
+              <div class="okbox">✓ Wrote, read and deleted a test file in basalt-backups.</div>
+              <div style="display:flex;gap:8px;justify-content:flex-end"><span class="btn ghost sm">Test connection</span><span class="btn pri sm">Save</span></div>
+            </div>
+            <div class="panel card">
+              <h3>Schedule</h3>
+              <div class="two">
+                <div class="field"><label>Back up every night at</label><div class="input sm"><span class="mono">03:00</span></div><div class="hint">Europe/Berlin, the VPS's time zone</div></div>
+                <div class="field"><label>Keep new projects' backups</label><div class="input sm"><span class="mono">14</span>&nbsp;days</div><div class="hint">Each project can change its own</div></div>
+              </div>
+              <div class="hint" style="margin-top:-4px">The newest 3 good backups of a project are always kept, however old.</div>
+              <div style="display:flex;justify-content:flex-end"><span class="btn pri sm">Save</span></div>
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
+            <div class="summary">
+              <div class="panel"><div class="k">Last night (03:00)</div><div class="v ok">4 / 4 <small style="font-size:12px;color:var(--d-muted);font-weight:500">projects</small></div><div class="s">invoice-app's first backup runs tonight</div></div>
+              <div class="panel"><div class="k">Basalt's own data</div><div class="v ok">✓ Backed up</div><div class="s">Accounts, settings, encrypted passwords</div></div>
+              <div class="panel"><div class="k">Recovery list</div><div class="v ok">✓ Updated 03:04</div><div class="s">Used to rebuild everything on a new VPS</div></div>
+            </div>
+            <div class="panel" style="overflow:hidden">
+              <div class="filters"><div class="seg"><span class="on">All</span><span>Failed</span><span>Deleted projects</span></div><span class="sp"></span><div class="search" style="width:200px"><svg class="ic"><use href="#i-search"/></svg>Filter by project</div></div>
+              <table class="ptable">
+                <tr><th>Project</th><th>When</th><th>Kind</th><th>Size</th><th>Status</th><th></th></tr>
+                <tr><td><span class="pn"><span class="dot"></span>shop-api</span></td><td>Today, 03:00</td><td><span class="kind">Nightly</span></td><td class="num">141 MB</td><td class="okt">✓ Done</td><td><div class="acts"><span class="lnk mut">Download</span><span class="lnk">Restore…</span></div></td></tr>
+                <tr><td><span class="pn"><span class="dot"></span>chat-backend</span></td><td>Today, 03:01</td><td><span class="kind">Nightly</span></td><td class="num">1.0 GB</td><td class="okt">✓ Done</td><td><div class="acts"><span class="lnk mut">Download</span><span class="lnk">Restore…</span></div></td></tr>
+                <tr><td><span class="pn"><span class="dot"></span>blog-cms</span></td><td>Today, 03:03</td><td><span class="kind">Nightly</span></td><td class="num">55 MB</td><td class="okt">✓ Done</td><td><div class="acts"><span class="lnk mut">Download</span><span class="lnk">Restore…</span></div></td></tr>
+                <tr><td class="wrapcell"><span class="pn"><span class="dot off"></span>old-crm <span class="badge">deleted Dec 20</span></span><div class="subline">Kept until Jan 3</div></td><td>Dec 20, 14:12</td><td><span class="kind del">Before delete</span></td><td class="num">320 MB</td><td class="okt">✓ Done</td><td><div class="acts"><span class="lnk mut">Download</span><span class="lnk">Restore as new…</span></div></td></tr>
+                <tr><td><span class="pn" style="color:var(--d-muted)"><svg class="ic"><use href="#i-db"/></svg>Basalt's own data</span></td><td>Today, 03:04</td><td><span class="kind">Nightly</span></td><td class="num">1.2 MB</td><td class="okt">✓ Done</td><td><div class="acts"><span class="lnk mut">Download</span></div></td></tr>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =============== 4. DELETE =============== -->
+  <div class="sec-title"><span class="n">4</span><h3>Deleting a project now backs it up first</h3></div>
+  <p class="sec-note">The delete dialog from milestone 2, in its three new states. If storage is set up, Basalt backs the project up and only then deletes it, so a mistake can be undone with "Restore as new". If that backup fails, nothing is deleted unless you tick the box.</p>
+  <div class="scroll">
+    <div class="delgrid" style="min-width:1180px">
+      <div>
+        <div class="cap">Storage set up</div>
+        <div class="mid modal">
+          <div class="m-h"><div><h4>Delete project</h4></div><svg class="ic close"><use href="#i-x"/></svg></div>
+          <div class="m-b">
+            <p style="margin:0;font-size:12.5px">Basalt first backs up <span class="mono" style="color:var(--d-code-key)">old_crm</span> (kept for 14 days), then deletes the database and its user. Apps using it stop working.</p>
+            <div class="field"><label>Type <span class="mono" style="color:var(--d-code-key)">old-crm</span> to confirm</label><div class="input focus">old-crm<span class="caret"></span></div></div>
+          </div>
+          <div class="m-f"><span class="btn ghost">Cancel</span><span class="btn danger on">Back up and delete</span></div>
+        </div>
+      </div>
+      <div>
+        <div class="cap">The backup failed</div>
+        <div class="mid modal">
+          <div class="m-h"><div><h4>Delete project</h4></div><svg class="ic close"><use href="#i-x"/></svg></div>
+          <div class="m-b">
+            <div class="dangerbox">The backup failed, so nothing was deleted: couldn't reach the storage (timeout).</div>
+            <div class="chkrow"><span class="chk on"></span><div>Delete without a backup<div class="subline">This can't be undone.</div></div></div>
+            <div class="field"><label>Type <span class="mono" style="color:var(--d-code-key)">old-crm</span> to confirm</label><div class="input">old-crm</div></div>
+          </div>
+          <div class="m-f"><span class="btn ghost">Cancel</span><span class="btn danger on">Delete without backup</span></div>
+        </div>
+      </div>
+      <div>
+        <div class="cap">Storage not set up</div>
+        <div class="mid modal">
+          <div class="m-h"><div><h4>Delete project</h4></div><svg class="ic close"><use href="#i-x"/></svg></div>
+          <div class="m-b">
+            <div class="warnbox">Backups aren't set up, so this can't be undone. <span class="lnk">Set up storage</span></div>
+            <div class="field"><label>Type <span class="mono" style="color:var(--d-code-key)">old-crm</span> to confirm</label><div class="input">old-crm</div></div>
+          </div>
+          <div class="m-f"><span class="btn ghost">Cancel</span><span class="btn danger on">Delete</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
