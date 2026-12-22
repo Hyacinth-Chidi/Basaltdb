@@ -2,7 +2,7 @@ import { execFileSync, execSync } from 'node:child_process';
 import path from 'node:path';
 import { expect, type BrowserContext, type Page } from '@playwright/test';
 import { Client } from 'pg';
-import { setUpAndSignIn, test, watchConsole, type ConsoleWatch } from './helpers';
+import { openSettingsPage, setUpAndSignIn, test, watchConsole, type ConsoleWatch } from './helpers';
 
 // The Compose-only tests need the real stack: Docker, the published Postgres ports and basalt_net.
 const COMPOSE = process.env.E2E_COMPOSE === '1';
@@ -68,8 +68,12 @@ async function revealedPassword(p: Page): Promise<string> {
 
 /** Opens a project page through the sidebar (Overview or Settings). */
 async function openProjectPage(p: Page, link: 'Overview' | 'Settings'): Promise<void> {
-  await p.goto(`/projects/${NAME}${link === 'Settings' ? '/settings' : ''}`);
-  await expect(p.getByRole('heading', { name: link === 'Settings' ? 'Settings' : NAME })).toBeVisible();
+  await p.goto(`/projects/${NAME}`);
+  await expect(p.getByRole('heading', { name: NAME })).toBeVisible();
+  if (link === 'Settings') {
+    await p.getByRole('navigation', { name: 'Project' }).getByRole('link', { name: 'Settings' }).click();
+    await expect(p.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
+  }
 }
 
 test.describe.serial('M2: projects, access rules and audit', () => {
@@ -108,8 +112,7 @@ test.describe.serial('M2: projects, access rules and audit', () => {
     execSync(process.env.E2E_RESET_CMD ?? 'npm run cli -w server -- reset-admin', { cwd: path.resolve(__dirname, '..'), stdio: 'inherit' });
     await setUpAndSignIn(page, { username: USERNAME, password: PW });
 
-    await page.getByRole('link', { name: 'Settings' }).click();
-    await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+    await openSettingsPage(page, 'Public address');
     await page.getByLabel('Public host').fill('127.0.0.1');
     await page.locator('form').filter({ has: page.getByLabel('Public host') }).getByRole('button', { name: 'Save' }).click();
     await expect(page.getByText('Public host saved')).toBeVisible();
@@ -214,9 +217,7 @@ test.describe.serial('M2: projects, access rules and audit', () => {
   });
 
   test('the audit log lists every step for the project, and no secret', async () => {
-    await page.goto('/settings');
-    const heading = page.getByRole('heading', { name: 'Audit log' });
-    await expect(heading).toBeVisible();
+    await openSettingsPage(page, 'Activity log');
     const rows = page.getByRole('row').filter({ hasText: NAME });
     const actions = ['project.created', 'project.password_revealed', 'project.password_reset'];
     if (COMPOSE) actions.push('project.internet_on', 'project.internet_off');

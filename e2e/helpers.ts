@@ -131,3 +131,15 @@ export async function setUpAndSignIn(
   await expect(page).toHaveURL(/\/projects$/);
   return { ...account, secret };
 }
+
+/**
+ * Opens a Settings page through the sidebar: the Settings chevron if the submenu is closed, then the page's link.
+ * The heading check waits for the page, so a following step never races the navigation.
+ */
+export async function openSettingsPage(page: Page, label: string): Promise<void> {
+  const server = page.getByRole('navigation', { name: 'Server' });
+  const toggle = server.getByRole('button', { name: 'Settings pages' });
+  if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+  await server.getByRole('link', { name: label, exact: true }).click();
+  await expect(page.getByRole('heading', { name: label, level: 1 })).toBeVisible();
+}

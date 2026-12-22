@@ -1,13 +1,9 @@
-import { useServers } from '../api/queries';
-import { ServerStatus } from '../components/servers/ServerStatus';
-import { Badge, CodeBlock, PageHeader } from '../components/ui';
-import { plural } from '../lib/format';
-import { COMPOSE_PG_VERSIONS, enabledManagedServers, turnOnVersionLines } from '../lib/servers';
-import { AccountSection } from './settings/AccountSection';
-import { AuditLogSection } from './settings/AuditLogSection';
-import { DefaultsSection } from './settings/DefaultsSection';
-import { Code, Row, Section } from './settings/parts';
-import { PublicHostSection } from './settings/PublicHostSection';
+import { useServers } from '../../api/queries';
+import { ServerStatus } from '../../components/servers/ServerStatus';
+import { Badge, CodeBlock, PageHeader } from '../../components/ui';
+import { plural } from '../../lib/format';
+import { COMPOSE_PG_VERSIONS, enabledManagedServers, turnOnVersionLines } from '../../lib/servers';
+import { Code, Row, Section } from './parts';
 
 function StepNumber({ n }: { n: number }) {
   return (
@@ -65,7 +61,7 @@ function PostgresVersionsSection() {
   const managed = servers.data ? enabledManagedServers(servers.data) : [];
 
   return (
-    <Section title="Postgres versions" id="postgres-versions">
+    <Section title="Postgres versions">
       {servers.data ? (
         managed.map((server) => (
           <Row
@@ -91,18 +87,11 @@ function PostgresVersionsSection() {
   );
 }
 
-/** Global settings (spec §8.11). Account, public host, defaults, Postgres versions and the audit log. */
-export function SettingsPage() {
+export function PostgresVersionsPage() {
   return (
     <>
-      <PageHeader title="Settings" meta="Your account and the Postgres versions this VPS runs." />
-      <div className="flex max-w-[820px] flex-col gap-4">
-        <AccountSection />
-        <PublicHostSection />
-        <DefaultsSection />
-        <PostgresVersionsSection />
-        <AuditLogSection />
-      </div>
+      <PageHeader title="Postgres versions" meta="The Postgres servers this VPS runs." />
+      <PostgresVersionsSection />
     </>
   );
 }

@@ -54,8 +54,13 @@ export function useProjects(): UseQueryResult<ProjectSummary[]> {
   });
 }
 
-export function useProject(name: string): UseQueryResult<ProjectDetail> {
-  return useQuery({ queryKey: ['project', name], queryFn: () => api<ProjectDetail>(`/api/projects/${encodeURIComponent(name)}`) });
+/** One project's detail. With a null name (no project open) nothing is fetched. */
+export function useProject(name: string | null): UseQueryResult<ProjectDetail> {
+  return useQuery({
+    queryKey: ['project', name],
+    queryFn: () => api<ProjectDetail>(`/api/projects/${encodeURIComponent(name ?? '')}`),
+    enabled: name !== null,
+  });
 }
 
 export function useProjectOverview(name: string): UseQueryResult<ProjectOverview> {

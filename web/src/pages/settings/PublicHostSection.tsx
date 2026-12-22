@@ -45,7 +45,7 @@ function PublicHostForm({ settings }: { settings: SettingsView }) {
 export function PublicHostSection() {
   const settings = useSettings();
   return (
-    <Section title="Public host">
+    <Section title="Public address">
       {settings.data ? (
         <PublicHostForm key={`${settings.data.publicHost}|${settings.data.publicHostIsDefault}`} settings={settings.data} />
       ) : (

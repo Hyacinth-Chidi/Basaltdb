@@ -80,7 +80,7 @@ export function DefaultsSection() {
   const failed = settings.error ?? options.error;
 
   return (
-    <Section title="Defaults for new projects">
+    <Section title="New-project defaults">
       {ready ? (
         <DefaultsForm
           key={JSON.stringify(settings.data.defaults)}

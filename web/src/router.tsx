@@ -14,7 +14,7 @@ import { ApiError, onUnauthenticated } from './api/client';
 import { sessionQuery } from './api/queries';
 import { resolveGate } from './auth/gate';
 import { APP_NAME } from './brand';
-import { GlobalLayout } from './components/shell/GlobalLayout';
+import { AppLayout } from './components/shell/AppLayout';
 import { ProjectLayout } from './components/shell/ProjectLayout';
 import { Button, EmptyState, Toaster, toast } from './components/ui';
 import { LoginPage } from './pages/LoginPage';
@@ -22,8 +22,12 @@ import { OverviewPage } from './pages/project/OverviewPage';
 import { ProjectSettingsPage } from './pages/project/ProjectSettingsPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { ServerHealthPage } from './pages/ServerHealthPage';
-import { SettingsPage } from './pages/SettingsPage';
 import { SetupPage } from './pages/SetupPage';
+import { AccountPage } from './pages/settings/AccountPage';
+import { ActivityPage } from './pages/settings/ActivityPage';
+import { DefaultsPage } from './pages/settings/DefaultsPage';
+import { PostgresVersionsPage } from './pages/settings/PostgresVersionsPage';
+import { PublicAddressPage } from './pages/settings/PublicAddressPage';
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -108,30 +112,42 @@ const loginRoute = createRoute({
   path: '/login',
   component: LoginPage,
 });
-// The signed-in global pages share the top nav (a pathless layout route).
-const globalLayoutRoute = createRoute({
+// Every signed-in page shares one layout: the sidebar, the breadcrumb bar and the page column (a pathless layout route).
+const appLayoutRoute = createRoute({
   getParentRoute: () => rootRoute,
-  id: 'global',
-  component: GlobalLayout,
+  id: 'app',
+  component: AppLayout,
 });
 const projectsRoute = createRoute({
-  getParentRoute: () => globalLayoutRoute,
+  getParentRoute: () => appLayoutRoute,
   path: '/projects',
   component: ProjectsPage,
 });
 const serverHealthRoute = createRoute({
-  getParentRoute: () => globalLayoutRoute,
+  getParentRoute: () => appLayoutRoute,
   path: '/server-health',
   component: ServerHealthPage,
 });
 const settingsRoute = createRoute({
-  getParentRoute: () => globalLayoutRoute,
+  getParentRoute: () => appLayoutRoute,
   path: '/settings',
-  component: SettingsPage,
+  component: Outlet,
 });
-// A project's own pages: the sidebar layout, not the global top nav.
+const settingsIndexRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: '/',
+  beforeLoad: () => {
+    throw redirect({ to: '/settings/account', replace: true });
+  },
+});
+const settingsAccountRoute = createRoute({ getParentRoute: () => settingsRoute, path: 'account', component: AccountPage });
+const settingsPublicAddressRoute = createRoute({ getParentRoute: () => settingsRoute, path: 'public-address', component: PublicAddressPage });
+const settingsDefaultsRoute = createRoute({ getParentRoute: () => settingsRoute, path: 'defaults', component: DefaultsPage });
+const settingsPostgresRoute = createRoute({ getParentRoute: () => settingsRoute, path: 'postgres', component: PostgresVersionsPage });
+const settingsActivityRoute = createRoute({ getParentRoute: () => settingsRoute, path: 'activity', component: ActivityPage });
+// A project's own pages; the project is loaded here, the frame comes from the layout above.
 const projectRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => appLayoutRoute,
   path: '/projects/$name',
   component: ProjectLayout,
 });
@@ -142,8 +158,19 @@ const routeTree = rootRoute.addChildren([
   indexRoute,
   setupRoute,
   loginRoute,
-  globalLayoutRoute.addChildren([projectsRoute, serverHealthRoute, settingsRoute]),
-  projectRoute.addChildren([projectOverviewRoute, projectSettingsRoute]),
+  appLayoutRoute.addChildren([
+    projectsRoute,
+    serverHealthRoute,
+    settingsRoute.addChildren([
+      settingsIndexRoute,
+      settingsAccountRoute,
+      settingsPublicAddressRoute,
+      settingsDefaultsRoute,
+      settingsPostgresRoute,
+      settingsActivityRoute,
+    ]),
+    projectRoute.addChildren([projectOverviewRoute, projectSettingsRoute]),
+  ]),
 ]);
 
 export const router = createRouter({

@@ -44,11 +44,11 @@ COMPOSE_PROFILES=pg17,pg18
 - `BASALT_PG_PRIMARY_VERSION`: the server that holds Basalt's own `basalt` database. Pick it at install and keep it.
 - `COMPOSE_PROFILES`: which containers Compose starts. It **must list `pg<major>` for every version in `BASALT_PG_VERSIONS`**, or Basalt waits for a server that never starts.
 
-To turn on another version, add it to both `BASALT_PG_VERSIONS` and `COMPOSE_PROFILES` (for example `18,19` and `pg18,pg19`), then run `docker compose up -d`. The Settings page prints the exact lines. The dashboard never starts containers itself.
+To turn on another version, add it to both `BASALT_PG_VERSIONS` and `COMPOSE_PROFILES` (for example `18,19` and `pg18,pg19`), then run `docker compose up -d`. Settings → Postgres versions prints the exact lines. The dashboard never starts containers itself.
 
 Each version has its own volume (`pg<major>_data`). Removing a version from `COMPOSE_PROFILES` does not stop a container that is already running. To turn one off, run `docker compose stop basalt-pg<major>`; the data stays in the volume.
 
-**Turn a version off only when it has no projects.** Its projects' apps lose their database the moment the container stops. Delete the version's projects in the dashboard first (the Settings page shows each version's project count), then remove it from both `BASALT_PG_VERSIONS` and `COMPOSE_PROFILES`, run `docker compose up -d`, and stop its container. If `BASALT_PG_VERSIONS` leaves out a version that still has projects, Basalt refuses to start and names the version: add it back to `BASALT_PG_VERSIONS` (and `pg<major>` to `COMPOSE_PROFILES`), then run `docker compose up -d`.
+**Turn a version off only when it has no projects.** Its projects' apps lose their database the moment the container stops. Delete the version's projects in the dashboard first (Settings → Postgres versions shows each version’s project count), then remove it from both `BASALT_PG_VERSIONS` and `COMPOSE_PROFILES`, run `docker compose up -d`, and stop its container. If `BASALT_PG_VERSIONS` leaves out a version that still has projects, Basalt refuses to start and names the version: add it back to `BASALT_PG_VERSIONS` (and `pg<major>` to `COMPOSE_PROFILES`), then run `docker compose up -d`.
 
 ## Networking
 
@@ -94,7 +94,7 @@ networks:
 
 Don't give a container the "Hosted elsewhere" URL or `127.0.0.1`. Inside a container, `127.0.0.1` is the container itself. Reaching the VPS's public address from a container depends on how Docker routes that traffic back in, and it needs the project's internet access turned on anyway. Use `basalt-pg<major>:5432`.
 
-**Apps hosted elsewhere.** Turn on **Allow connections from the internet** for the project (the Overview panel has a button for it, and so does the project's Settings page). Set **Settings → Public host** to the hostname apps should connect to (it defaults to the dashboard's domain). Give that name an A record only, no AAAA record: the database ports are published on IPv4 only, so a client that tries IPv6 first can fail to connect. Then use the "Hosted elsewhere" URL: `postgresql://<user>:<password>@<public host>:<published port>/<database>?sslmode=require`.
+**Apps hosted elsewhere.** Turn on **Allow connections from the internet** for the project (the Overview panel has a button for it, and so does the project's Settings page). Set **Settings → Public address** to the hostname apps should connect to (it defaults to the dashboard's domain). Give that name an A record only, no AAAA record: the database ports are published on IPv4 only, so a client that tries IPv6 first can fail to connect. Then use the "Hosted elsewhere" URL: `postgresql://<user>:<password>@<public host>:<published port>/<database>?sslmode=require`.
 
 **Apps on this VPS, outside Docker.** Turn internet access on and use the "Hosted elsewhere" URL with host `127.0.0.1` and the published port.
 

@@ -12,7 +12,7 @@ export function AuditLogSection() {
   const moreError = loadMoreError({ isFetchNextPageError: audit.isFetchNextPageError, message: audit.error?.message });
 
   return (
-    <Section title="Audit log">
+    <Section title="Activity log">
       {view === 'error' ? (
         <p className="px-4 py-3 text-danger-soft">Couldn't load the audit log. {audit.error?.message}</p>
       ) : view === 'loading' ? (

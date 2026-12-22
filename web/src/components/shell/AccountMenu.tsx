@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { LogOut } from 'lucide-react';
+import { ChevronDown, LogOut } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { setCsrfToken } from '../../api/client';
 import { useSessionInfo } from '../../api/queries';
@@ -8,7 +8,7 @@ import { performLogout, resumeAfterLogout } from '../../auth/logout';
 import { initials } from '../../lib/format';
 import { toast } from '../ui';
 
-/** The avatar button in the top nav and its menu (ARIA menu-button pattern). */
+/** The sidebar's account row and the menu it opens upward (ARIA menu-button pattern). */
 export function AccountMenu() {
   const username = useSessionInfo().data?.username ?? null;
   const queryClient = useQueryClient();
@@ -80,14 +80,15 @@ export function AccountMenu() {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        title={username ?? undefined}
         onClick={() => setOpen((o) => !o)}
-        className="grid size-[26px] cursor-pointer place-items-center rounded-full bg-avatar text-[10px] font-bold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        className="-mx-1.5 flex w-[calc(100%+12px)] cursor-pointer items-center gap-2 rounded-[7px] px-1.5 py-[5px] text-left text-text transition-colors duration-150 hover:bg-raise hover:text-strong focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
       >
-        {initials(username)}
+        <span className="grid size-[22px] shrink-0 place-items-center rounded-full bg-avatar text-[9.5px] font-bold text-white">{initials(username)}</span>
+        <span className="min-w-0 flex-1 truncate">{username ?? '—'} · 2FA on</span>
+        <ChevronDown aria-hidden="true" className="size-[13px] shrink-0 rotate-180 text-muted" />
       </button>
       {open && (
-        <div className="absolute top-full right-0 z-40 mt-2 w-[210px] overflow-hidden rounded-panel border border-modal-border bg-modal shadow-[0_12px_32px_rgba(0,0,0,.45)]">
+        <div className="absolute right-0 bottom-full left-0 z-40 mb-2 overflow-hidden rounded-panel border border-modal-border bg-modal shadow-[0_12px_32px_rgba(0,0,0,.45)]">
           <div className="border-b border-border px-3 py-2.5">
             <div className="text-xs text-muted">Signed in as</div>
             <div className="truncate font-semibold text-strong">{username}</div>

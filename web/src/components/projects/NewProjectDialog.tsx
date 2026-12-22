@@ -158,7 +158,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
             <Plus className="size-3" aria-hidden="true" />
             <span>
               Need another version?{' '}
-              <Link to="/settings" hash="postgres-versions" onClick={close} className="text-ok hover:underline">
+              <Link to="/settings/postgres" onClick={close} className="text-ok hover:underline">
                 Settings → Postgres versions
               </Link>{' '}
               shows the one line to add.

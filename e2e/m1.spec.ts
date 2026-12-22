@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { expect, type BrowserContext, type Page } from '@playwright/test';
-import { SETUP_TOKEN, expectStatus, loginWithTotp, nextTotpCode, test, watchConsole, type ConsoleWatch } from './helpers';
+import { SETUP_TOKEN, expectStatus, loginWithTotp, nextTotpCode, openSettingsPage, test, watchConsole, type ConsoleWatch } from './helpers';
 
 const USERNAME = 'owner';
 const PW = 'correct horse battery staple';
@@ -127,10 +127,10 @@ test.describe.serial('M1: first-run setup and login', () => {
 
     test('logs out other sessions from Settings', async ({ browser }) => {
       test.setTimeout(90_000); // the second login may wait for a fresh 30 s TOTP step
-      await page.getByRole('link', { name: 'Settings' }).click();
-      await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+      await openSettingsPage(page, 'Postgres versions');
       await expect(page.getByText('BASALT_PG_VERSIONS=17,18,19')).toBeVisible();
       await shot(page, 'settings');
+      await openSettingsPage(page, 'Account');
 
       // Earlier tests left sessions behind (setup's, the recovery-code login's): clear them first,
       // so the count below is exactly the one session this test opens.
