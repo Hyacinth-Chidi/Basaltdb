@@ -279,7 +279,7 @@
 
   <!-- =============== 1. PROJECT BACKUPS =============== -->
   <div class="sec-title"><span class="n">1</span><h3>A project's Backups page</h3></div>
-  <p class="sec-note">Every backup of this project, newest first, with what kind it was, how big, how long it took and whether it worked. <b>Back up now</b> runs one immediately. A failed nightly backup shows why, and is retried once 30 minutes later.</p>
+  <p class="sec-note">Every backup of this project, newest first, with what kind it was, how big, how long it took and whether it worked. The <b>switch</b> turns this project's nightly backups on or off (the same switch as in its Settings). <b>Back up now</b> runs one immediately. A failed nightly backup shows why, and is retried once 30 minutes later.</p>
   <div class="scroll">
     <div class="mid dash tall">
       <aside class="sb">
@@ -304,8 +304,8 @@
         <div class="tb"><div class="crumb">Projects / <b>shop-api</b> / Backups</div><span class="avatar">ME</span></div>
         <div class="pmain">
           <div class="phead">
-            <div><h1>Backups</h1><div class="meta">Saved off the VPS to <span class="mono">r2 · basalt-backups</span></div></div>
-            <span class="btn pri"><svg class="ic"><use href="#i-save"/></svg>Back up now</span>
+            <div><h1>Backups</h1><div class="meta">Saved off the VPS to <span class="mono">r2 · basalt-backups</span> · <span class="lnk">Storage settings</span></div></div>
+            <div style="display:flex;align-items:center;gap:14px"><span style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--d-text)"><span class="sw"></span>Nightly backups on</span><span class="btn pri"><svg class="ic"><use href="#i-save"/></svg>Back up now</span></div>
           </div>
           <div class="bk-strip">
             <div class="panel"><div class="k">Last backup</div><div class="v">Today <small>03:00</small></div><div class="s ok">✓ 141 MB, checked</div></div>
@@ -330,6 +330,18 @@
   </div>
 
   <!-- =============== 2. RESTORE =============== -->
+  <div class="sec-title"><span class="n">1b</span><h3>The same page with this project's nightly backups off</h3></div>
+  <p class="sec-note">Nothing runs at 03:00 for this project and its health doesn't turn Warning for missing backups. Back up now still works, and Basalt still backs the project up before a delete or a replace, because those backups are what make them undoable. Existing backups stay until they expire.</p>
+  <div class="scroll">
+    <div class="mid" style="min-width:1100px;padding:18px 20px;border-radius:10px">
+      <div class="phead" style="display:flex;justify-content:space-between;align-items:flex-start">
+        <div><h1 style="margin:0;font-size:19px">Backups</h1><div class="meta">Saved off the VPS to <span class="mono">r2 · basalt-backups</span> · <span class="lnk">Storage settings</span></div></div>
+        <div style="display:flex;align-items:center;gap:14px"><span style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--d-muted)"><span class="sw off"></span>Nightly backups off</span><span class="btn pri"><svg class="ic"><use href="#i-save"/></svg>Back up now</span></div>
+      </div>
+      <div class="warnbox" style="margin-top:12px">Nightly backups are off for this project. Its 3 existing backups are kept until they expire (the last one Jan 4). Turn the switch on to back it up again tonight.</div>
+    </div>
+  </div>
+
   <div class="sec-title"><span class="n">2</span><h3>Restore a backup</h3></div>
   <p class="sec-note">Two ways. <b>Into a new database</b> is the default and can't hurt anything: it becomes its own project next to the original, so you can look inside and copy data back. <b>Replace the current database</b> backs up what's there first, loads the backup into a fresh copy, and only swaps it in once the load has fully worked. Your apps see errors for a few seconds during the swap.</p>
   <div class="scroll">
@@ -390,17 +402,18 @@
   </div>
 
   <!-- =============== 3. GLOBAL BACKUPS =============== -->
-  <div class="sec-title"><span class="n">3</span><h3>Backups (top menu): storage, schedule, and every backup</h3></div>
-  <p class="sec-note">Where backups go and when they run, set once for every project, right on this page: nothing to put in a config file. <b>Test connection</b> writes, reads and deletes a small test file, so you know it works before tonight. The list on the right shows every backup across all projects, including projects you've deleted. Those can still be restored as a new project until their backups expire.</p>
+  <div class="sec-title"><span class="n">3</span><h3>Settings → Backups: storage, schedule, and backups of deleted projects</h3></div>
+  <p class="sec-note">No new item in the top menu: each project's backups stay in its sidebar, and the server-wide part is a <b>Backups</b> section of Settings. Where backups go and when they run are set once for every project, right here: nothing to put in a config file. <b>Test connection</b> writes, reads and deletes a small test file, so you know it works before tonight. The <b>Nightly backups</b> switch turns the 03:00 run off for every project at once. The list holds what has no project page any more: backups of deleted projects (restorable as a new project until they expire) and Basalt's own data.</p>
   <div class="scroll">
     <div class="mid page">
       <div class="topnav">
         <div class="brand"><span class="mark"><svg class="ic"><use href="#i-db"/></svg></span>Basalt</div>
-        <nav><a>Projects</a><a>Server health</a><a class="on">Backups</a><a>Settings</a></nav>
+        <nav><a>Projects</a><a>Server health</a><a class="on">Settings</a></nav>
         <div class="r"><span class="btn pri"><svg class="ic"><use href="#i-plus"/></svg>New project</span><span class="avatar">ME</span></div>
       </div>
       <div class="pbody">
-        <div class="phead"><div><h1>Backups</h1><div class="meta">Nightly at 03:00 · 5 projects · stored in Cloudflare R2</div></div></div>
+        <div class="phead"><div><h1>Settings</h1><div class="meta">Server-wide settings</div></div></div>
+        <div class="seg" style="margin:-4px 0 16px"><span>Defaults</span><span class="on">Backups</span><span>Public address</span><span>Postgres versions</span><span>Account</span><span>Activity</span></div>
         <div class="gl">
           <div style="display:flex;flex-direction:column;gap:14px">
             <div class="panel card">
@@ -422,6 +435,10 @@
             </div>
             <div class="panel card">
               <h3>Schedule</h3>
+              <div style="display:flex;align-items:flex-start;gap:12px;padding:10px 12px;border:1px solid var(--d-border);border-radius:8px">
+                <div><div style="font-weight:550;color:var(--d-text);font-size:12.5px">Nightly backups</div><div class="hint">Off stops the nightly run for every project. Back up now, and the backups before a delete or a replace, still run.</div></div>
+                <span class="sw" style="margin-left:auto;margin-top:2px"></span>
+              </div>
               <div class="two">
                 <div class="field"><label>Back up every night at</label><div class="input sm"><span class="mono">03:00</span></div><div class="hint">Europe/Berlin, the VPS's time zone</div></div>
                 <div class="field"><label>Keep new projects' backups</label><div class="input sm"><span class="mono">14</span>&nbsp;days</div><div class="hint">Each project can change its own</div></div>
@@ -437,13 +454,11 @@
               <div class="panel"><div class="k">Recovery list</div><div class="v ok">✓ Updated 03:04</div><div class="s">Used to rebuild everything on a new VPS</div></div>
             </div>
             <div class="panel" style="overflow:hidden">
-              <div class="filters"><div class="seg"><span class="on">All</span><span>Failed</span><span>Deleted projects</span></div><span class="sp"></span><div class="search" style="width:200px"><svg class="ic"><use href="#i-search"/></svg>Filter by project</div></div>
+              <div class="filters"><b style="color:var(--d-text);font-size:13px">Deleted projects and Basalt's own data</b><span class="sp"></span><span class="hint" style="margin:0">A live project's backups are on its own Backups page.</span></div>
               <table class="ptable">
                 <tr><th>Project</th><th>When</th><th>Kind</th><th>Size</th><th>Status</th><th></th></tr>
-                <tr><td><span class="pn"><span class="dot"></span>shop-api</span></td><td>Today, 03:00</td><td><span class="kind">Nightly</span></td><td class="num">141 MB</td><td class="okt">✓ Done</td><td><div class="acts"><span class="lnk mut">Download</span><span class="lnk">Restore…</span></div></td></tr>
-                <tr><td><span class="pn"><span class="dot"></span>chat-backend</span></td><td>Today, 03:01</td><td><span class="kind">Nightly</span></td><td class="num">1.0 GB</td><td class="okt">✓ Done</td><td><div class="acts"><span class="lnk mut">Download</span><span class="lnk">Restore…</span></div></td></tr>
-                <tr><td><span class="pn"><span class="dot"></span>blog-cms</span></td><td>Today, 03:03</td><td><span class="kind">Nightly</span></td><td class="num">55 MB</td><td class="okt">✓ Done</td><td><div class="acts"><span class="lnk mut">Download</span><span class="lnk">Restore…</span></div></td></tr>
                 <tr><td class="wrapcell"><span class="pn"><span class="dot off"></span>old-crm <span class="badge">deleted Dec 20</span></span><div class="subline">Kept until Jan 3</div></td><td>Dec 20, 14:12</td><td><span class="kind del">Before delete</span></td><td class="num">320 MB</td><td class="okt">✓ Done</td><td><div class="acts"><span class="lnk mut">Download</span><span class="lnk">Restore as new…</span></div></td></tr>
+                <tr><td class="wrapcell"><span class="pn"><span class="dot off"></span>old-crm <span class="badge">deleted Dec 20</span></span><div class="subline">Kept until Jan 3</div></td><td>Dec 20, 03:00</td><td><span class="kind">Nightly</span></td><td class="num">318 MB</td><td class="okt">✓ Done</td><td><div class="acts"><span class="lnk mut">Download</span><span class="lnk">Restore as new…</span></div></td></tr>
                 <tr><td><span class="pn" style="color:var(--d-muted)"><svg class="ic"><use href="#i-db"/></svg>Basalt's own data</span></td><td>Today, 03:04</td><td><span class="kind">Nightly</span></td><td class="num">1.2 MB</td><td class="okt">✓ Done</td><td><div class="acts"><span class="lnk mut">Download</span></div></td></tr>
               </table>
             </div>

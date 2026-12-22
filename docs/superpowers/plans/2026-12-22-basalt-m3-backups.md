@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Every project is backed up every night and on demand: to a folder on the VPS out of the box, and off the VPS once the owner sets up Cloudflare R2 (or another S3-compatible service) on the Backups page. Storage keys are entered only on that page and kept sealed in Basalt's database, never in `.env`. The owner can see, download and restore any backup, into a new database or over the current one. A project is backed up before it is deleted or replaced. Old backups expire on a retention rule that never drops the newest good ones. Basalt's own data and a signed recovery list are backed up too, and if the VPS is lost, one command rebuilds everything from storage. After this milestone Basalt can be installed on the VPS.
+**Goal:** Every project is backed up every night and on demand: to a folder on the VPS out of the box, and off the VPS once the owner sets up Cloudflare R2 (or another S3-compatible service) in Settings → Backups. Nightly backups can be turned off for the whole server or for one project. Storage keys are entered only on that page and kept sealed in Basalt's database, never in `.env`. The owner can see, download and restore any backup, into a new database or over the current one. A project is backed up before it is deleted or replaced. Old backups expire on a retention rule that never drops the newest good ones. Basalt's own data and a signed recovery list are backed up too, and if the VPS is lost, one command rebuilds everything from storage. After this milestone Basalt can be installed on the VPS.
 
 **Architecture:**
 - **Dumps stream straight to where they're kept.** `basalt-app` runs the newest `pg_dump` / `pg_restore` (Postgres 19 client), connected as `basalt_admin` over the internal network, which pg_hba rule 1 already admits. A dump is piped through a SHA-256 hash into the current **backup store**: by default a file in the `backups` volume on the VPS (written as `.partial`, renamed when complete), or, once cloud storage is set up, an S3 multipart upload (`@aws-sdk/lib-storage`). Both stores share one interface. A restore pipes the stored object through the same hash into `pg_restore`.
@@ -32,9 +32,11 @@
 12. **Downloads stream through the dashboard and are audited.** No presigned URLs: the bucket never has to be reachable from the browser.
 13. **Health turns Warning** when a project's latest backup attempt failed, or when backups are on but there has been no good backup for 48 hours (and the project is older than that).
 14. **Disaster recovery runs in the running app container** (`docker compose exec basalt-app basalt restore-from-storage …`), because pg_hba admits `basalt_admin` only from the dashboard's fixed address. The advisory lock keeps the dashboard's own jobs out while it runs, and the guide says to restart the app afterwards.
-15. **Backups go to the VPS until cloud storage is set up** (owner's request, 2026-12-22). Storage is chosen on the global Backups page: **This VPS** (the default), **Cloudflare R2** (Account ID, bucket and keys; the endpoint is derived), or **Other S3**. Nightly backups, retention, downloads and restores work the same in every mode, and the pages say plainly when backups exist only on the VPS.
-16. **Storage keys live only in the dashboard** (owner's request, 2026-12-22). They're typed on the Backups page and sealed in the `setting` table. No env var or config file carries them. The one exception is `restore-from-storage`, which takes them at run time because the dashboard's database is what it rebuilds.
+15. **Backups go to the VPS until cloud storage is set up** (owner's request, 2026-12-22). Storage is chosen in Settings → Backups: **This VPS** (the default), **Cloudflare R2** (Account ID, bucket and keys; the endpoint is derived), or **Other S3**. Nightly backups, retention, downloads and restores work the same in every mode, and the pages say plainly when backups exist only on the VPS.
+16. **Storage keys live only in the dashboard** (owner's request, 2026-12-22). They're typed in Settings → Backups and sealed in the `setting` table. No env var or config file carries them. The one exception is `restore-from-storage`, which takes them at run time because the dashboard's database is what it rebuilds.
 17. **Saving cloud storage tests it first.** Save runs the same write, read and delete check as Test connection, and a failing check saves nothing, so tonight's backups never head for a broken bucket. Switching storage never moves existing backups; only new backups go to the new place.
+18. **No Backups item in the top menu** (owner's request, 2026-12-22). Each project's backups stay in its sidebar. The server-wide part (storage, schedule, last night, and the backups of deleted projects and of Basalt's own data) is a **Backups** section of Settings at `/settings#backups`, which the Settings page reaches through a new row of section links.
+19. **Nightly backups can be turned off** (owner's request, 2026-12-22), for the whole server (a switch in Settings → Backups, default on) and for one project (a switch on its Backups page; the same `backups_enabled` flag as its Settings). Off stops the nightly run only. Back up now, and the safety backups before a delete or a replace, still run, because they are what makes those undoable. Existing backups still expire on schedule. A project whose nightly backups are off never gets the "no good backup for 48 hours" Warning.
 
 **Not in this plan:**
 - **Phase 2:** backup encryption, failure notifications, and a real certificate.
@@ -72,6 +74,7 @@
 - **Storage secret:** sealed with `BASALT_SECRET_KEY` (`seal`/`open` from `crypto/secretbox.ts`) in the `setting` table. It is never returned by the API, logged or audited.
 - **Schedule:**
   - Nightly at **03:00** local time (setting), in this order: every ready project with backups on → the metadata dump → the manifest → retention.
+  - The schedule has an on/off switch, default **on**. While it's off, the slot runs retention only.
   - Each project that fails is retried **once, 30 minutes** later (`attempt = 2`).
   - Default retention for new projects is **14** days (setting).
 - **Retention:**
@@ -91,7 +94,7 @@
   - `restore.started`, `restore.succeeded` and `restore.failed`, with detail `{ mode, backupId, target }`.
   - `project.deleted` gains detail `{ backup: 'taken' | 'skipped' }`.
   - Scheduled backups aren't audited; the backup table is their record.
-- **Mockups:** `04-backups` §1 (project Backups page), §2 (restore dialog: both modes, progress, result), §3 (global Backups page, Cloudflare R2 chosen), §3b (storage on this VPS, the default), §4 (delete dialog states). Overview and Projects bits follow `01` option A and `02` §2.
+- **Mockups:** `04-backups` §1 (project Backups page), §1b (its nightly backups off), §2 (restore dialog: both modes, progress, result), §3 (Settings → Backups, Cloudflare R2 chosen), §3b (storage on this VPS, the default), §4 (delete dialog states). Overview and Projects bits follow `01` option A and `02` §2.
 
 ## Review Focus
 
@@ -150,8 +153,8 @@
 **Web:**
 - `web/src/lib/backups.ts` (+ test)
 - `web/src/components/backups/`: `BackupsTable.tsx`, `RestoreDialog.tsx`, `RestoreProgress.tsx`, `StorageForm.tsx`, `ScheduleForm.tsx`, `NightlySummary.tsx`
-- `web/src/pages/project/BackupsPage.tsx`, `web/src/pages/BackupsPage.tsx`
-- Changed: `router.tsx`, `TopNav.tsx`, `ProjectSidebar.tsx`, `OverviewPage.tsx`, `ProjectsPage.tsx`, `ProjectsTable.tsx`, `ProjectSettingsPage.tsx`, `api/queries.ts`
+- `web/src/pages/project/BackupsPage.tsx`, `web/src/pages/settings/BackupsSection.tsx`
+- Changed: `router.tsx`, `SettingsPage.tsx`, `ProjectSidebar.tsx`, `OverviewPage.tsx`, `ProjectsPage.tsx`, `ProjectsTable.tsx`, `ProjectSettingsPage.tsx`, `api/queries.ts`
 
 **Deploy and docs:**
 - `Dockerfile`, `deploy/docker-compose.yml`, `deploy/.env.example`, `deploy/docker-compose.e2e.yml`, `docs/install.md`
@@ -229,7 +232,8 @@ export interface BackupView {
 }
 export interface BackupPage { entries: BackupView[]; nextBefore: number | null }
 export interface ProjectBackupInfo {
-  storage: 'vps' | 'cloud'; last: { at: string; status: BackupStatus; sizeBytes: number | null } | null;
+  storage: 'vps' | 'cloud'; backupsEnabled: boolean; nightlyEnabled: boolean;   // the project's switch and the server's
+  last: { at: string; status: BackupStatus; sizeBytes: number | null } | null;
   nextAt: string | null; storedCount: number; storedBytes: number;
 }
 export interface ProjectBackups { info: ProjectBackupInfo; entries: BackupView[] }
@@ -248,11 +252,11 @@ export type BackupStorageRequest =    // a secret left out keeps the saved one; 
   | { mode: 'r2'; accountId: string; bucket: string; prefix: string; accessKeyId: string; secretAccessKey?: string }
   | { mode: 's3'; endpoint: string; region: string; bucket: string; prefix: string; accessKeyId: string; secretAccessKey?: string; forcePathStyle: boolean };
 export interface StorageTestResult { ok: boolean; message: string }
-export interface BackupSchedule { time: string; defaultRetentionDays: number; timeZone: string }   // timeZone is read-only
-export interface BackupScheduleRequest { time: string; defaultRetentionDays: number }
+export interface BackupSchedule { enabled: boolean; time: string; defaultRetentionDays: number; timeZone: string }   // timeZone is read-only
+export interface BackupScheduleRequest { enabled: boolean; time: string; defaultRetentionDays: number }
 export interface NightlySummary {
   slot: string | null; projectsTotal: number; projectsOk: number; metaOk: boolean | null; manifestOk: boolean | null;
-  manifestAt: string | null; nextRunAt: string | null; firstBackupTonight: string[]; storage: 'vps' | 'cloud';
+  manifestAt: string | null; nextRunAt: string | null; firstBackupTonight: string[]; storage: 'vps' | 'cloud'; nightlyEnabled: boolean;
 }
 export interface RestoreRequest { mode: 'new' | 'replace'; targetMajor?: number; confirmName?: string }
 export type RestoreStep = 'starting' | 'pre-backup' | 'creating' | 'loading' | 'checking' | 'swapping' | 'done';
@@ -271,7 +275,7 @@ export interface RestoreJobView {
     - `fail(id, error: string): Promise<BackupRow>`
     - `get(id)`
     - `listForProject(projectId, limit)`
-    - `page(filter: { kind?: 'failed' | 'deleted'; project?: string; before?: number; limit: number })`
+    - `pageOther(filter: { before?: number; limit: number })`: rows with no live project, meaning deleted projects' backups and meta backups, newest first
     - `latestSucceeded(projectId)`
     - `latestAttempt(projectId)` (kinds other than `meta`)
     - `orphanProject(projectId, expiresAt: Date)` (sets `expires_at` on every row of that project; the FK sets `project_id` null on delete)
@@ -291,7 +295,7 @@ export interface RestoreJobView {
       - keeps the sealed secret when `secretAccessKey` is omitted and one is saved, and refuses a first cloud save without one;
       - `{ mode: 'local' }` keeps the saved cloud settings, so switching back needs no retyping;
       - it doesn't test the storage (the route does).
-    - `getSchedule(): Promise<{ time: string; defaultRetentionDays: number }>` (defaults `'03:00'`, `14`)
+    - `getSchedule(): Promise<{ enabled: boolean; time: string; defaultRetentionDays: number }>` (defaults `true`, `'03:00'`, `14`)
     - `setSchedule(...)`
     - `getLastNightlySlot()` / `setLastNightlySlot()` (setting keys `backup_storage`, `backup_schedule`)
   - Declared and exported here; Task 2 imports them from `settings.ts`:
@@ -306,7 +310,7 @@ export interface RestoreJobView {
   - `backup-repo.int.test.ts`:
     - `backup rows survive their project's delete with expires_at set`
     - `latestAttempt ignores meta backups`
-    - `page filters failed and deleted-project backups and pages by id`
+    - `pageOther lists only deleted-project and meta backups and pages by id`
     - `nightly run start returns null for a slot that already ran`
     - `storage secret is stored sealed and never appears in getStorageView`
     - `setStorage without a secret keeps the saved one`
@@ -559,10 +563,11 @@ export class BackupScheduler {
   nextRunAt(): Promise<Date>;
 }
 ```
-- **`projectHealth`** gains a fifth argument, `backup: { lastAttemptFailed: boolean; noGoodBackupFor48h: boolean }`. Either one makes the result `'warning'`; unreachable still wins.
-- **`ProjectSummary.nextBackupAt`** is the next run while the project's backups are on, else null. `lastBackup` is the latest attempt of kind ≠ meta.
+- **`projectHealth`** gains a fifth argument, `backup: { lastAttemptFailed: boolean; noGoodBackupFor48h: boolean }`. Either one makes the result `'warning'`; unreachable still wins. `noGoodBackupFor48h` is false while the project's or the server's nightly backups are off.
+- **`ProjectSummary.nextBackupAt`** is the next run while both the project's and the server's nightly backups are on, else null. `lastBackup` is the latest attempt of kind ≠ meta.
 - **`runNightly`:**
   - It is a no-op when `NightlyRunRepo.start(slot)` returns null.
+  - While the schedule is off, it runs retention only and records a summary with `projectsTotal` 0.
   - It backs up projects sequentially, through `backupProject(…, 'scheduled')`, then the meta backup, the manifest and retention, and records the summary.
   - It arms one retry timer at slot + 30 min for the failed projects (`attempt: 2`) and updates `projects_ok` after the retry.
   - `firstBackupTonight` lists projects created since the last slot.
@@ -588,10 +593,13 @@ export class BackupScheduler {
     - `a slot runs only once even if start() is called twice`
     - `start() catches up a missed slot once`
     - `start() runs with the default local storage`
+    - `with nightly backups off, the slot runs retention only`
+    - `a project with backups off is skipped at 03:00 but Back up now still works`
   - Health:
     - `health is warning after a failed nightly backup`
     - `warning when there has been no good backup for 48 hours`
     - `healthy for a project younger than 48 hours with no backup yet`
+    - `no 48-hour warning while the project's or the server's nightly backups are off`
 - [ ] **Step 2: Run them and watch them fail.**
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run the tests and see them pass.**
@@ -715,9 +723,9 @@ export class RestoreService {
   - → 204; audited `backup.storage_changed` with detail `{ mode, endpoint, bucket, prefix }` for cloud or `{ mode: 'local' }`.
 - `POST /api/backups/storage/test` (an `r2` or `s3` `BackupStorageRequest`; an omitted secret uses the saved one) → `StorageTestResult`. It always answers 200 with `ok` and a message, never the secret. `mode: 'local'` is a 400.
 - `GET /api/backups/schedule` → `BackupSchedule`. `timeZone` comes from `Intl.DateTimeFormat().resolvedOptions().timeZone`.
-- `PUT /api/backups/schedule` (`BackupScheduleRequest`; time `HH:MM`, retention 1–365) → 204; the scheduler re-arms; audited.
+- `PUT /api/backups/schedule` (`BackupScheduleRequest`; `enabled` boolean, time `HH:MM`, retention 1–365) → 204; the scheduler re-arms; audited.
 - `GET /api/backups/summary` → `NightlySummary`
-- `GET /api/backups?filter=all|failed|deleted&project=<name>&before=<id>` → `BackupPage` (page size 50, including meta rows under `all`)
+- `GET /api/backups/other?before=<id>` → `BackupPage` (`pageOther`, page size 50): deleted projects' and Basalt's own backups
 - `GET /api/projects/:name/backups` → `ProjectBackups` (latest 100)
 - `POST /api/projects/:name/backups` → 202 `BackupView`
 - `GET /api/backups/:id/download` → 200 stream:
@@ -740,6 +748,7 @@ export class RestoreService {
   - `download streams the object with attachment headers and is audited`
   - `restore into new via the API, then GET /api/restores/:id reaches done`
   - `schedule PUT rejects 24:00 and re-arms nextRunAt`
+  - `schedule PUT with enabled false makes nextBackupAt null for every project`
   - `backup endpoints need a session and state-changing ones need the CSRF token`
   - `the projects list shows lastBackup and nextBackupAt`
   - `main starts with nothing saved (local storage) and stops cleanly` (extend `main.int.test.ts`)
@@ -816,9 +825,8 @@ export function parseDrArgs(argv: string[]): DrArgs | { error: string };  // --a
 - Create: `web/src/lib/backups.ts`, `web/src/lib/backups.test.ts`
 - Modify:
   - `web/src/api/queries.ts`: hooks for every Task 8 endpoint. Project backups refetch every 3 s while any entry is running, else every 30 s with the background flag. The restore job refetches every 2 s until it's done.
-  - `web/src/components/shell/TopNav.tsx`: "Backups" between Server health and Settings, as in mockup 02 §2
-  - `web/src/components/shell/ProjectSidebar.tsx`: Backups enabled
-  - `web/src/router.tsx`: `/backups`, `/projects/$name/backups`
+  - `web/src/components/shell/ProjectSidebar.tsx`: Backups enabled. The top nav doesn't change: there is no `/backups` page.
+  - `web/src/router.tsx`: `/projects/$name/backups`
   - `web/src/pages/project/OverviewPage.tsx`: "Last backup" stat card and Backups panel (latest 3, "Restore…" link to the project Backups page), mockup 01 option A
   - `web/src/pages/ProjectsPage.tsx` and `web/src/components/projects/ProjectsTable.tsx`: "Last night's backups" card and "Last backup" column, mockup 02 §2
 - Test: `web/src/lib/backups.test.ts`
@@ -829,7 +837,7 @@ export function parseDrArgs(argv: string[]): DrArgs | { error: string };  // --a
 export function kindLabel(k: BackupKind): string;                  // Nightly | Manual | Before restore | Before delete
 export function formatWhen(iso: string, now: Date): string;        // 'Today, 03:00' | 'Yesterday, 03:30' | 'Dec 19, 16:42' | 'Dec 19 2025, 16:42' (other year)
 export function formatTook(startIso: string, endIso: string | null, now: Date): string; // '0:42', '12:05', '1:02:10'; running → '0:18 so far'
-export function lastBackupCell(s: ProjectSummary, now: Date): { text: string; tone: 'ok' | 'bad' | 'muted' }; // '✓ Today 03:00' | '✕ Failed' | 'Tonight 03:00' (none yet) | 'Off' (the project's backups are off)
+export function lastBackupCell(s: ProjectSummary, now: Date): { text: string; tone: 'ok' | 'bad' | 'muted' }; // '✓ Today 03:00' | '✕ Failed' | 'Tonight 03:00' (none yet) | 'Off' (the project's or the server's nightly backups are off)
 export function nightlyCard(n: NightlySummary): { value: string; tone: 'ok' | 'bad' | 'muted'; note: string | null };
 export function restoreNamePreview(base: string, startedAtIso: string): string; // same rule as server restoreProjectName
 ```
@@ -840,7 +848,7 @@ export function restoreNamePreview(base: string, startedAtIso: string): string; 
   - `formatWhen` covers today, yesterday, this year and another year.
   - `formatTook` covers three lengths and running.
   - `lastBackupCell` covers four states.
-  - `nightlyCard` covers all ok, some failed, never run, and the note "Saved on this VPS only" when storage is local.
+  - `nightlyCard` covers all ok, some failed, never run, nightly backups off ("Off"), and the note "Saved on this VPS only" when storage is local.
   - `restoreNamePreview` runs the fixture rows.
 - [ ] **Step 2: Run them and watch them fail.** Run `npm test -w web -- backups`.
 - [ ] **Step 3: Implement the lib, the hooks, the navigation and the two page changes.**
@@ -858,8 +866,9 @@ export function restoreNamePreview(base: string, startedAtIso: string): string; 
 - Modify: `web/src/router.tsx`
 
 **Behaviour (mockup 04 §1, §2):**
-- **Header:** "Back up now" button (disabled while one runs; a 409 shows its message as a toast), and a summary strip with Last backup, Next backup with the time zone, Kept for, and Backups stored.
-- **Where backups are kept,** from the storage query: with cloud storage the header meta reads "Saved off the VPS to <provider> · <bucket>" (mockup 04 §1). On this VPS it reads "Saved on this VPS", and a slim notice above the table says "Backups are only on this VPS." with a "Set up Cloudflare R2" link to `/backups`.
+- **Header:** a "Nightly backups on/off" switch bound to the project's `backupsEnabled` (the existing project update; same flag as its Settings), the "Back up now" button (disabled while one runs; a 409 shows its message as a toast), and a summary strip with Last backup, Next backup with the time zone, Kept for, and Backups stored. The meta line ends with a "Storage settings" link to `/settings#backups`.
+- **Off:** with the project's switch off, the warning box from mockup 04 §1b ("Nightly backups are off for this project. Its N existing backups are kept until they expire…"). With the server's switch off, the box says nightly backups are off for every project and links to `/settings#backups`.
+- **Where backups are kept,** from the storage query: with cloud storage the header meta reads "Saved off the VPS to <provider> · <bucket>" (mockup 04 §1). On this VPS it reads "Saved on this VPS", and a slim notice above the table says "Backups are only on this VPS." with a "Set up Cloudflare R2" link to `/settings#backups`.
 - **The table** shows rows with a running spinner and "so far", a failed row with the error text under the status, and Download (a plain link to the download endpoint) plus Restore… only when `downloadable` / `restorable`. "In previous storage" rows (an older cloud location) show that text instead of the actions.
 - **RestoreDialog:**
   - The two choices, with "Into a new database" pre-selected and tagged Recommended.
@@ -881,15 +890,17 @@ export function restoreNamePreview(base: string, startedAtIso: string): string; 
 - [ ] **Step 4: Run the tests and see them pass.** Run `npm test -w web` and typecheck. Screenshot the page and the dialog in all three states against the dev stack and compare them with mockup 04 §1–§2.
 - [ ] **Step 5: Commit.** `feat(m3-web): project backups page and restore dialog`
 
-### Task 12: Global Backups page and the delete dialog
+### Task 12: Settings → Backups and the delete dialog
 
 **Files:**
 - Create:
-  - `web/src/pages/BackupsPage.tsx`
+  - `web/src/pages/settings/BackupsSection.tsx`
   - `web/src/components/backups/StorageForm.tsx`, `ScheduleForm.tsx`, `NightlySummary.tsx`
-- Modify: `web/src/pages/project/ProjectSettingsPage.tsx` (delete dialog and Backups section copy)
+- Modify:
+  - `web/src/pages/SettingsPage.tsx`: the Backups section after Defaults, with the anchor `backups`; a row of section links at the top (Defaults, Backups, Public address, Postgres versions, Account, Activity) that scroll to each section
+  - `web/src/pages/project/ProjectSettingsPage.tsx` (delete dialog and Backups section copy)
 
-**Behaviour (mockup 04 §3, §4):**
+**Behaviour (mockup 04 §3, §3b, §4):**
 - **StorageForm ("Where backups go"):**
   - A `Segmented` choice: **This VPS** (the default), **Cloudflare R2**, **Other S3**.
   - **This VPS:** the folder path, the free disk ("31 GB free of 80 GB") and the space used by backups. It shows the warning "These backups live on the same disk as your databases. If the VPS is lost, they're lost too." and a "Set up Cloudflare R2" button that switches the choice. Save appears only when switching back from cloud.
@@ -898,11 +909,10 @@ export function restoreNamePreview(base: string, startedAtIso: string): string; 
   - The secret placeholder is "Saved · type to replace" when one is set; it is required on the first cloud save.
   - Cloud buttons: "Test connection" (sends the form as typed and shows the ok or failure box) and "Save" (the server tests again first; a failure shows the same box and nothing changes).
   - The header badge reads "This VPS only" for local, "✓ Connected" after a passing test or save in this session, and "Saved" otherwise.
-- **Local banner** at the top of the page while storage is This VPS: "Backups are only on this VPS. They protect against mistakes, not against losing the server." with a "Set up Cloudflare R2" link (mockup 04 §3b).
-- **ScheduleForm:** time and default retention, with the time-zone hint and the keep-3 note.
+- **Local banner** at the top of the section while storage is This VPS: "Backups are only on this VPS. They protect against mistakes, not against losing the server." with a "Set up Cloudflare R2" link (mockup 04 §3b).
+- **ScheduleForm:** the "Nightly backups" switch for the whole server ("Off stops the nightly run for every project. Back up now, and the backups before a delete or a replace, still run."), the time and the default retention, with the time-zone hint and the keep-3 note.
 - **NightlySummary:** three cards: last night, Basalt's own data, and the recovery list. With local storage the middle card shows the disk used by backups, the free space and the 15% floor instead (mockup 04 §3b).
-- **The all-backups table:**
-  - Filters: All, Failed, and Deleted projects (`Segmented`), plus a project filter.
+- **The "Deleted projects and Basalt's own data" table** (`GET /api/backups/other`), headed by the note "A live project's backups are on its own Backups page.":
   - Rows of deleted projects show "deleted <date>" and "Kept until <date>", with "Restore as new…", which opens `RestoreDialog` locked to new.
   - The Basalt's-own-data row offers Download only.
   - Load more, as in the audit log.
@@ -921,8 +931,8 @@ export function restoreNamePreview(base: string, startedAtIso: string): string; 
   - `deleteDialogMode(lastErrorCode: string | null, skipTicked: boolean): 'backup-then-delete' | 'backup-failed' | 'skip-backup'`. The "to this VPS" copy comes from the storage mode.
 - [ ] **Step 2: Run them and watch them fail.**
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the tests and see them pass.** Run `npm test -w web` and typecheck. Screenshot the page in both storage modes and the three delete states, and compare them with mockup 04 §3, §3b and §4.
-- [ ] **Step 5: Commit.** `feat(m3-web): backups page with storage choice, schedule and every backup; delete backs up first`
+- [ ] **Step 4: Run the tests and see them pass.** Run `npm test -w web` and typecheck. Screenshot the Settings section in both storage modes and the three delete states, and compare them with mockup 04 §3, §3b and §4.
+- [ ] **Step 5: Commit.** `feat(m3-web): Settings → Backups with storage choice, schedule switch and deleted projects' backups; delete backs up first`
 
 ### Task 13: Deploy, install guide and full-stack e2e
 
@@ -941,7 +951,7 @@ export function restoreNamePreview(base: string, startedAtIso: string): string; 
 **install.md gains these sections:**
 1. **"Backups":**
    - Out of the box, backups go to the `backups` volume on the VPS. They protect against mistakes, not against losing the VPS. Local backups stop at 15% free disk.
-   - **Set up Cloudflare R2 on the Backups page:**
+   - **Set up Cloudflare R2 in Settings → Backups:**
      1. In Cloudflare, create a bucket.
      2. R2 → Manage API tokens → create a token with Object Read & Write, applied to that bucket only.
      3. Copy the Account ID, Access Key ID and Secret Access Key into the page.
@@ -967,15 +977,15 @@ export function restoreNamePreview(base: string, startedAtIso: string): string; 
    - DNS A record only.
    - Ports 80/443, and an existing reverse proxy.
    - `BASALT_PG_VERSIONS`, the RAM note, and `TZ`.
-   - `init.sh`, `up`, setup, **Cloudflare R2 on the Backups page** (Test connection, then Save), and **Back up now on a throwaway project, then restore it as new**. Live apps move only after this, once backups leave the VPS.
+   - `init.sh`, `up`, setup, **Cloudflare R2 in Settings → Backups** (Test connection, then Save), and **Back up now on a throwaway project, then restore it as new**. Live apps move only after this, once backups leave the VPS.
 5. **"Upgrading from M2":** `git pull`, re-run `init.sh` (no new secrets), and `up -d --build`, which also creates the `backups` volume. Nothing else changes.
 
 **e2e (`m3.spec.ts`, Compose stack with the e2e override):**
-1. Sign in. The Backups page shows "This VPS" and the local banner, with nothing to set up.
+1. Sign in. The top nav has no Backups item. Settings → Backups shows "This VPS" and the local banner, with nothing to set up.
 2. Create a project and insert rows over the elsewhere URL with internet on, or through a container as M2 did.
 3. Back up now; the row reaches "Done". `docker compose exec basalt-app ls /var/lib/basalt/backups/projects/<name>` lists one `.dump`.
 4. Download; the file starts with `PGDMP`.
-5. Restore into new; open the new project; the rows are there.
+5. Restore into new; open the new project; the rows are there. Turn the project's nightly backups off on its Backups page: the notice shows and the Projects list says "Off". Turn them back on.
 6. Create the bucket with `@aws-sdk/client-s3` from the test against `http://127.0.0.1:9000`. Choose Other S3 (`http://minio:9000`) and Save with a wrong secret first: the failure box shows and the mode stays "This VPS". Then Test connection with the right secret (ok) and Save.
 7. Change rows, then Back up now: the new backup is in the bucket. Replace from the first (local) backup: the rows are back and a "Before restore" backup is listed.
 8. Delete the project; "Back up and delete" succeeds; under Backups → Deleted projects its "Before delete" row offers Restore as new.

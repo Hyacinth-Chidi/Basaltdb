@@ -164,7 +164,7 @@ Metadata lives in a dedicated **`basalt` database on the primary server**, with 
 ## 8. Screens and behaviour
 
 The structure has **two levels**, as in the mockups:
-- **Global pages** use a top nav: **Projects · Server health · Backups · Settings**.
+- **Global pages** use a top nav: **Projects · Server health · Settings**. Backups have no top-menu item (owner's decision, 2026-12-22): each project's backups are in its sidebar, and the server-wide backup settings are a section of Settings.
 - **Project pages** use a left sidebar: project switcher, **Overview · SQL Editor · Tables · Backups · Monitoring · Settings**, then **All projects · Server health**.
 
 ### 8.1 First run and login
@@ -288,7 +288,7 @@ The manual procedure is documented, and an automated test runs a full recover-fr
 
 **The metadata database (`basalt`) is backed up nightly too**, because it holds the encrypted passwords.
 
-**The global Backups page** has the storage choice (This VPS, Cloudflare R2, Other S3) with a **Test connection** button, the schedule, last night's summary, and every backup across all projects.
+**Settings → Backups** has the storage choice (This VPS, Cloudflare R2, Other S3) with a **Test connection** button, the schedule with a **Nightly backups on/off** switch for the whole server, last night's summary, and the backups of deleted projects and of Basalt's own data. Each project's Backups page also has its own on/off switch (the project's existing backups setting). Off stops the nightly run only: Back up now and the backups taken before a delete or a replace still run.
 
 **Coverage:** adopted projects on connected servers are backed up the same way.
 
@@ -417,7 +417,7 @@ The builder may swap minor libraries if they keep the same role. Verify the curr
 2. Generate secrets with `deploy/init.sh`: `BASALT_SECRET_KEY`, the `basalt_admin` password and the self-signed Postgres certificate.
 3. Run `docker compose up -d --build`.
 4. Open `https://<domain>`, then create the admin and enrol 2FA.
-5. On the Backups page, set up Cloudflare R2 (or another S3-compatible service) and click **Test connection**. Until then backups stay on the VPS.
+5. In Settings → Backups, set up Cloudflare R2 (or another S3-compatible service) and click **Test connection**. Until then backups stay on the VPS.
 6. Connect the existing Postgres server(s) and adopt their databases.
 
 **Upgrades:** `git pull && docker compose up -d --build`. Migrations run on start. Minor Postgres releases arrive by bumping the pinned image tags. Moving a project to a newer major version is the phase-2 "Upgrade" button. Until then, the documented route is backup, then restore into the newer version's server.
@@ -489,5 +489,5 @@ None of these block building.
 - Where the git remote lives, so the VPS can clone the repo. Needed by M3.
 - Whether the VPS already runs a reverse proxy on 80/443 (nginx, Traefik, Caddy). If it does, the bundled Caddy is skipped.
 - The dashboard domain and the public host for "hosted elsewhere" URLs.
-- Which S3-compatible storage to use for backups: **answered 2026-12-22**, Cloudflare R2, set up on the Backups page.
+- Which S3-compatible storage to use for backups: **answered 2026-12-22**, Cloudflare R2, set up in Settings → Backups.
 - Which Postgres versions to turn on (suggested: 17 and 18, plus 19 if wanted), and how much RAM the VPS has.
