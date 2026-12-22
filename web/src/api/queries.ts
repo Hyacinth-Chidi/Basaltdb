@@ -26,6 +26,7 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
+  type QueryClient,
   type UseInfiniteQueryResult,
   type InfiniteData,
   type UseMutationResult,
@@ -146,11 +147,31 @@ export function useBackupSchedule(): UseQueryResult<BackupSchedule> {
   return useQuery({ queryKey: ['backups', 'schedule'], queryFn: () => api<BackupSchedule>('/api/backups/schedule') });
 }
 
-/** One restore, polled every 2 s until it is done or failed. With a null id nothing is fetched. */
-export function useRestoreJob(id: number | null): UseQueryResult<RestoreJobView> {
+/** Everything a restore changes: the source project's backups and overview, and the projects list (a new project appears). */
+function refreshAfterRestore(qc: QueryClient, projectName: string | null): Promise<unknown> {
+  return Promise.all([
+    qc.invalidateQueries({ queryKey: ['projects'] }),
+    ...(projectName === null ? [] : [qc.invalidateQueries({ queryKey: ['project', projectName] })]),
+  ]);
+}
+
+/** Fetches the job; once it is no longer running, refreshes what the restore changed. */
+export async function fetchRestoreJob(qc: QueryClient, id: number, projectName: string | null, signal?: AbortSignal): Promise<RestoreJobView> {
+  const job = await api<RestoreJobView>(`/api/restores/${id}`, { background: true, signal });
+  if (job.status !== 'running') await refreshAfterRestore(qc, projectName);
+  return job;
+}
+
+/**
+ * One restore, polled every 2 s until it is done or failed. With a null id nothing is fetched.
+ * When the job reaches its end, the projects list and the source project's data are refreshed
+ * (a restore-into-new creates its project only then). Pass the source project's name.
+ */
+export function useRestoreJob(id: number | null, projectName: string | null = null): UseQueryResult<RestoreJobView> {
+  const qc = useQueryClient();
   return useQuery({
     queryKey: ['restore', id],
-    queryFn: ({ signal }) => api<RestoreJobView>(`/api/restores/${id}`, { background: true, signal }),
+    queryFn: ({ signal }) => fetchRestoreJob(qc, id ?? 0, projectName, signal),
     enabled: id !== null,
     refetchInterval: (query) => (query.state.data?.status === 'running' || query.state.data === undefined ? 2_000 : false),
   });
@@ -187,10 +208,11 @@ export function useSaveBackupSchedule(): UseMutationResult<void, Error, BackupSc
 }
 
 /** Starts a restore of one backup; poll the returned job with `useRestoreJob`. */
-export function useRestoreBackup(): UseMutationResult<RestoreJobView, Error, { id: number; request: RestoreRequest }> {
+export function useRestoreBackup(projectName: string | null): UseMutationResult<RestoreJobView, Error, { id: number; request: RestoreRequest }> {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, request }) => api<RestoreJobView>(`/api/backups/${id}/restore`, { method: 'POST', body: request }),
-    onSettled: () => qc.invalidateQueries({ queryKey: ['projects'] }),
+    // The pre-restore backup shows up at once; the job's end refreshes again (see useRestoreJob).
+    onSettled: () => refreshAfterRestore(qc, projectName),
   });
 }
