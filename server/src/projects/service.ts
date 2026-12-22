@@ -2,6 +2,9 @@ import type pg from 'pg';
 import { z } from 'zod';
 import type { CreateProjectRequest, UpdateProjectRequest } from '@basalt/shared';
 import { audit } from '../audit/audit.js';
+import type { JobQueue } from '../backups/queue.js';
+import type { BackupRepo } from '../backups/repo.js';
+import { BackupFailed, type BackupService } from '../backups/service.js';
 import type { BackupSettings } from '../backups/settings.js';
 import type { Config } from '../config.js';
 import { AppError } from '../errors.js';
@@ -25,6 +28,8 @@ export interface ProjectServiceOptions {
   logger?: HbaLogger;
   /** Source of the default retention for new projects (14 days when absent). */
   backupSettings?: BackupSettings;
+  /** Pre-delete backups. Without it, delete takes no backup (and audits none). */
+  backups?: { service: Pick<BackupService, 'backupProject'>; queue: Pick<JobQueue, 'busy'>; repo: Pick<BackupRepo, 'orphanProject'> };
   /** Overridable so tests can replace a single admin function. */
   pgAdmin?: PgAdmin;
   /** Delay of the second cut-off pass, from authentication_timeout in seconds. Default: that plus 2 s. */
@@ -151,16 +156,29 @@ export class ProjectService {
     return { project: project!, password };
   }
 
-  async remove(name: string, confirmName: string, ctx: { ip: string }): Promise<void> {
-    const { repo, pools, hba, meta } = this.o;
+  async remove(name: string, confirmName: string, ctx: { ip: string }, opts: { skipBackup?: boolean } = {}): Promise<void> {
+    const { repo, pools, hba, meta, backups } = this.o;
     const project = await repo.getReady(name);
     if (!project) throw new AppError(404, 'not_found', 'No such project.');
     if (confirmName !== name) throw new AppError(400, 'confirm_mismatch', 'Type the project name to confirm.');
+    if (backups?.queue.busy(project.name)) {
+      throw new AppError(409, 'busy', `A backup or restore of ${name} is running. Try again when it has finished.`);
+    }
     const pool = pools.get(project.majorVersion);
     try {
       await pool.query('select 1');
     } catch {
       throw new AppError(409, 'version_unavailable', `Postgres ${project.majorVersion} isn’t running right now.`);
+    }
+    const detail = backups ? { backup: opts.skipBackup ? 'skipped' : 'taken' } : undefined;
+    if (backups && !opts.skipBackup) {
+      try {
+        await backups.service.backupProject(project, 'pre-delete');
+      } catch (e) {
+        if (e instanceof AppError && e.code === 'busy') throw e;
+        const message = e instanceof BackupFailed ? (e.backup.error ?? e.message) : reason(e);
+        throw new AppError(502, 'backup_failed', `Couldn’t back up ${name} before deleting it, so nothing was deleted: ${message}`);
+      }
     }
     await repo.setStatus(project.id, 'deleting');
     try {
@@ -174,12 +192,14 @@ export class ProjectService {
       } else {
         this.logger.error(`Delete of “${name}” stopped part-way; it stays in “deleting” for startup recovery: ${reason(e)}`);
         // The database is gone (or we can't tell): record the deletion, leave the row for recovery.
-        if (stillThere === false) await audit(meta, { action: 'project.deleted', target: name, ip: ctx.ip }).catch(() => {});
+        if (stillThere === false) await audit(meta, { action: 'project.deleted', target: name, ip: ctx.ip, ...(detail && { detail }) }).catch(() => {});
       }
       throw new AppError(500, 'delete_failed', `Couldn’t delete the project: ${reason(e)}`);
     }
     try {
-      await audit(meta, { action: 'project.deleted', target: name, ip: ctx.ip });
+      // Before the row goes (the FK then detaches the backups): they keep a valid expiry.
+      await backups?.repo.orphanProject(project.id, new Date(Date.now() + project.retentionDays * 86_400_000));
+      await audit(meta, { action: 'project.deleted', target: name, ip: ctx.ip, ...(detail && { detail }) });
       if (project.internetAccess) await hba.sync(project.majorVersion);
       await repo.delete(project.id);
     } catch (e) {

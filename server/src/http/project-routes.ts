@@ -15,7 +15,7 @@ const createBody = z.object({
   name: z.string().max(100), majorVersion: z.number().int(), backupsEnabled: z.boolean(), internetAccess: z.boolean(),
 });
 const revealBody = z.object({ via: z.enum(['show', 'copy']) });
-const deleteBody = z.object({ confirmName: z.string().max(100) });
+const deleteBody = z.object({ confirmName: z.string().max(100), skipBackup: z.boolean().optional() });
 const auditQuery = z.object({
   before: z.coerce.number().int().positive().optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
@@ -114,8 +114,8 @@ export function registerProjectRoutes(app: FastifyInstance, deps: RouteDeps): vo
   });
 
   app.delete('/api/projects/:name', guard, async (req, reply) => {
-    const { confirmName } = deleteBody.parse(req.body);
-    await projects.remove(name.parse(req.params).name, confirmName, { ip: req.ip });
+    const { confirmName, skipBackup } = deleteBody.parse(req.body);
+    await projects.remove(name.parse(req.params).name, confirmName, { ip: req.ip }, { skipBackup: skipBackup === true });
     return reply.code(204).send();
   });
 
