@@ -21,6 +21,34 @@ import type { BackupStore } from './store.js';
 
 const reason = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
+/**
+ * What the manifest offers disaster recovery. Never the safety copies taken before a restore or a delete: right after
+ * a replace, they hold the state the owner rolled back from.
+ */
+const RECOVERY_KINDS: readonly BackupKind[] = ['scheduled', 'manual'];
+
+/** The server is turned off in Basalt (no enabled managed server for the version). */
+class ServerOff extends Error {}
+
+/**
+ * Connection failures that mean nobody is there to answer (refused, unreachable, a name Docker no longer resolves
+ * because the container is stopped, a timeout, or a server starting up or shutting down), as opposed to a server
+ * that answers and refuses us (a wrong password, too many connections).
+ */
+const DOWN_CODES = new Set([
+  'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'ENOTFOUND', 'EAI_AGAIN',
+  '57P01', '57P02', '57P03',
+]);
+
+function serverDown(e: unknown): boolean {
+  if (e instanceof ServerOff) return true;
+  const err = e as { code?: unknown; message?: unknown; errors?: unknown[] };
+  // A host with several addresses fails with an AggregateError of one error per address.
+  const codes = [err.code, ...(Array.isArray(err.errors) ? err.errors.map((x) => (x as { code?: unknown }).code) : [])];
+  if (codes.some((c) => typeof c === 'string' && DOWN_CODES.has(c))) return true;
+  return typeof err.message === 'string' && /connection timeout|Connection terminated unexpectedly/i.test(err.message);
+}
+
 /** A backup or restore of the project is queued or running (HTTP 409 `busy`). No row was written. */
 export class BackupBusy extends AppError {
   constructor(readonly projectName: string) {
@@ -47,7 +75,7 @@ export interface BackupServiceOptions {
 interface Source {
   row: Omit<NewBackup, 'id' | 'location' | 'storageKey'>;
   key: (id: number, at: Date) => string;
-  /** A pool on the database's server; rejects when that server isn't running. */
+  /** A pool on the database's server; rejects when it can't be reached (ServerOff when it is turned off). */
   pool: () => Promise<pg.Pool>;
 }
 
@@ -116,8 +144,9 @@ export class BackupService {
   }
 
   /**
-   * Signs and writes manifest.json to the current store: each ready project's latest succeeded backup in that
-   * location, and the latest succeeded meta backup there. A failure throws; the backups it lists are unaffected.
+   * Signs and writes manifest.json to the current store: each ready project's latest succeeded nightly or manual
+   * backup in that location (RECOVERY_KINDS), and the latest succeeded meta backup there. A failure throws; the
+   * backups it lists are unaffected.
    */
   async writeManifest(): Promise<void> {
     const store = await this.currentStore();
@@ -125,11 +154,11 @@ export class BackupService {
     const entry = (b: BackupRow) => ({ key: b.storageKey, sha256: b.sha256!, at: b.startedAt.toISOString() });
     const projects: Manifest['projects'] = [];
     for (const p of await this.o.projects.listReady()) {
-      const b = await this.o.repo.latestSucceededIn(p.id, location);
+      const b = await this.o.repo.latestSucceededIn(p.id, location, RECOVERY_KINDS);
       if (b) projects.push({ name: p.name, majorVersion: p.majorVersion, dbName: p.dbName, roleName: p.roleName, backup: entry(b) });
     }
     projects.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    const metaRow = await this.o.repo.latestSucceededIn(null, location);
+    const metaRow = await this.o.repo.latestSucceededIn(null, location, ['meta']);
     const body: Manifest = {
       version: 1, writtenAt: this.clock().toISOString(), primaryMajor: this.o.config.pgPrimaryVersion,
       meta: metaRow ? entry(metaRow) : null, projects,
@@ -187,7 +216,7 @@ export class BackupService {
       },
       key: (id, at) => projectKey(project.name, kind, id, at),
       pool: async () => {
-        if (!(await this.o.registry.managedServer(major))) throw new Error(`Postgres ${major} is turned off`);
+        if (!(await this.o.registry.managedServer(major))) throw new ServerOff(`Postgres ${major} is turned off`);
         const pool = this.o.pools.get(major);
         await pool.query('select 1');
         return pool;
@@ -251,8 +280,11 @@ export class BackupService {
     let pool: pg.Pool;
     try {
       pool = await source.pool();
-    } catch {
-      return this.fail(row, `Postgres ${row.majorVersion} isn't running`);
+    } catch (e) {
+      this.logger.warn(`Backup ${row.id}: couldn't reach Postgres ${row.majorVersion}: ${reason(e)}`);
+      return this.fail(row, serverDown(e)
+        ? `Postgres ${row.majorVersion} isn't running`
+        : `Couldn't connect to Postgres ${row.majorVersion}: ${reason(e)}`);
     }
     if (store === this.o.local) {
       let size: number;

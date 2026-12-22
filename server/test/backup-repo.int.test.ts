@@ -81,6 +81,22 @@ it('latestAttempt ignores meta backups', async () => {
   expect((await backups.listForProject(pid, 2)).length).toBe(2);
 });
 
+it('latestSucceededIn picks the newest succeeded backup of the given kinds in one location', async () => {
+  const pid = await project('manifested');
+  const done = async (b: NewBackup) => backups.finish((await backups.insertRunning(b)).id, { sizeBytes: 1, sha256: 'x' });
+  const nightly = await done(newBackup(pid, 'manifested', { kind: 'scheduled', location: 'loc-a' }));
+  const preRestore = await done(newBackup(pid, 'manifested', { kind: 'pre-restore', location: 'loc-a' }));
+  await done(newBackup(pid, 'manifested', { kind: 'manual', location: 'loc-b' }));
+  await backups.fail((await backups.insertRunning(newBackup(pid, 'manifested', { kind: 'manual', location: 'loc-a' }))).id, 'boom');
+  const metaRow = await done(newBackup(null, null, { kind: 'meta', dbName: 'basalt', location: 'loc-a' }));
+
+  expect((await backups.latestSucceededIn(pid, 'loc-a', ['scheduled', 'manual']))!.id).toBe(nightly.id);
+  expect((await backups.latestSucceededIn(pid, 'loc-a', ['scheduled', 'manual', 'pre-restore']))!.id).toBe(preRestore.id);
+  expect(await backups.latestSucceededIn(pid, 'loc-c', ['scheduled', 'manual'])).toBeNull();
+  expect((await backups.latestSucceededIn(null, 'loc-a', ['meta']))!.id).toBe(metaRow.id);
+  expect(await backups.latestSucceededIn(pid, 'loc-a', ['meta'])).toBeNull();
+});
+
 it('pageOther lists only deleted-project and meta backups and pages by id', async () => {
   const live = await project('still-live');
   await backups.insertRunning(newBackup(live, 'still-live'));

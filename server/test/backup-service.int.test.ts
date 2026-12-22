@@ -21,7 +21,7 @@ import { BackupSettings } from '../src/backups/settings.js';
 import { readAll } from '../src/backups/store.js';
 import type { Config } from '../src/config.js';
 import { createPool, ensureMetaDatabase, runMigrations } from '../src/db/meta.js';
-import { HbaManager } from '../src/hba/manager.js';
+import { HbaManager, type HbaLogger } from '../src/hba/manager.js';
 import { ProjectRepo, type ProjectRow } from '../src/projects/repo.js';
 import { ProjectService } from '../src/projects/service.js';
 import { AdminPools } from '../src/servers/admin-pools.js';
@@ -106,6 +106,12 @@ function service(over: Partial<BackupServiceOptions> = {}): BackupService {
   return new BackupService({
     repo, projects: projectRepo, settings, tools, queue, meta, config, registry, pools, logger: quiet, local, ...over,
   });
+}
+
+/** A logger that keeps the warnings it is given. */
+function capturingLogger(): { logger: HbaLogger; warnings: string[] } {
+  const warnings: string[] = [];
+  return { warnings, logger: { info: () => {}, warn: (m) => warnings.push(m), error: (m) => warnings.push(m) } };
 }
 
 /** The real tools, counting how often a tool was started. */
@@ -324,13 +330,45 @@ describe('BackupService', () => {
 
   it('a dump of a stopped server fails with "isn\'t running"', async () => {
     const counting = countingTools();
-    const err = await service({ tools: counting.tools }).backupProject(legacy, 'scheduled').catch((e: unknown) => e);
+    const log = capturingLogger();
+    const err = await service({ tools: counting.tools, logger: log.logger }).backupProject(legacy, 'scheduled').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(BackupFailed);
-    expect((err as BackupFailed).backup).toMatchObject({
+    const row = (err as BackupFailed).backup;
+    expect(row).toMatchObject({
       status: 'failed', error: "Postgres 17 isn't running", projectName: 'legacy', majorVersion: 17, location: 'local',
     });
+    // The log keeps the actual cause.
+    expect(log.warnings).toEqual([expect.stringMatching(new RegExp(`^Backup ${row.id}: couldn't reach Postgres 17: .*ECONNREFUSED`))]);
     expect(counting.runs()).toBe(0);
-    expect(await exists(path.join(root, (err as BackupFailed).backup.storageKey))).toBe(false);
+    expect(await exists(path.join(root, row.storageKey))).toBe(false);
+  });
+
+  it('a server that answers but refuses the connection fails with the real cause, which is also logged', async () => {
+    // A wrong admin password: Postgres 18 is up and serving, so "isn't running" would be wrong.
+    const wrong = new AdminPools({ ...config, pgAdminPassword: 'not-the-admin-password' });
+    const counting = countingTools();
+    try {
+      const log = capturingLogger();
+      const err = await service({ pools: wrong, tools: counting.tools, logger: log.logger }).backupProject(shop, 'manual')
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(BackupFailed);
+      const row = (err as BackupFailed).backup;
+      const cause = 'password authentication failed for user "basalt_admin"';
+      expect(row).toMatchObject({ status: 'failed', error: `Couldn't connect to Postgres 18: ${cause}` });
+      expect(log.warnings).toEqual([`Backup ${row.id}: couldn't reach Postgres 18: ${cause}`]);
+    } finally {
+      await wrong.closeAll();
+    }
+
+    // Any other failure on the way is named too, not passed off as a stopped server.
+    const log = capturingLogger();
+    const broken = { get: () => { throw new Error('No Postgres endpoint configured for version 18'); } } as unknown as AdminPools;
+    const err = await service({ pools: broken, tools: counting.tools, logger: log.logger }).backupProject(shop, 'manual')
+      .catch((e: unknown) => e);
+    const row = (err as BackupFailed).backup;
+    expect(row.error).toBe("Couldn't connect to Postgres 18: No Postgres endpoint configured for version 18");
+    expect(log.warnings).toEqual([`Backup ${row.id}: couldn't reach Postgres 18: No Postgres endpoint configured for version 18`]);
+    expect(counting.runs()).toBe(0);
   });
 
   it('a second backup of the same project while one runs is busy', async () => {
@@ -403,6 +441,22 @@ describe('BackupService', () => {
         backup: { key: latest.storageKey, sha256: latest.sha256, at: latest.startedAt.toISOString() },
       }],
     });
+  });
+
+  it('the manifest skips pre-restore and pre-delete backups', async () => {
+    // Right after a replace, the newest backup is the state the owner rolled back from; recovery must not bring it back.
+    const bucket = await useCloud({ prefix: 'rolled-back/' });
+    const nightly = await backups.backupProject(shop, 'scheduled');
+    await backups.backupProject(shop, 'pre-restore');
+    await backups.backupProject(shop, 'pre-delete');
+    await backups.writeManifest();
+    const signed = await bucket.getJson<SignedManifest>(MANIFEST_KEY);
+    expect(verifyManifest(config.secretKey, signed)).toBe(true);
+    expect(signed.body.projects).toEqual([{
+      name: 'shop', majorVersion: 18, dbName: 'shop', roleName: 'shop',
+      backup: { key: nightly.storageKey, sha256: nightly.sha256, at: nightly.startedAt.toISOString() },
+    }]);
+    expect(signed.body.meta).toBeNull();
   });
 
   it('startup recovery marks running rows failed', async () => {

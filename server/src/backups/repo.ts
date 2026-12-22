@@ -90,14 +90,16 @@ export class BackupRepo {
     return rows[0] ? toBackup(rows[0]) : null;
   }
 
-  /** The newest succeeded backup in `location`: of the project, or with `null`, of Basalt's own database (meta). */
-  async latestSucceededIn(projectId: number | null, location: string): Promise<BackupRow | null> {
+  /**
+   * The newest succeeded backup of one of `kinds` in `location`: of the project, or with `null`, of no project
+   * (Basalt's own database with `['meta']`).
+   */
+  async latestSucceededIn(projectId: number | null, location: string, kinds: readonly BackupKind[]): Promise<BackupRow | null> {
     const { rows } = await this.meta.query<Raw>(
       `select * from backup
-       where status = 'succeeded' and location = $2
-         and (case when $1::int is null then kind = 'meta' else project_id = $1 and kind <> 'meta' end)
+       where status = 'succeeded' and location = $2 and kind = any($3::text[]) and project_id is not distinct from $1::int
        order by started_at desc, id desc limit 1`,
-      [projectId, location],
+      [projectId, location, kinds],
     );
     return rows[0] ? toBackup(rows[0]) : null;
   }
