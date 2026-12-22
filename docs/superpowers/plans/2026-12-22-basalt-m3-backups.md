@@ -35,7 +35,7 @@
 15. **Backups go to the VPS until cloud storage is set up** (owner's request, 2026-12-22). Storage is chosen in Settings → Backups: **This VPS** (the default), **Cloudflare R2** (Account ID, bucket and keys; the endpoint is derived), or **Other S3**. Nightly backups, retention, downloads and restores work the same in every mode, and the pages say plainly when backups exist only on the VPS.
 16. **Storage keys live only in the dashboard** (owner's request, 2026-12-22). They're typed in Settings → Backups and sealed in the `setting` table. No env var or config file carries them. The one exception is `restore-from-storage`, which takes them at run time because the dashboard's database is what it rebuilds.
 17. **Saving cloud storage tests it first.** Save runs the same write, read and delete check as Test connection, and a failing check saves nothing, so tonight's backups never head for a broken bucket. Switching storage never moves existing backups; only new backups go to the new place.
-18. **No Backups item in the top menu** (owner's request, 2026-12-22). Each project's backups stay in its sidebar. The server-wide part (storage, schedule, last night, and the backups of deleted projects and of Basalt's own data) is a **Backups** section of Settings at `/settings#backups`, which the Settings page reaches through a new row of section links.
+18. **No top menu at all; one sidebar everywhere** (owner's request, 2026-12-22: "submenu of the menu it's related to in the sidebar", "be consistent"). Task 10 moves Projects, Server health and Settings into the sidebar the project pages already use, with New project at its top and the account at its bottom, and turns Settings into a submenu of pages. Each project's backups stay in its sidebar. The server-wide part (storage, schedule, last night, and the backups of deleted projects and of Basalt's own data) is the **Backups** page of the Settings submenu, at `/settings/backups`.
 19. **Nightly backups can be turned off** (owner's request, 2026-12-22), for the whole server (a switch in Settings → Backups, default on) and for one project (a switch on its Backups page; the same `backups_enabled` flag as its Settings). Off stops the nightly run only. Back up now, and the safety backups before a delete or a replace, still run, because they are what makes those undoable. Existing backups still expire on schedule. A project whose nightly backups are off never gets the "no good backup for 48 hours" Warning.
 
 **Not in this plan:**
@@ -43,7 +43,7 @@
 - **M5:** adopted projects (dumped with owners and grants), connected servers.
 - **Presigned downloads and per-project schedules.**
 - **Moving existing backups between storages.** Switching storage only changes where new backups go.
-- **The actual install on the VPS.** It is done with the owner after merge, following `docs/install.md` (Task 13 writes the checklist).
+- **The actual install on the VPS.** It is done with the owner after merge, following `docs/install.md` (Task 14 writes the checklist).
 
 ## Global Constraints
 
@@ -94,7 +94,7 @@
   - `restore.started`, `restore.succeeded` and `restore.failed`, with detail `{ mode, backupId, target }`.
   - `project.deleted` gains detail `{ backup: 'taken' | 'skipped' }`.
   - Scheduled backups aren't audited; the backup table is their record.
-- **Mockups:** `04-backups` §1 (project Backups page), §1b (its nightly backups off), §2 (restore dialog: both modes, progress, result), §3 (Settings → Backups, Cloudflare R2 chosen), §3b (storage on this VPS, the default), §4 (delete dialog states). Overview and Projects bits follow `01` option A and `02` §2.
+- **Mockups:** `04-backups` §0 (one sidebar on every page; it replaces the top nav of `02` §2 and the top bar's New project and avatar in `01`), §1 (project Backups page), §1b (its nightly backups off), §2 (restore dialog: both modes, progress, result), §3 (Settings → Backups, Cloudflare R2 chosen), §3b (storage on this VPS, the default), §4 (delete dialog states). Overview and Projects bits follow `01` option A and `02` §2.
 
 ## Review Focus
 
@@ -151,10 +151,12 @@
 - New: `backup-repo.int`, `local-store`, `object-store.int`, `pg-tools.int`, `manifest`, `backup-service.int`, `schedule`, `retention`, `scheduler.int`, `restore.int`, `project-delete-backup.int`, `backup-routes.int`, `dr-drill.int`, `cli-args` (`.test.ts` files)
 
 **Web:**
+- `web/src/components/shell/AppLayout.tsx`, `AppSidebar.tsx` (replacing `TopNav.tsx`, `GlobalLayout.tsx` and `ProjectSidebar.tsx`), `web/src/lib/nav.ts` (+ test)
+- `web/src/pages/settings/`: `AccountPage.tsx`, `PublicAddressPage.tsx`, `DefaultsPage.tsx`, `PostgresVersionsPage.tsx`, `ActivityPage.tsx`, `BackupsPage.tsx` (replacing `pages/SettingsPage.tsx`)
 - `web/src/lib/backups.ts` (+ test)
 - `web/src/components/backups/`: `BackupsTable.tsx`, `RestoreDialog.tsx`, `RestoreProgress.tsx`, `StorageForm.tsx`, `ScheduleForm.tsx`, `NightlySummary.tsx`
-- `web/src/pages/project/BackupsPage.tsx`, `web/src/pages/settings/BackupsSection.tsx`
-- Changed: `router.tsx`, `SettingsPage.tsx`, `ProjectSidebar.tsx`, `OverviewPage.tsx`, `ProjectsPage.tsx`, `ProjectsTable.tsx`, `ProjectSettingsPage.tsx`, `api/queries.ts`
+- `web/src/pages/project/BackupsPage.tsx`
+- Changed: `router.tsx`, `ProjectLayout.tsx`, `AccountMenu.tsx`, `OverviewPage.tsx`, `ProjectsPage.tsx`, `ProjectsTable.tsx`, `ProjectSettingsPage.tsx`, `api/queries.ts`
 
 **Deploy and docs:**
 - `Dockerfile`, `deploy/docker-compose.yml`, `deploy/.env.example`, `deploy/docker-compose.e2e.yml`, `docs/install.md`
@@ -613,7 +615,7 @@ export class BackupScheduler {
   - `server/src/projects/pg-admin.ts`: `createDatabaseFor(pool, { db, owner })` (CREATE DATABASE … OWNER, REVOKE ALL FROM PUBLIC); `swapDatabase(pool, { live, incoming, old })`; `renameDatabase(pool, from, to)`. (`databaseSize` comes from Task 4.) Names are validated with the existing `ident()`; temporary names match `^basalt_(restore|old)_[0-9]+$`.
   - `server/src/projects/names.ts`: `restoreProjectName(base: string, at: Date): string`
   - `server/src/projects/service.ts`: `createForRestore(p: { name: string; majorVersion: number }): Promise<{ project: ProjectRow; password: string; rollback(): Promise<void> }>`. It reuses `create`'s checks, role, marker, row and defaults (internet off, backups on), with no audit row; `rollback` is `create`'s undo (dropOwnedProject, then delete the row)
-  - Create `shared/fixtures/restore-names.json` (rows `{ base, startedAt, expected }`), the cases for `restoreProjectName`; Task 10's web preview reads the same file
+  - Create `shared/fixtures/restore-names.json` (rows `{ base, startedAt, expected }`), the cases for `restoreProjectName`; Task 11's web preview reads the same file
 - Test: `server/test/restore.int.test.ts`, `server/test/names.test.ts`
 
 **Interfaces:**
@@ -819,13 +821,61 @@ export function parseDrArgs(argv: string[]): DrArgs | { error: string };  // --a
 - [ ] **Step 4: Run the tests and see them pass.**
 - [ ] **Step 5: Commit.** `feat(m3): basalt restore-from-storage and the recovery drill`
 
-### Task 10: Web foundation for backups
+### Task 10: One sidebar for every page
+
+The owner asked for no top menu anywhere. Every signed-in page gets the sidebar the project pages already have, and Settings opens into a submenu of pages (mockup 04 §0, §1 and §3). This replaces M1's top nav and splits the one long Settings page.
+
+**Files:**
+- Create:
+  - `web/src/components/shell/AppLayout.tsx`: the sidebar, a breadcrumb bar and the page column, for every signed-in route
+  - `web/src/components/shell/AppSidebar.tsx`, grown from `ProjectSidebar.tsx` (which is removed)
+  - `web/src/lib/nav.ts`, `web/src/lib/nav.test.ts`
+  - `web/src/pages/settings/`: `AccountPage.tsx`, `PublicAddressPage.tsx`, `DefaultsPage.tsx`, `PostgresVersionsPage.tsx`, `ActivityPage.tsx`, each a page around its existing section
+- Modify:
+  - `web/src/router.tsx`: one layout route (`AppLayout`) above `/projects`, `/server-health`, `/settings/*` and `/projects/$name/*`; `/settings` redirects to `/settings/account`
+  - `web/src/components/shell/ProjectLayout.tsx`: still loads the project and shows the not-found, error and loading states, but no longer draws a frame or a top bar
+  - `web/src/components/shell/AccountMenu.tsx`: the trigger is the sidebar's account row, and the menu opens upward
+  - `e2e/m1.spec.ts`, `e2e/m2.spec.ts`, `e2e/helpers.ts`: navigate through the sidebar and the Settings submenu (they run in Task 14)
+- Remove: `web/src/components/shell/TopNav.tsx`, `web/src/components/shell/GlobalLayout.tsx`, `web/src/pages/SettingsPage.tsx` (its Postgres-versions part moves to `PostgresVersionsPage.tsx`)
+
+**Interfaces:**
+- Produces, in `web/src/lib/nav.ts`:
+```ts
+export interface Crumb { label: string; to?: string }
+export function crumbsFor(pathname: string): Crumb[];   // every crumb but the last has `to`
+export const SETTINGS_PAGES: ReadonlyArray<{ to: string; label: string }>;
+// Account /settings/account, Public address /settings/public-address, New-project defaults /settings/defaults,
+// Postgres versions /settings/postgres, Activity log /settings/activity. Task 13 inserts Backups /settings/backups before Activity log.
+export function sidebarState(pathname: string): { projectName: string | null; settingsOpen: boolean };
+```
+
+**Behaviour:**
+- **The sidebar, top to bottom:**
+  - the brand, then a full-width "New project" button;
+  - the project switcher ("Choose a project" when none is open);
+  - the **Project** group (Overview, SQL Editor, Tables, Backups, Monitoring, Settings), only while a project is open. Pages from later milestones stay disabled, as in M2;
+  - the **Server** group: All projects (with the count), Server health, and Settings. Settings is a link to `/settings` plus a chevron button (`aria-expanded`) that opens the submenu;
+  - the footer: "Postgres <n> · " while a project is open, "<n>% disk used", then the account row (avatar, "<username> · 2FA on") that opens the account menu.
+- The Settings submenu is open on every `/settings/*` page and can be toggled elsewhere.
+- **The breadcrumb bar** holds only the crumbs from `crumbsFor`; earlier crumbs are links. It has no buttons or menus.
+- Page widths follow the project pages (max 1100 px). The Midnight tokens don't change.
+
+- [ ] **Step 1: Write the failing tests** in `nav.test.ts`:
+  - `crumbsFor`: `/projects` → Projects; `/projects/shop-api` → Projects › shop-api; `/projects/shop-api/settings` → Projects › shop-api › Settings; `/server-health` → Server health; `/settings/postgres` → Settings › Postgres versions; an unknown path → `[]`.
+  - `sidebarState`: the project name for `/projects/shop-api/backups`, null for `/projects`; `settingsOpen` only under `/settings/`.
+  - `SETTINGS_PAGES` has the order above.
+- [ ] **Step 2: Run them and watch them fail.** Run `npm test -w web -- nav`.
+- [ ] **Step 3: Implement** the layout, the sidebar, the settings pages, the routes and the e2e navigation changes.
+- [ ] **Step 4: Run the tests and see them pass.** Run `npm test -w web` and `npm run typecheck -w web`. Screenshot Projects, Server health, a project's Overview and every Settings page against the dev stack, and compare them with mockup 04 §0, §1 and §3. Check by keyboard that every sidebar item is reachable with Tab.
+- [ ] **Step 5: Commit.** `feat(m3-web): one sidebar for every page; Settings becomes a submenu`
+
+### Task 11: Web foundation for backups
 
 **Files:**
 - Create: `web/src/lib/backups.ts`, `web/src/lib/backups.test.ts`
 - Modify:
   - `web/src/api/queries.ts`: hooks for every Task 8 endpoint. Project backups refetch every 3 s while any entry is running, else every 30 s with the background flag. The restore job refetches every 2 s until it's done.
-  - `web/src/components/shell/ProjectSidebar.tsx`: Backups enabled. The top nav doesn't change: there is no `/backups` page.
+  - `web/src/components/shell/AppSidebar.tsx`: the project's Backups link enabled
   - `web/src/router.tsx`: `/projects/$name/backups`
   - `web/src/pages/project/OverviewPage.tsx`: "Last backup" stat card and Backups panel (latest 3, "Restore…" link to the project Backups page), mockup 01 option A
   - `web/src/pages/ProjectsPage.tsx` and `web/src/components/projects/ProjectsTable.tsx`: "Last night's backups" card and "Last backup" column, mockup 02 §2
@@ -855,20 +905,20 @@ export function restoreNamePreview(base: string, startedAtIso: string): string; 
 - [ ] **Step 4: Run the tests and see them pass.** Run `npm run typecheck -w web`. Screenshot the Overview and Projects pages against the dev stack, compare them with mockups 01 and 02, and put the screenshots in the scratchpad, not the repo.
 - [ ] **Step 5: Commit.** `feat(m3-web): backup hooks, labels, navigation and overview/projects backup cards`
 
-### Task 11: Project Backups page and restore dialog
+### Task 12: Project Backups page and restore dialog
 
 **Files:**
 - Create:
   - `web/src/pages/project/BackupsPage.tsx`
-  - `web/src/components/backups/BackupsTable.tsx` (shared with Task 12; prop `showProject`)
+  - `web/src/components/backups/BackupsTable.tsx` (shared with Task 13; prop `showProject`)
   - `web/src/components/backups/RestoreDialog.tsx`
   - `web/src/components/backups/RestoreProgress.tsx`
 - Modify: `web/src/router.tsx`
 
 **Behaviour (mockup 04 §1, §2):**
-- **Header:** a "Nightly backups on/off" switch bound to the project's `backupsEnabled` (the existing project update; same flag as its Settings), the "Back up now" button (disabled while one runs; a 409 shows its message as a toast), and a summary strip with Last backup, Next backup with the time zone, Kept for, and Backups stored. The meta line ends with a "Storage settings" link to `/settings#backups`.
-- **Off:** with the project's switch off, the warning box from mockup 04 §1b ("Nightly backups are off for this project. Its N existing backups are kept until they expire…"). With the server's switch off, the box says nightly backups are off for every project and links to `/settings#backups`.
-- **Where backups are kept,** from the storage query: with cloud storage the header meta reads "Saved off the VPS to <provider> · <bucket>" (mockup 04 §1). On this VPS it reads "Saved on this VPS", and a slim notice above the table says "Backups are only on this VPS." with a "Set up Cloudflare R2" link to `/settings#backups`.
+- **Header:** a "Nightly backups on/off" switch bound to the project's `backupsEnabled` (the existing project update; same flag as its Settings), the "Back up now" button (disabled while one runs; a 409 shows its message as a toast), and a summary strip with Last backup, Next backup with the time zone, Kept for, and Backups stored. The meta line ends with a "Storage settings" link to `/settings/backups`.
+- **Off:** with the project's switch off, the warning box from mockup 04 §1b ("Nightly backups are off for this project. Its N existing backups are kept until they expire…"). With the server's switch off, the box says nightly backups are off for every project and links to `/settings/backups`.
+- **Where backups are kept,** from the storage query: with cloud storage the header meta reads "Saved off the VPS to <provider> · <bucket>" (mockup 04 §1). On this VPS it reads "Saved on this VPS", and a slim notice above the table says "Backups are only on this VPS." with a "Set up Cloudflare R2" link to `/settings/backups`.
 - **The table** shows rows with a running spinner and "so far", a failed row with the error text under the status, and Download (a plain link to the download endpoint) plus Restore… only when `downloadable` / `restorable`. "In previous storage" rows (an older cloud location) show that text instead of the actions.
 - **RestoreDialog:**
   - The two choices, with "Into a new database" pre-selected and tagged Recommended.
@@ -890,14 +940,14 @@ export function restoreNamePreview(base: string, startedAtIso: string): string; 
 - [ ] **Step 4: Run the tests and see them pass.** Run `npm test -w web` and typecheck. Screenshot the page and the dialog in all three states against the dev stack and compare them with mockup 04 §1–§2.
 - [ ] **Step 5: Commit.** `feat(m3-web): project backups page and restore dialog`
 
-### Task 12: Settings → Backups and the delete dialog
+### Task 13: Settings → Backups and the delete dialog
 
 **Files:**
 - Create:
-  - `web/src/pages/settings/BackupsSection.tsx`
+  - `web/src/pages/settings/BackupsPage.tsx` (route `/settings/backups`; crumbs Settings › Backups)
   - `web/src/components/backups/StorageForm.tsx`, `ScheduleForm.tsx`, `NightlySummary.tsx`
 - Modify:
-  - `web/src/pages/SettingsPage.tsx`: the Backups section after Defaults, with the anchor `backups`; a row of section links at the top (Defaults, Backups, Public address, Postgres versions, Account, Activity) that scroll to each section
+  - `web/src/router.tsx` and `web/src/lib/nav.ts`: the route, and "Backups" in `SETTINGS_PAGES` before Activity log (extend the `nav.test.ts` order test)
   - `web/src/pages/project/ProjectSettingsPage.tsx` (delete dialog and Backups section copy)
 
 **Behaviour (mockup 04 §3, §3b, §4):**
@@ -909,7 +959,7 @@ export function restoreNamePreview(base: string, startedAtIso: string): string; 
   - The secret placeholder is "Saved · type to replace" when one is set; it is required on the first cloud save.
   - Cloud buttons: "Test connection" (sends the form as typed and shows the ok or failure box) and "Save" (the server tests again first; a failure shows the same box and nothing changes).
   - The header badge reads "This VPS only" for local, "✓ Connected" after a passing test or save in this session, and "Saved" otherwise.
-- **Local banner** at the top of the section while storage is This VPS: "Backups are only on this VPS. They protect against mistakes, not against losing the server." with a "Set up Cloudflare R2" link (mockup 04 §3b).
+- **Local banner** at the top of the page while storage is This VPS: "Backups are only on this VPS. They protect against mistakes, not against losing the server." with a "Set up Cloudflare R2" link (mockup 04 §3b).
 - **ScheduleForm:** the "Nightly backups" switch for the whole server ("Off stops the nightly run for every project. Back up now, and the backups before a delete or a replace, still run."), the time and the default retention, with the time-zone hint and the keep-3 note.
 - **NightlySummary:** three cards: last night, Basalt's own data, and the recovery list. With local storage the middle card shows the disk used by backups, the free space and the 15% floor instead (mockup 04 §3b).
 - **The "Deleted projects and Basalt's own data" table** (`GET /api/backups/other`), headed by the note "A live project's backups are on its own Backups page.":
@@ -931,10 +981,10 @@ export function restoreNamePreview(base: string, startedAtIso: string): string; 
   - `deleteDialogMode(lastErrorCode: string | null, skipTicked: boolean): 'backup-then-delete' | 'backup-failed' | 'skip-backup'`. The "to this VPS" copy comes from the storage mode.
 - [ ] **Step 2: Run them and watch them fail.**
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the tests and see them pass.** Run `npm test -w web` and typecheck. Screenshot the Settings section in both storage modes and the three delete states, and compare them with mockup 04 §3, §3b and §4.
+- [ ] **Step 4: Run the tests and see them pass.** Run `npm test -w web` and typecheck. Screenshot Settings → Backups in both storage modes and the three delete states, and compare them with mockup 04 §3, §3b and §4.
 - [ ] **Step 5: Commit.** `feat(m3-web): Settings → Backups with storage choice, schedule switch and deleted projects' backups; delete backs up first`
 
-### Task 13: Deploy, install guide and full-stack e2e
+### Task 14: Deploy, install guide and full-stack e2e
 
 **Files:**
 - Modify:
@@ -981,7 +1031,7 @@ export function restoreNamePreview(base: string, startedAtIso: string): string; 
 5. **"Upgrading from M2":** `git pull`, re-run `init.sh` (no new secrets), and `up -d --build`, which also creates the `backups` volume. Nothing else changes.
 
 **e2e (`m3.spec.ts`, Compose stack with the e2e override):**
-1. Sign in. The top nav has no Backups item. Settings → Backups shows "This VPS" and the local banner, with nothing to set up.
+1. Sign in. There is no top menu. Sidebar → Settings → Backups shows "This VPS" and the local banner, with nothing to set up.
 2. Create a project and insert rows over the elsewhere URL with internet on, or through a container as M2 did.
 3. Back up now; the row reaches "Done". `docker compose exec basalt-app ls /var/lib/basalt/backups/projects/<name>` lists one `.dump`.
 4. Download; the file starts with `PGDMP`.

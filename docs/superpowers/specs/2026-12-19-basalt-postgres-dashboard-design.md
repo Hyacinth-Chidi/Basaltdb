@@ -164,7 +164,7 @@ Metadata lives in a dedicated **`basalt` database on the primary server**, with 
 ## 8. Screens and behaviour
 
 The structure has **two levels**, as in the mockups:
-- **Global pages** use a top nav: **Projects · Server health · Settings**. Backups have no top-menu item (owner's decision, 2026-12-22): each project's backups are in its sidebar, and the server-wide backup settings are a section of Settings.
+- **Every signed-in page uses the same sidebar; there is no top menu** (owner's decision, 2026-12-22, replacing the M1 top nav). Top to bottom: the brand, **New project**, the project switcher, the project's links (only while a project is open), the **Server** links (All projects, Server health, and **Settings**, which opens into a submenu: Account, Public address, New-project defaults, Postgres versions, Backups, Activity log), and the account at the bottom. The bar above each page holds only the breadcrumb. Anything new goes into the sidebar as a submenu of the item it belongs to.
 - **Project pages** use a left sidebar: project switcher, **Overview · SQL Editor · Tables · Backups · Monitoring · Settings**, then **All projects · Server health**.
 
 ### 8.1 First run and login
@@ -317,6 +317,7 @@ Samples are kept for 30 days.
 - **Server list:** the managed servers (one per enabled version, primary marked) plus connected servers, with status and a **Connect existing server** action.
 
 ### 8.11 Settings (global)
+Each item below is its own page in the sidebar's Settings submenu.
 - **Account:** password, re-enrol 2FA, regenerate recovery codes, sessions.
 - **Public host** for "hosted elsewhere" URLs.
 - **Backups:** storage, schedule and default retention.

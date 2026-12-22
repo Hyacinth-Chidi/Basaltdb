@@ -271,19 +271,70 @@
   .chkrow { display:flex; gap:10px; align-items:flex-start; font-size:12.5px; }
   .delgrid { display:grid; grid-template-columns: repeat(3, 1fr); gap: 20px; align-items:start; }
   .delgrid .cap { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--text-secondary); margin-bottom: 8px; }
+
+  /* one sidebar for every page */
+  .sb .newp { justify-content: center; margin: 0 0 10px; }
+  .sb nav a .chev { margin-left: auto; width: 13px; height: 13px; color: var(--d-sb-muted); }
+  .sb nav a.open .chev { transform: rotate(180deg); }
+  .sb nav a .cnt { margin-left: auto; border: 1px solid var(--d-sb-border); border-radius: 5px; padding: 0 6px; font-size: 11px; color: var(--d-sb-muted); }
+  .sb .sub { display: flex; flex-direction: column; margin: 1px 0 4px 18px; padding-left: 9px; border-left: 1px solid var(--d-sb-border); }
+  .sb .sub a { padding: 5px 10px; font-size: 12.5px; color: var(--d-sb-muted); border-radius: 6px; }
+  .sb .sub a.on { background: var(--d-sb-active-bg); color: var(--d-sb-active-fg); font-weight: 550; }
+  .sb .sbfoot { margin-top: auto; border-top: 1px solid var(--d-sb-border); padding: 11px 10px 2px; display: flex; flex-direction: column; gap: 9px; font-size: 12px; color: var(--d-sb-muted); }
+  .sb .sbfoot .row { display: flex; align-items: center; gap: 8px; }
+  .sb .sbfoot .me { color: var(--d-sb-text); padding: 5px 6px; margin: 0 -6px; border-radius: 7px; }
+  .sb .sbfoot .me .av { width: 22px; height: 22px; border-radius: 50%; background: #10b981; color: #fff; display: grid; place-items: center; font-size: 9.5px; font-weight: 700; }
+  .sb .sbfoot .me .chev { margin-left: auto; width: 13px; height: 13px; transform: rotate(180deg); }
+  .sb .sdot { width: 7px; height: 7px; border-radius: 50%; background: var(--d-accent); }
+  #s3gl { grid-template-columns: 1fr 1fr; }
+  #s3gl > div { display: contents !important; }
+  #s3gl .summary { order: 1; grid-column: 1 / -1; }
+  #s3gl .panel.card { order: 2; }
+  #s3gl > div > .panel:not(.card) { order: 4; grid-column: 1 / -1; }
 </style>
 
 <div class="wrap">
   <h2>Backups, in Midnight</h2>
   <p class="lead">New screens for milestone 3. The Overview's "Last backup" card and Backups panel, and the Projects page's "Last backup" column and "Last night's backups" card, stay as you already approved them in mockups 01 and 02.</p>
 
+  <!-- =============== 0. ONE SIDEBAR =============== -->
+  <div class="sec-title"><span class="n">0</span><h3>One sidebar on every page, no top menu</h3></div>
+  <p class="sec-note">Projects, Server health and Settings move from the top menu into the sidebar, so every page has the same frame as a project's pages. <b>New project</b> sits at the top of the sidebar and your account at the bottom (sign out opens from there). The project links appear once a project is chosen. Settings opens into a submenu instead of one long page. The bar above each page keeps only the breadcrumb.</p>
+  <div class="scroll">
+    <div class="mid dash tall" style="grid-template-columns:216px 1fr;min-width:1180px">
+      <aside class="sb">
+        <div class="brand"><span class="mark"><svg class="ic"><use href="#i-db"/></svg></span>Basalt</div>
+        <span class="btn pri newp"><svg class="ic"><use href="#i-plus"/></svg>New project</span>
+        <div class="switch" style="color:var(--d-sb-muted);font-weight:500">Choose a project<svg class="ic chev"><use href="#i-chev"/></svg></div>
+        <div class="navlabel">Server</div>
+        <nav>
+          <a class="on"><svg class="ic"><use href="#i-stack"/></svg>All projects<span class="cnt">5</span></a>
+          <a><svg class="ic"><use href="#i-server"/></svg>Server health</a>
+          <a><svg class="ic"><use href="#i-sliders"/></svg>Settings<svg class="ic chev"><use href="#i-chev"/></svg></a>
+        </nav>
+        <div class="sbfoot">
+          <div class="row"><span class="sdot"></span>38% disk used</div>
+          <div class="row me"><span class="av">ME</span>admin · 2FA on<svg class="ic chev"><use href="#i-chev"/></svg></div>
+        </div>
+      </aside>
+      <section class="mn">
+        <div class="tb"><div class="crumb"><b>Projects</b></div></div>
+        <div class="pbody">
+          <div class="phead"><div><h1>Projects</h1><div class="meta">5 projects · Postgres 17 and 18</div></div></div>
+          <div class="panel" style="overflow:hidden"><table class="ptable"><tr><th>Project</th><th>Version</th><th>Size</th><th>Last backup</th></tr><tr><td><span class="pn"><span class="dot"></span>shop-api</span></td><td class="num">Postgres 18</td><td class="num">141 MB</td><td class="okt" style="">✓ Today 03:00</td></tr><tr><td><span class="pn"><span class="dot"></span>chat-backend</span></td><td class="num">Postgres 18</td><td class="num">1.0 GB</td><td class="okt" style="">✓ Today 03:01</td></tr><tr><td><span class="pn"><span class="dot"></span>blog-cms</span></td><td class="num">Postgres 17</td><td class="num">55 MB</td><td class="okt" style="">✓ Today 03:03</td></tr><tr><td><span class="pn"><span class="dot"></span>invoice-app</span></td><td class="num">Postgres 18</td><td class="num">8 MB</td><td class="" style="color:var(--d-muted)">Tonight 03:00</td></tr><tr><td><span class="pn"><span class="dot"></span>legacy-api</span></td><td class="num">Postgres 17</td><td class="num">2.3 GB</td><td class="" style="color:var(--d-muted)">Off</td></tr></table></div>
+        </div>
+      </section>
+    </div>
+  </div>
+
   <!-- =============== 1. PROJECT BACKUPS =============== -->
   <div class="sec-title"><span class="n">1</span><h3>A project's Backups page</h3></div>
   <p class="sec-note">Every backup of this project, newest first, with what kind it was, how big, how long it took and whether it worked. The <b>switch</b> turns this project's nightly backups on or off (the same switch as in its Settings). <b>Back up now</b> runs one immediately. A failed nightly backup shows why, and is retried once 30 minutes later.</p>
   <div class="scroll">
-    <div class="mid dash tall">
+    <div class="mid dash tall" style="grid-template-columns:216px 1fr">
       <aside class="sb">
         <div class="brand"><span class="mark"><svg class="ic"><use href="#i-db"/></svg></span>Basalt</div>
+        <span class="btn pri newp"><svg class="ic"><use href="#i-plus"/></svg>New project</span>
         <div class="switch"><span class="dot"></span>shop-api<svg class="ic chev"><use href="#i-chev"/></svg></div>
         <div class="navlabel">Project</div>
         <nav>
@@ -294,14 +345,20 @@
           <a><svg class="ic"><use href="#i-pulse"/></svg>Monitoring</a>
           <a><svg class="ic"><use href="#i-sliders"/></svg>Settings</a>
         </nav>
-        <div class="navlabel" style="margin-top:10px">Server</div>
+        <div style="height:10px"></div>
+        <div class="navlabel">Server</div>
         <nav>
-          <a><svg class="ic"><use href="#i-stack"/></svg>All projects</a>
+          <a><svg class="ic"><use href="#i-stack"/></svg>All projects<span class="cnt">5</span></a>
           <a><svg class="ic"><use href="#i-server"/></svg>Server health</a>
+          <a><svg class="ic"><use href="#i-sliders"/></svg>Settings<svg class="ic chev"><use href="#i-chev"/></svg></a>
         </nav>
+        <div class="sbfoot">
+          <div class="row"><span class="sdot"></span>Postgres 18 · 38% disk used</div>
+          <div class="row me"><span class="av">ME</span>admin · 2FA on<svg class="ic chev"><use href="#i-chev"/></svg></div>
+        </div>
       </aside>
       <section class="mn">
-        <div class="tb"><div class="crumb">Projects / <b>shop-api</b> / Backups</div><span class="avatar">ME</span></div>
+        <div class="tb"><div class="crumb">Projects / <b>shop-api</b> / Backups</div></div>
         <div class="pmain">
           <div class="phead">
             <div><h1>Backups</h1><div class="meta">Saved off the VPS to <span class="mono">r2 · basalt-backups</span> · <span class="lnk">Storage settings</span></div></div>
@@ -402,19 +459,31 @@
   </div>
 
   <!-- =============== 3. GLOBAL BACKUPS =============== -->
-  <div class="sec-title"><span class="n">3</span><h3>Settings → Backups: storage, schedule, and backups of deleted projects</h3></div>
-  <p class="sec-note">No new item in the top menu: each project's backups stay in its sidebar, and the server-wide part is a <b>Backups</b> section of Settings. Where backups go and when they run are set once for every project, right here: nothing to put in a config file. <b>Test connection</b> writes, reads and deletes a small test file, so you know it works before tonight. The <b>Nightly backups</b> switch turns the 03:00 run off for every project at once. The list holds what has no project page any more: backups of deleted projects (restorable as a new project until they expire) and Basalt's own data.</p>
+  <div class="sec-title"><span class="n">3</span><h3>Settings → Backups (a submenu of Settings in the sidebar)</h3></div>
+  <p class="sec-note">Settings opens into a submenu in the sidebar, and <b>Backups</b> is one of its pages, next to Account, Public address, New-project defaults, Postgres versions and Activity log. Where backups go and when they run are set once for every project, right here: nothing to put in a config file. <b>Test connection</b> writes, reads and deletes a small test file, so you know it works before tonight. The <b>Nightly backups</b> switch turns the 03:00 run off for every project at once. The list holds what has no project page any more: backups of deleted projects (restorable as a new project until they expire) and Basalt's own data.</p>
   <div class="scroll">
-    <div class="mid page">
-      <div class="topnav">
+    <div class="mid dash tall" style="grid-template-columns:216px 1fr;min-width:1180px">
+      <aside class="sb">
         <div class="brand"><span class="mark"><svg class="ic"><use href="#i-db"/></svg></span>Basalt</div>
-        <nav><a>Projects</a><a>Server health</a><a class="on">Settings</a></nav>
-        <div class="r"><span class="btn pri"><svg class="ic"><use href="#i-plus"/></svg>New project</span><span class="avatar">ME</span></div>
-      </div>
-      <div class="pbody">
-        <div class="phead"><div><h1>Settings</h1><div class="meta">Server-wide settings</div></div></div>
-        <div class="seg" style="margin:-4px 0 16px"><span>Defaults</span><span class="on">Backups</span><span>Public address</span><span>Postgres versions</span><span>Account</span><span>Activity</span></div>
-        <div class="gl">
+        <span class="btn pri newp"><svg class="ic"><use href="#i-plus"/></svg>New project</span>
+        <div class="switch" style="color:var(--d-sb-muted);font-weight:500">Choose a project<svg class="ic chev"><use href="#i-chev"/></svg></div>
+        <div class="navlabel">Server</div>
+        <nav>
+          <a><svg class="ic"><use href="#i-stack"/></svg>All projects<span class="cnt">5</span></a>
+          <a><svg class="ic"><use href="#i-server"/></svg>Server health</a>
+          <a class="open"><svg class="ic"><use href="#i-sliders"/></svg>Settings<svg class="ic chev"><use href="#i-chev"/></svg></a>
+          <div class="sub"><a>Account</a><a>Public address</a><a>New-project defaults</a><a>Postgres versions</a><a class="on">Backups</a><a>Activity log</a></div>
+        </nav>
+        <div class="sbfoot">
+          <div class="row"><span class="sdot"></span>38% disk used</div>
+          <div class="row me"><span class="av">ME</span>admin · 2FA on<svg class="ic chev"><use href="#i-chev"/></svg></div>
+        </div>
+      </aside>
+      <section class="mn">
+        <div class="tb"><div class="crumb">Settings / <b>Backups</b></div></div>
+        <div class="pbody">
+          <div class="phead"><div><h1>Backups</h1><div class="meta">Where every project's backups go, and when they run</div></div></div>
+          <div class="gl" id="s3gl">
           <div style="display:flex;flex-direction:column;gap:14px">
             <div class="panel card">
               <h3>Where backups go <span class="badge new">✓ Connected</span></h3>
@@ -464,7 +533,8 @@
             </div>
           </div>
         </div>
-      </div>
+        </div>
+      </section>
     </div>
   </div>
 
