@@ -1,4 +1,4 @@
-import type { BackupKind, BackupStatus, BackupView, NightlySummary, ProjectSummary, RestoreStep, ServerView } from '@basalt/shared';
+import type { BackupKind, BackupStatus, BackupView, NightlySummary, ProjectSummary, RestoreJobView, RestoreStep, ServerView } from '@basalt/shared';
 
 const KIND_LABELS: Readonly<Record<BackupKind, string>> = {
   scheduled: 'Nightly',
@@ -139,4 +139,14 @@ export function restoreSteps(mode: 'new' | 'replace', step: RestoreStep, status:
     label,
     state: i < current ? 'done' : i === current ? (status === 'failed' ? 'failed' : 'running') : 'pending',
   }));
+}
+
+/** Whether a failed replace stopped before the swap, so the live database was never touched. */
+export function untouched(job: RestoreJobView): boolean {
+  return job.mode === 'replace' && job.status === 'failed' && job.step !== 'swapping' && job.step !== 'done';
+}
+
+/** The restore job the page follows: the one started here, else the one the server reports as running (after a reload or navigation). */
+export function trackedJobId(local: RestoreJobView | null, info: { activeRestore: RestoreJobView | null } | undefined): number | null {
+  return local?.id ?? info?.activeRestore?.id ?? null;
 }

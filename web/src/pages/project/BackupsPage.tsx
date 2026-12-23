@@ -7,7 +7,7 @@ import { useBackUpNow, useBackupSchedule, useBackupStorage, useProject, useProje
 import { BackupsTable } from '../../components/backups/BackupsTable';
 import { RestoreDialog } from '../../components/backups/RestoreDialog';
 import { Button, PageHeader, Panel, StatCard, Switch, toast } from '../../components/ui';
-import { formatNext, formatWhen } from '../../lib/backups';
+import { formatNext, formatWhen, trackedJobId } from '../../lib/backups';
 import { formatBytes, plural } from '../../lib/format';
 import { useUpdateProject } from './ProjectSettingsPage';
 
@@ -78,15 +78,17 @@ export function BackupsPage() {
   const [target, setTarget] = useState<BackupView | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [started, setStarted] = useState<RestoreJobView | null>(null);
-  const jobQuery = useRestoreJob(started?.id ?? null, name);
-  const job = jobQuery.data ?? started;
+  // Follow the job started here, else the one the server says is running (so a reload or a visit from another page still sees it).
+  const info = backups.data?.info;
+  const jobQuery = useRestoreJob(trackedJobId(started, info), name);
+  const job = jobQuery.data ?? started ?? info?.activeRestore ?? null;
   const toasted = useRef<number | null>(null);
 
   // A finished replace gets a toast even when the dialog was closed meanwhile.
   useEffect(() => {
-    if (job && job.mode === 'replace' && job.status === 'succeeded' && target && toasted.current !== job.id) {
+    if (job && job.mode === 'replace' && job.status === 'succeeded' && toasted.current !== job.id) {
       toasted.current = job.id;
-      toast(`Restored ${name} from ${formatWhen(target.startedAt, new Date())}`);
+      toast(target ? `Restored ${name} from ${formatWhen(target.startedAt, new Date())}` : `Restored ${name}`);
     }
   }, [job, target, name]);
 
@@ -99,13 +101,13 @@ export function BackupsPage() {
     );
   }
 
-  const info = backups.data?.info;
   const entries = backups.data?.entries ?? [];
   const now = new Date();
   const running = entries.some((e) => e.status === 'running');
   const nightlyOn = project.backupsEnabled;
   const switchOn = toggle.isPending ? (toggle.variables?.backupsEnabled ?? nightlyOn) : nightlyOn;
   const jobRunning = job?.status === 'running';
+  const restoreBlocked = jobRunning || info?.activeRestore != null;
 
   function backUpNow(): void {
     backUp.mutate(undefined, { onError: (e) => toast(e instanceof ApiError ? e.message : 'Couldn’t start the backup.') });
@@ -114,7 +116,7 @@ export function BackupsPage() {
   function closeDialog(): void {
     setDialogOpen(false);
     // A finished (or never started) job is done with; a running one stays, shown by the notice.
-    if (!job || job.status !== 'running') {
+    if (!jobRunning) {
       setStarted(null);
       setTarget(null);
     }
@@ -247,7 +249,9 @@ export function BackupsPage() {
         <BackupsTable
           entries={entries}
           now={now}
+          restoreDisabledReason={restoreBlocked ? 'A restore is already running' : undefined}
           onRestore={(b) => {
+            if (restoreBlocked) return;
             setTarget(b);
             setStarted(null);
             setDialogOpen(true);
@@ -255,10 +259,11 @@ export function BackupsPage() {
         />
       )}
 
-      {dialogOpen && target && (
+      {dialogOpen && (target || job) && (
         <RestoreDialog
-          key={target.id}
+          key={target?.id ?? 'running'}
           backup={target}
+          projectName={name}
           job={job}
           onStarted={setStarted}
           onClose={closeDialog}

@@ -1,5 +1,5 @@
 import type { BackupView, RestoreJobView } from '@basalt/shared';
-import { formatTook, formatWhen, restoreSteps, type StepState } from '../../lib/backups';
+import { formatTook, formatWhen, restoreSteps, untouched, type StepState } from '../../lib/backups';
 import { formatBytes } from '../../lib/format';
 
 const MARK_TONES: Record<StepState, string> = {
@@ -14,15 +14,10 @@ interface RestoreProgressProps {
   /** The source project's name. */
   projectName: string;
   /** The backup being restored (its time is shown in the result). */
-  backup: BackupView;
+  backup: BackupView | null;
   /** The safety backup a replace took first, once it is known. */
   preBackup?: BackupView;
   now?: Date;
-}
-
-/** Whether a failed replace stopped before the swap, so the live database was never touched. */
-export function untouched(job: RestoreJobView): boolean {
-  return job.mode === 'replace' && job.status === 'failed' && job.step !== 'swapping' && job.step !== 'done';
 }
 
 /** The dialog title while a job exists. */
@@ -35,7 +30,7 @@ export function progressTitle(job: RestoreJobView, projectName: string): string 
 /** The job's steps (✓, running, pending) and its result. */
 export function RestoreProgress({ job, projectName, backup, preBackup, now = new Date() }: RestoreProgressProps) {
   const steps = restoreSteps(job.mode, job.step, job.status);
-  const when = formatWhen(backup.startedAt, now);
+  const from = backup ? ` from ${formatWhen(backup.startedAt, now)}` : '';
   const subs: Array<string | null> =
     job.mode === 'replace'
       ? [
@@ -77,7 +72,7 @@ export function RestoreProgress({ job, projectName, backup, preBackup, now = new
             </>
           ) : (
             <>
-              ✓ Restored <b className="font-semibold">{projectName}</b> from {when}. The state from before is kept as a backup.
+              ✓ Restored <b className="font-semibold">{projectName}</b>{from}. The state from before is kept as a backup.
             </>
           )}
         </div>

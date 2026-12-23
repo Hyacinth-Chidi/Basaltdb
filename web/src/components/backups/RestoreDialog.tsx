@@ -57,13 +57,53 @@ interface RestoreDialogProps {
   preBackup?: BackupView;
 }
 
-/** Restore a backup (mockup 04 §2): into a new database (recommended) or over the live one. */
-export function RestoreDialog({ backup, job, onStarted, onClose, retentionDays, preBackup }: RestoreDialogProps) {
+/** The progress view of a restore job; it can be closed while the job runs. `backup` is unknown after a page reload. */
+function ProgressDialog({
+  job, projectName, backup, preBackup, now, onClose,
+}: { job: RestoreJobView; projectName: string; backup: BackupView | null; preBackup?: BackupView; now: Date; onClose: () => void }) {
+  const navigate = useNavigate();
+  const finished = job.status !== 'running';
+  return (
+    <Dialog
+      key="progress"
+      open
+      onClose={onClose}
+      title={progressTitle(job, projectName)}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Close
+          </Button>
+          {job.status === 'succeeded' && job.mode === 'new' && (
+            <Button variant="primary" onClick={() => void navigate({ to: '/projects/$name', params: { name: job.targetName } })}>
+              Open new project
+            </Button>
+          )}
+        </>
+      }
+    >
+      {!finished && <p className="mb-3 text-sm text-muted">You can close this; it keeps going.</p>}
+      <RestoreProgress job={job} projectName={projectName} backup={backup} preBackup={preBackup} now={now} />
+    </Dialog>
+  );
+}
+
+/**
+ * Restore a backup (mockup 04 §2): into a new database (recommended) or over the live one.
+ * With a running job and no `backup` (the page was reloaded), only the progress view is shown.
+ */
+export function RestoreDialog({ backup, projectName, ...rest }: Omit<RestoreDialogProps, 'backup'> & { backup: BackupView | null; projectName: string }) {
+  if (backup === null) {
+    return rest.job ? <ProgressDialog job={rest.job} projectName={projectName} backup={null} preBackup={rest.preBackup} now={new Date()} onClose={rest.onClose} /> : null;
+  }
+  return <RestoreForm backup={backup} {...rest} />;
+}
+
+function RestoreForm({ backup, job, onStarted, onClose, retentionDays, preBackup }: RestoreDialogProps) {
   const projectName = backup.projectName ?? '';
   const servers = useServers().data;
   const timeZone = useBackupSchedule().data?.timeZone;
   const restore = useRestoreBackup(projectName === '' ? null : projectName);
-  const navigate = useNavigate();
   const groupName = useId();
   const confirmRef = useRef<HTMLInputElement>(null);
 
@@ -98,32 +138,7 @@ export function RestoreDialog({ backup, job, onStarted, onClose, retentionDays, 
   }
 
   // After starting: the progress view. It can be closed while the job runs.
-  if (job) {
-    const finished = job.status !== 'running';
-    return (
-      <Dialog
-        key="progress"
-        open
-        onClose={onClose}
-        title={progressTitle(job, projectName)}
-        footer={
-          <>
-            <Button variant="ghost" onClick={onClose}>
-              Close
-            </Button>
-            {job.status === 'succeeded' && job.mode === 'new' && (
-              <Button variant="primary" onClick={() => void navigate({ to: '/projects/$name', params: { name: job.targetName } })}>
-                Open new project
-              </Button>
-            )}
-          </>
-        }
-      >
-        {!finished && <p className="mb-3 text-sm text-muted">You can close this; it keeps going.</p>}
-        <RestoreProgress job={job} projectName={projectName} backup={backup} preBackup={preBackup} now={now} />
-      </Dialog>
-    );
-  }
+  if (job) return <ProgressDialog job={job} projectName={projectName} backup={backup} preBackup={preBackup} now={now} onClose={onClose} />;
 
   const preview = restoreNamePreview(projectName, backup.startedAt, timeZone);
 

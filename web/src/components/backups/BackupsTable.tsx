@@ -46,11 +46,13 @@ interface BackupsTableProps {
   showProject?: boolean;
   /** Called by a row's "Restore…". Rows show no Restore link without it. */
   onRestore?: (backup: BackupView) => void;
+  /** When set, Restore… is disabled and this explains why (e.g. a restore is already running). */
+  restoreDisabledReason?: string;
   now?: Date;
 }
 
 /** Backups, newest first (mockup 04 §1). Shared by the project page and Settings → Backups. */
-export function BackupsTable({ entries, showProject = false, onRestore, now = new Date() }: BackupsTableProps) {
+export function BackupsTable({ entries, showProject = false, onRestore, restoreDisabledReason, now = new Date() }: BackupsTableProps) {
   return (
     <Panel className="overflow-hidden">
       <table className="w-full border-collapse text-md">
@@ -100,7 +102,14 @@ export function BackupsTable({ entries, showProject = false, onRestore, now = ne
                       </a>
                     )}
                     {b.restorable && onRestore && (
-                      <button type="button" onClick={() => onRestore(b)} className={`${ACTION} text-ok`}>
+                      <button
+                        type="button"
+                        onClick={() => onRestore(b)}
+                        disabled={restoreDisabledReason !== undefined}
+                        title={restoreDisabledReason}
+                        aria-description={restoreDisabledReason}
+                        className={`${ACTION} text-ok disabled:cursor-not-allowed disabled:opacity-55 disabled:hover:no-underline`}
+                      >
                         Restore…
                         <span className="sr-only"> backup from {formatWhen(b.startedAt, now)}</span>
                       </button>

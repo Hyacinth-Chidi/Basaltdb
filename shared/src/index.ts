@@ -71,6 +71,7 @@ export interface ProjectBackupInfo {
   storage: 'vps' | 'cloud'; backupsEnabled: boolean; nightlyEnabled: boolean;   // the project's switch and the server's
   last: { at: string; status: BackupStatus; sizeBytes: number | null } | null;
   nextAt: string | null; storedCount: number; storedBytes: number;
+  activeRestore: RestoreJobView | null;   // this project's running restore (as source of a replace or a restore into new), if any
 }
 export interface ProjectBackups { info: ProjectBackupInfo; entries: BackupView[] }
 export type StorageMode = 'local' | 'r2' | 's3';

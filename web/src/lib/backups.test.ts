@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import type { BackupKind, BackupView, NightlySummary, ProjectSummary, ServerView } from '@basalt/shared';
+import type { BackupKind, BackupView, NightlySummary, RestoreJobView, ProjectSummary, ServerView } from '@basalt/shared';
 import { describe, expect, it } from 'vitest';
-import { formatTook, formatWhen, kindLabel, lastBackupCell, nightlyCard, restoreChoices, restoreSteps, restoreNamePreview } from './backups';
+import { formatTook, formatWhen, kindLabel, lastBackupCell, nightlyCard, restoreChoices, restoreSteps, trackedJobId, untouched, restoreNamePreview } from './backups';
 
 // Local-time ISO strings (no zone), so the tests don't depend on the machine's zone.
 const NOW = new Date('2026-12-22T10:00:00');
@@ -182,5 +182,32 @@ describe('restoreSteps', () => {
     expect(states('new', 'creating', 'running')).toEqual(['running', 'pending']);
     expect(states('new', 'loading', 'running')).toEqual(['done', 'running']);
     expect(states('new', 'checking', 'running')).toEqual(['done', 'running']);
+  });
+});
+
+describe('trackedJobId and untouched', () => {
+  const job = (over: Partial<RestoreJobView> = {}): RestoreJobView => ({
+    id: 5, mode: 'replace', status: 'running', step: 'loading', targetName: 'shop', error: null,
+    startedAt: '2026-12-22T03:00:00Z', finishedAt: null, preBackupId: null, ...over,
+  });
+  it('follows the job started here first', () => {
+    expect(trackedJobId(job({ id: 7 }), { activeRestore: job({ id: 5 }) })).toBe(7);
+  });
+  it('else the one the server reports as running', () => {
+    expect(trackedJobId(null, { activeRestore: job({ id: 5 }) })).toBe(5);
+  });
+  it('else none', () => {
+    expect(trackedJobId(null, { activeRestore: null })).toBeNull();
+    expect(trackedJobId(null, undefined)).toBeNull();
+  });
+  it('a replace that failed before the swap left the database untouched', () => {
+    expect(untouched(job({ status: 'failed', step: 'loading' }))).toBe(true);
+    expect(untouched(job({ status: 'failed', step: 'pre-backup' }))).toBe(true);
+  });
+  it('but not once swapping began, nor for running, succeeded or new jobs', () => {
+    expect(untouched(job({ status: 'failed', step: 'swapping' }))).toBe(false);
+    expect(untouched(job({ status: 'running' }))).toBe(false);
+    expect(untouched(job({ status: 'succeeded', step: 'done' }))).toBe(false);
+    expect(untouched(job({ mode: 'new', status: 'failed', step: 'loading' }))).toBe(false);
   });
 });
