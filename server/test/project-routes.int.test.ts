@@ -154,6 +154,19 @@ describe('project routes', () => {
     expect((await call('DELETE', '/api/projects/gone', { confirmName: 'gone' })).statusCode).toBe(404);
   });
 
+  it("delete with skipBackup: true → 204, 'yes' → 400, wrong confirmName → 400", async () => {
+    await create('no-backup');
+    const odd = await call('DELETE', '/api/projects/no-backup', { confirmName: 'no-backup', skipBackup: 'yes' });
+    expect(odd.statusCode).toBe(400);
+    const wrong = await call('DELETE', '/api/projects/no-backup', { confirmName: 'nobackup', skipBackup: true });
+    expect([wrong.statusCode, wrong.json().error]).toEqual([400, 'confirm_mismatch']);
+    expect((await call('GET', '/api/projects/no-backup')).statusCode).toBe(200);
+    expect((await call('DELETE', '/api/projects/no-backup', { confirmName: 'no-backup', skipBackup: true })).statusCode).toBe(204);
+    const { rows } = await t.deps.meta.query("select detail from audit_log where action = 'project.deleted' and target = 'no-backup'");
+    expect(rows).toEqual([{ detail: { backup: 'skipped' } }]);
+    expect((await t.deps.meta.query("select 1 from backup where project_name = 'no-backup'")).rows).toEqual([]);
+  });
+
   it('audit page returns newest first and pages with before', async () => {
     const all = (await call('GET', '/api/audit?limit=200')).json<AuditPage>();
     expect(all.nextBefore).toBeNull();

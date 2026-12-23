@@ -9,6 +9,7 @@ import type { Config } from '../config.js';
 import { AppError } from '../errors.js';
 import type { HbaLogger } from '../hba/manager.js';
 import type { VpsSource } from '../http/app.js';
+import { passwordRefusedMessage, type LoginSubject } from '../projects/login-errors.js';
 import { restoreProjectName, validateProjectName } from '../projects/names.js';
 import { pgAdmin as realPgAdmin, type PgAdmin } from '../projects/pg-admin.js';
 import type { ProjectRepo, ProjectRow } from '../projects/repo.js';
@@ -30,7 +31,8 @@ const RESTORE_ROOM_FACTOR = 1.2;
 const RESTORE_ROOM_EXTRA = 256 * MiB;
 const DISK_FLOOR = 0.15;
 const DISK_CHECK_MS = 2000;
-/** How Postgres refuses a login its pg_hba rules don't admit. */
+/** How Postgres refuses a wrong password, and a login its pg_hba rules don't admit. */
+const PASSWORD_REFUSED = /password authentication failed for user/;
 const HBA_REFUSED = /pg_hba\.conf rejects connection|no pg_hba\.conf entry/;
 /**
  * A restore that left a project paused, or its database renamed away (Postgres went away mid-way, say), is repaired
@@ -534,7 +536,7 @@ export class RestoreService {
       const source = await this.verified(job, plan);
       const loaded = await this.pgRestore(source.from, {
         major: project.majorVersion, database: tempDb, login: { user: project.roleName, password },
-      });
+      }, project);
       await this.o.jobs.setStep(job.id, 'checking');
       this.check(plan.backup, source.verified, loaded);
 
@@ -641,7 +643,7 @@ export class RestoreService {
       const source = await this.verified(job, plan);
       const loaded = await this.pgRestore(source.from, {
         major: project.majorVersion, database: project.dbName, login: { user: project.roleName, password },
-      });
+      }, project);
       await this.o.jobs.setStep(job.id, 'checking');
       this.check(plan.backup, source.verified, loaded);
     } catch (e) {
@@ -682,6 +684,7 @@ export class RestoreService {
   private async pgRestore(
     from: { store: BackupStore; key: string },
     target: { major: number; database: string; login: { user: string; password: string } },
+    subject: LoginSubject,
   ): Promise<PutResult> {
     const watch = { every: this.o.diskCheckMs ?? DISK_CHECK_MS, stopIf: () => this.diskLow() };
     try {
@@ -694,6 +697,7 @@ export class RestoreService {
           + `version of Basalt. Run \`docker compose restart basalt-pg${target.major}\` once, at a quiet time (that version's `
           + 'apps reconnect within seconds), then restore again.');
       }
+      if (e instanceof ToolError && PASSWORD_REFUSED.test(e.message)) throw new RestoreFailed(passwordRefusedMessage(subject));
       throw e;
     }
   }

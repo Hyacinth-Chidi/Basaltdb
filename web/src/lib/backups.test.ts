@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { BackupKind, BackupStorageRequest, BackupStorageView, BackupView, NightlySummary, RestoreJobView, ProjectSummary, ServerView } from '@basalt/shared';
 import { describe, expect, it } from 'vitest';
-import { deleteDialogMode, storageFormState, formatTook, formatWhen, kindLabel, lastBackupCell, nightlyCard, restoreChoices, restoreSteps, trackedJobId, untouched, restoreNamePreview } from './backups';
+import { deleteDialogMode, storageFormState, formatTook, formatWhen, kindLabel, lastBackupCell, nightlyCard, restoreChoices, restoreSteps, trackedJobId, untouched, restoreNamePreview, restoreDiskNeed } from './backups';
 
 // Local-time ISO strings (no zone), so the tests don't depend on the machine's zone.
 const NOW = new Date('2026-12-22T10:00:00');
@@ -122,7 +122,7 @@ describe('restoreNamePreview in the server time zone', () => {
 describe('restoreChoices', () => {
   const backup = (over: Partial<BackupView> = {}): BackupView => ({
     id: 1, projectName: 'shop-api', projectDeleted: false, majorVersion: 17, kind: 'scheduled', status: 'succeeded',
-    startedAt: '2026-12-22T03:00:00', finishedAt: '2026-12-22T03:01:00', sizeBytes: 1, error: null, attempt: 1,
+    startedAt: '2026-12-22T03:00:00', finishedAt: '2026-12-22T03:01:00', sizeBytes: 1, dbSizeBytes: null, error: null, attempt: 1,
     expiresAt: null, storage: 'vps', restorable: true, downloadable: true, ...over,
   });
   const server = (majorVersion: number, over: Partial<ServerView> = {}): ServerView => ({
@@ -314,5 +314,14 @@ describe('deleteDialogMode', () => {
   it('shows the failure, then the skip once ticked', () => {
     expect(deleteDialogMode('backup_failed', false)).toBe('backup-failed');
     expect(deleteDialogMode('backup_failed', true)).toBe('skip-backup');
+  });
+});
+
+describe('restoreDiskNeed', () => {
+  const MiB = 1024 * 1024;
+  it('restoreDiskNeed uses the database size, falls back to the dump size, and is null when both are unknown', () => {
+    expect(restoreDiskNeed({ dbSizeBytes: 1000 * MiB, sizeBytes: 100 * MiB })).toBe(1200 * MiB + 256 * MiB);
+    expect(restoreDiskNeed({ dbSizeBytes: null, sizeBytes: 100 * MiB })).toBe(120 * MiB + 256 * MiB);
+    expect(restoreDiskNeed({ dbSizeBytes: null, sizeBytes: null })).toBeNull();
   });
 });

@@ -3,7 +3,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ApiError } from '../../api/client';
 import { useBackupSchedule, useRestoreBackup, useServers } from '../../api/queries';
-import { formatWhen, kindLabel, restoreChoices, restoreNamePreview } from '../../lib/backups';
+import { formatWhen, kindLabel, restoreChoices, restoreDiskNeed, restoreNamePreview } from '../../lib/backups';
 import { formatBytes } from '../../lib/format';
 import { Badge, Button, Dialog, Field, Input, Select, toast } from '../ui';
 import { RestoreProgress, progressTitle } from './RestoreProgress';
@@ -86,6 +86,12 @@ function ProgressDialog({
       <RestoreProgress job={job} projectName={projectName} backup={backup} preBackup={preBackup} now={now} />
     </Dialog>
   );
+}
+
+/** How much free disk the load needs, as the server checks it (database size × 1.2 + 256 MiB, above the 15% floor). */
+function diskLine(backup: BackupView): string {
+  const need = restoreDiskNeed(backup);
+  return need === null ? 'Basalt checks free disk before it starts.' : `Needs about ${formatBytes(need)} free disk, on top of the 15% Basalt always keeps free.`;
 }
 
 /**
@@ -223,7 +229,7 @@ function RestoreForm({ backup, job, onStarted, onClose, retentionDays, preBackup
             <div className="rounded-[9px] border border-warn/28 bg-warn/10 px-3 py-2.5 text-sm text-[#f5d68a]">
               <ol className="flex flex-col gap-2">
                 {[
-                  ['Load the backup into a fresh copy', `${projectName} keeps running meanwhile. Needs about ${formatBytes(backup.sizeBytes)} free disk.`],
+                  ['Load the backup into a fresh copy', `${projectName} keeps running meanwhile. ${diskLine(backup)}`],
                   [`Back up ${projectName} as it is now`, `Apps can’t connect while this runs, so no write is missed. ${retentionDays ? `Kept ${retentionDays} days` : 'Kept'}, so you can undo this.`],
                   ['Swap it in', 'Apps reconnect within seconds.'],
                 ].map(([t, sub], i) => (

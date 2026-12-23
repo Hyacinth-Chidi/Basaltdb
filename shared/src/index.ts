@@ -65,6 +65,7 @@ export type BackupStatus = 'running' | 'succeeded' | 'failed';
 export interface BackupView {
   id: number; projectName: string | null; projectDeleted: boolean; majorVersion: number; kind: BackupKind;
   status: BackupStatus; startedAt: string; finishedAt: string | null; sizeBytes: number | null; error: string | null;
+  dbSizeBytes: number | null;   // the database's size when it was backed up; a restore needs room for it, not for the dump
   attempt: number; expiresAt: string | null; storage: 'vps' | 'cloud' | 'previous'; restorable: boolean; downloadable: boolean;
 }
 export interface BackupPage { entries: BackupView[]; nextBefore: number | null }

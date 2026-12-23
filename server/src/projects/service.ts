@@ -297,6 +297,10 @@ export class ProjectService {
     const auditUpdated = () => audit(meta, { action: 'project.updated', target: name, ip: ctx.ip, detail: { fields: otherFields } });
 
     if (changed.includes('connectionLimit')) {
+      // A replace pauses the role through its connection limit and puts the old one back at the end.
+      if (this.o.backups?.queue.busy(name)) {
+        throw new AppError(409, 'busy', `A backup or restore of ${name} is running. Change its connection limit when that has finished.`);
+      }
       try {
         await this.admin.setConnectionLimit(pools.get(project.majorVersion), { role: project.roleName, limit: patch.connectionLimit! });
       } catch (e) {

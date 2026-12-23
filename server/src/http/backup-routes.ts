@@ -72,7 +72,8 @@ export async function backupViewer(service: BackupService): Promise<{ storage: '
     return {
       id: row.id, projectName: row.projectName, projectDeleted: row.projectId === null && row.kind !== 'meta',
       majorVersion: row.majorVersion, kind: row.kind, status: row.status, startedAt: row.startedAt.toISOString(),
-      finishedAt: row.finishedAt?.toISOString() ?? null, sizeBytes: row.sizeBytes, error: row.error, attempt: row.attempt,
+      finishedAt: row.finishedAt?.toISOString() ?? null, sizeBytes: row.sizeBytes, dbSizeBytes: row.dbSizeBytes,
+      error: row.error, attempt: row.attempt,
       expiresAt: row.expiresAt?.toISOString() ?? null, storage,
       restorable: done && row.kind !== 'meta' && row.projectName !== null && row.sha256 !== null,
       downloadable: done,

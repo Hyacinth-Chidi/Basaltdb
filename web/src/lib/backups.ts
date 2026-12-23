@@ -121,6 +121,16 @@ export function restoreChoices(backup: BackupView, servers: ServerView[]): { maj
   };
 }
 
+const MiB = 1024 * 1024;
+/**
+ * Free disk a restore needs above the 15% Basalt always keeps free: the database the backup holds × 1.2, plus 256 MiB.
+ * Falls back to the dump's size for a backup taken before its database size was recorded.
+ */
+export function restoreDiskNeed(b: Pick<BackupView, 'dbSizeBytes' | 'sizeBytes'>): number | null {
+  const size = b.dbSizeBytes ?? b.sizeBytes;
+  return size === null ? null : Math.round(size * 1.2) + 256 * MiB;
+}
+
 export type StepState = 'done' | 'running' | 'pending' | 'failed';
 
 /**

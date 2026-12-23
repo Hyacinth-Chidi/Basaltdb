@@ -5,6 +5,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ZodError } from 'zod';
 import type { ProjectHealth, ServerStatus } from '@basalt/shared';
+import { JobQueue, primaryClient } from '../src/backups/queue.js';
 import { BackupRepo } from '../src/backups/repo.js';
 import { BackupSettings } from '../src/backups/settings.js';
 import { createPool, ensureMetaDatabase, runMigrations } from '../src/db/meta.js';
@@ -151,6 +152,29 @@ describe('project changes (plain Postgres)', () => {
     expect(audit.rows).toHaveLength(1);
     expect(audit.rows[0].action).toBe('project.updated');
     expect(audit.rows[0].detail.fields.sort()).toEqual(['connectionLimit', 'displayName', 'editorTimeoutSeconds', 'retentionDays']);
+  });
+
+  it('changing the connection limit during a restore is refused', async () => {
+    await w.service.create(req('busy-me'), ctx);
+    const queue = new JobQueue({ connectPrimary: primaryClient(w.config), logger });
+    const deps = (w.service as unknown as { o: ConstructorParameters<typeof ProjectService>[0] }).o;
+    const service = new ProjectService({ ...deps, backups: { service: { backupProject: () => Promise.reject(new Error('not used')) }, queue, repo: w.backups.repo } });
+    let finish = () => {};
+    const job = queue.run('busy-me', () => new Promise<void>((resolve) => { finish = resolve; }));
+    try {
+      // A replace pauses the role by its limit and puts the old one back: a change made meanwhile would lift the pause, then be lost.
+      await expect(service.update('busy-me', { connectionLimit: 12, displayName: 'Busy' }, ctx)).rejects.toMatchObject({
+        status: 409, code: 'busy', message: 'A backup or restore of busy-me is running. Change its connection limit when that has finished.',
+      });
+      expect(await w.repo.getReady('busy-me')).toMatchObject({ connectionLimit: 40, displayName: 'busy-me' });
+      // Everything else can still change, and so can a form sent back with the same limit.
+      expect(await service.update('busy-me', { connectionLimit: 40, displayName: 'Busy' }, ctx)).toMatchObject({ displayName: 'Busy' });
+    } finally {
+      while (queue.busy('busy-me')) { finish(); await sleep(10); }
+      await job;
+      service.close();
+    }
+    expect(await w.service.update('busy-me', { connectionLimit: 12 }, ctx)).toMatchObject({ connectionLimit: 12 });
   });
 
   it('an empty or no-op patch writes no audit row', async () => {

@@ -699,6 +699,22 @@ describe('RestoreService', { timeout: 300_000 }, () => {
     }
   });
 
+  it("a replace after the role's password was changed outside Basalt names Reset password", async () => {
+    const backup = await backups.backupProject(shop, 'manual');
+    const atStart = await contents(18, 'shop');
+    await asAdmin(18, 'postgres', "alter role shop password 'other'");
+    try {
+      const done = await settle((await restores.start(backup.id, REPLACE_SHOP, ctx)).id);
+      expect(done).toMatchObject({ status: 'failed', step: 'loading' });
+      expect(done.error).toBe("Postgres refused shop's stored password. If it was changed outside Basalt, use Reset password in shop's Settings, "
+        + "then update your app's URL.");
+    } finally {
+      await asAdmin(18, 'postgres', `alter role shop password '${shopPassword}'`);
+    }
+    expect(await tempDatabases(18)).toEqual([]);
+    expect(await contents(18, 'shop')).toEqual(atStart);
+  });
+
   it('replace with a checksum mismatch drops the temporary database and leaves live untouched', async () => {
     const backup = await backups.backupProject(shop, 'manual');
     await asShop("insert into public.items values (900006, 'after the first backup')");

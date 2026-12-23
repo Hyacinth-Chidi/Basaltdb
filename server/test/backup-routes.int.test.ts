@@ -151,6 +151,8 @@ describe('backup routes', { timeout: 300_000 }, () => {
 
     const done = await until('the backup', async () => (await backups('shop')).entries.find((b) => b.id === started.id && b.status !== 'running'));
     expect(done).toMatchObject({ status: 'succeeded', error: null, storage: 'vps', restorable: true, downloadable: true });
+    // The database's size, for how much disk a restore needs: more than the compressed dump.
+    expect(done.dbSizeBytes).toBeGreaterThan(done.sizeBytes!);
     expect(done.sizeBytes).toBeGreaterThan(0);
     const { info } = await backups('shop');
     expect(info).toMatchObject({
