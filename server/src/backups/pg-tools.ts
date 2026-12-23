@@ -4,7 +4,12 @@ import type { Config, PgEndpoint } from '../config.js';
 import { PINNED_SEARCH_PATH } from '../servers/admin-pools.js';
 
 export type PgTool = 'pg_dump' | 'pg_restore';
-export interface ToolTarget { major: number; database: string }
+/**
+ * `login`: the user the tool authenticates as instead of the admin. A project dump is restored as the project's own
+ * role (ruling R20): with the admin and `--role`, session_user stays the superuser, and a function the archive's data
+ * runs (a CHECK, a generated column) could RESET ROLE back to it.
+ */
+export interface ToolTarget { major: number; database: string; login?: { user: string; password: string } }
 export interface ToolRun {
   stdin: Writable;
   stdout: Readable;
@@ -41,9 +46,9 @@ export const DUMP_ARGS: readonly string[] = Object.freeze(['-Fc', '--no-owner', 
 
 /**
  * pg_restore does `SET ROLE <role>`, so everything it creates belongs to the project role from the start and no
- * attacker-shaped object (a SECURITY DEFINER function, say) is ever owned by the superuser. `null` is only for Basalt's
- * own metadata database, which belongs to basalt_admin. One transaction, stopped at the first error: a restore that
- * fails leaves nothing behind.
+ * attacker-shaped object (a SECURITY DEFINER function, say) is ever owned by the superuser. `null` is for Basalt's
+ * own metadata database, which belongs to basalt_admin, and for a restore that logs in as the project role itself
+ * (ToolTarget.login, ruling R20). One transaction, stopped at the first error: a restore that fails leaves nothing behind.
  *
  * A dump of a database the project role fully owns restores as that role without any TOC entry filtered out
  * (pg-tools.int.test.ts restores one with a trusted extension, a SECURITY DEFINER function, a view, sequences and an
@@ -203,7 +208,9 @@ export class LocalPgTools implements PgTools {
   run(tool: PgTool, target: ToolTarget, args: string[]): ToolRun {
     const endpoint = this.config.pgEndpoints[target.major];
     if (!endpoint) throw new Error(`No Postgres endpoint configured for version ${target.major}`);
-    const env = toolEnv(endpoint, this.config.pgAdminUser, this.config.pgAdminPassword, target.database);
+    const env = target.login
+      ? toolEnv(endpoint, target.login.user, target.login.password, target.database)
+      : toolEnv(endpoint, this.config.pgAdminUser, this.config.pgAdminPassword, target.database);
     return spawnTool(tool, tool, toolArgs(target, args), env);
   }
 }

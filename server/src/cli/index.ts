@@ -2,11 +2,20 @@ import { AdminRepo } from '../auth/admin-repo.js';
 import { ConfigError, loadConfig } from '../config.js';
 import { createPool } from '../db/meta.js';
 import { RESET_ADMIN_MESSAGE, resetAdmin } from './reset-admin.js';
+import { runRestoreFromStorage } from './restore-from-storage.js';
 
-const USAGE = 'Usage: basalt <command>\n\nCommands:\n  reset-admin   Remove the admin account so first-run setup can be repeated\n';
+const USAGE = 'Usage: basalt <command>\n\nCommands:\n'
+  + '  reset-admin            Remove the admin account so first-run setup can be repeated\n'
+  + '  restore-from-storage   Rebuild a fresh install from the backups in cloud storage, after losing the VPS\n';
 
 async function main(): Promise<number> {
-  const command = process.argv[2];
+  const [command, ...args] = process.argv.slice(2);
+  if (command === 'restore-from-storage') {
+    return runRestoreFromStorage(args, {
+      env: process.env, stdin: process.stdin,
+      out: (text) => void process.stdout.write(text), err: (text) => void process.stderr.write(text),
+    });
+  }
   if (command !== 'reset-admin') {
     process.stderr.write(USAGE);
     return 2;

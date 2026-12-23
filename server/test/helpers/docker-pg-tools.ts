@@ -22,8 +22,9 @@ export class DockerPgTools implements PgTools {
 
   /** `container`: the name of the tool's throwaway container. */
   run(tool: PgTool, target: ToolTarget, args: string[]): ToolRun & { container: string } {
+    const login = target.login ?? { user: 'basalt_admin', password: this.password };
     const { PATH: _hostPath, ...env } = toolEnv(
-      { host: this.hostFor(target.major), port: 5432 }, 'basalt_admin', this.password, target.database,
+      { host: this.hostFor(target.major), port: 5432 }, login.user, login.password, target.database,
     );
     const name = `basalt-tool-${randomBytes(6).toString('hex')}`;
     const run = spawnTool(tool, 'docker', [

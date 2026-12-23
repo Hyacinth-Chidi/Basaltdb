@@ -19,7 +19,7 @@ import type { AdminPools } from '../servers/admin-pools.js';
 import type { ServerRegistry } from '../servers/registry.js';
 import type { SettingsRepo } from '../settings/settings-repo.js';
 import { formatBytes, LocalStore } from './local-store.js';
-import { restoreArgs, ToolError, type PgTools, type ToolRun } from './pg-tools.js';
+import { restoreArgs, ToolError, type PgTools, type ToolRun, type ToolTarget } from './pg-tools.js';
 import type { JobQueue } from './queue.js';
 import type { BackupRepo, BackupRow, RestoreJobRepo, RestoreJobRow, RestoreMode } from './repo.js';
 import { BackupBusy, type BackupService } from './service.js';
@@ -65,6 +65,58 @@ async function digest(stream: Readable): Promise<PutResult> {
   const counter = hashingCounter();
   await pipeline(stream, counter, new Writable({ write: (_chunk, _enc, cb) => cb() }));
   return counter.result();
+}
+
+/**
+ * Downloads `from` into the backup folder as `staging` (`<staging>.partial`, mode 0600, while it is written), hashing
+ * as it goes, and checks the hash against `expected.sha256` before anything reads the copy; the folder's 15% floor is
+ * checked first. Removing the copy (`local.delete(staging)`) is the caller's, whatever happens.
+ */
+export async function stageVerified(
+  local: LocalStore, from: { store: BackupStore; key: string }, staging: string, expected: { sha256: string; sizeBytes: number | null },
+): Promise<PutResult> {
+  let verified: PutResult;
+  try {
+    await local.ensureRoom(expected.sizeBytes ?? 0);
+    verified = await local.put(staging, await from.store.get(from.key));
+  } catch (e) {
+    if (e instanceof StorageError && e.kind === 'disk_full') throw new RestoreFailed(e.message);
+    throw new RestoreFailed(`Couldn't read the backup: ${reason(e)}`);
+  }
+  if (verified.sha256 !== expected.sha256) throw new RestoreFailed(CHECKSUM_MISMATCH);
+  return verified;
+}
+
+/** Feeds an already verified copy to pg_restore with `args`; resolves with the hash of the bytes pg_restore read. */
+export async function loadArchive(tools: PgTools, from: { store: BackupStore; key: string }, target: ToolTarget, args: string[]): Promise<PutResult> {
+  let input: Readable;
+  try {
+    input = await from.store.get(from.key);
+  } catch (e) {
+    throw new RestoreFailed(`Couldn't read the backup: ${reason(e)}`);
+  }
+  let run: ToolRun;
+  try {
+    run = tools.run('pg_restore', target, args);
+  } catch (e) {
+    input.destroy();
+    throw new RestoreFailed(`pg_restore couldn't start: ${reason(e)}`);
+  }
+  run.stdout.resume();
+  const counter = hashingCounter();
+  // A pg_restore that fails stops reading, which breaks the pipe: its own error is the one that matters. A read that
+  // fails ends pg_restore's input, so pg_restore fails as well (one transaction: nothing is left half-loaded).
+  const [restored, fed] = await Promise.allSettled([run.done, pipeline(input, counter, run.stdin)]);
+  if (restored.status === 'rejected') throw restored.reason;
+  if (fed.status === 'rejected') throw new RestoreFailed(`Couldn't read the backup: ${reason(fed.reason)}`);
+  return counter.result();
+}
+
+/** The bytes pg_restore read are the ones checked before it ran, and those are the backup's (`sha256`). */
+export function checkLoaded(sha256: string, verified: PutResult, loaded: PutResult): void {
+  if (verified.sha256 !== sha256 || loaded.sha256 !== sha256 || loaded.sizeBytes !== verified.sizeBytes) {
+    throw new RestoreFailed(CHECKSUM_MISMATCH);
+  }
 }
 
 /** After a failed or interrupted swap: the live database under its own name, taking connections again. */
@@ -410,56 +462,29 @@ export class RestoreService {
    */
   private async verified(job: RestoreJobRow, plan: Plan): Promise<{ from: { store: BackupStore; key: string }; verified: PutResult }> {
     const { backup, store } = plan;
-    let from: { store: BackupStore; key: string };
+    if (backup.location !== 'local') {
+      // The disk may have filled while the job waited its turn: stageVerified checks it again.
+      const from = { store: this.local, key: stagingKey(job.id) };
+      return { from, verified: await stageVerified(this.local, { store, key: backup.storageKey }, from.key, backup) };
+    }
     let verified: PutResult;
     try {
-      if (backup.location === 'local') {
-        from = { store, key: backup.storageKey };
-        verified = await digest(await store.get(backup.storageKey));
-      } else {
-        // The disk may have filled while the job waited its turn.
-        await this.local.ensureRoom(backup.sizeBytes ?? 0);
-        from = { store: this.local, key: stagingKey(job.id) };
-        verified = await this.local.put(from.key, await store.get(backup.storageKey));
-      }
+      verified = await digest(await store.get(backup.storageKey));
     } catch (e) {
-      if (e instanceof StorageError && e.kind === 'disk_full') throw new RestoreFailed(e.message);
       throw new RestoreFailed(`Couldn't read the backup: ${reason(e)}`);
     }
     if (verified.sha256 !== backup.sha256) throw new RestoreFailed(CHECKSUM_MISMATCH);
-    return { from, verified };
+    return { from: { store, key: backup.storageKey }, verified };
   }
 
   /** Feeds the verified copy to pg_restore as `role`; resolves with the hash of the bytes pg_restore read. */
   private async pgRestore(from: { store: BackupStore; key: string }, target: { major: number; database: string; role: string }): Promise<PutResult> {
-    let input: Readable;
-    try {
-      input = await from.store.get(from.key);
-    } catch (e) {
-      throw new RestoreFailed(`Couldn't read the backup: ${reason(e)}`);
-    }
-    let run: ToolRun;
-    try {
-      run = this.o.tools.run('pg_restore', { major: target.major, database: target.database }, restoreArgs(target.role));
-    } catch (e) {
-      input.destroy();
-      throw new RestoreFailed(`pg_restore couldn't start: ${reason(e)}`);
-    }
-    run.stdout.resume();
-    const counter = hashingCounter();
-    // A pg_restore that fails stops reading, which breaks the pipe: its own error is the one that matters. A read that
-    // fails ends pg_restore's input, so pg_restore fails as well (one transaction: nothing is left half-loaded).
-    const [restored, fed] = await Promise.allSettled([run.done, pipeline(input, counter, run.stdin)]);
-    if (restored.status === 'rejected') throw restored.reason;
-    if (fed.status === 'rejected') throw new RestoreFailed(`Couldn't read the backup: ${reason(fed.reason)}`);
-    return counter.result();
+    return loadArchive(this.o.tools, from, { major: target.major, database: target.database }, restoreArgs(target.role));
   }
 
   /** The bytes pg_restore read are the ones checked before it ran, and those are the backup's. */
   private check(backup: SucceededBackup, verified: PutResult, loaded: PutResult): void {
-    if (verified.sha256 !== backup.sha256 || loaded.sha256 !== backup.sha256 || loaded.sizeBytes !== verified.sizeBytes) {
-      throw new RestoreFailed(CHECKSUM_MISMATCH);
-    }
+    checkLoaded(backup.sha256, verified, loaded);
   }
 
   private async unstage(jobId: number): Promise<void> {

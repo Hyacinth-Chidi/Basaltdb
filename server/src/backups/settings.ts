@@ -100,6 +100,18 @@ export class BackupSettings {
     await this.put(STORAGE_KEY, { mode: req.mode, remote } satisfies StoredStorage);
   }
 
+  /**
+   * Seals `secretAccessKey` with this key in place of the saved cloud secret (disaster recovery without the old key,
+   * whose sealed secret nobody can open any more). False, changing nothing, when no cloud storage is saved.
+   */
+  async resealSecret(secretAccessKey: string): Promise<boolean> {
+    const current = await this.stored();
+    if (!current.remote) return false;
+    const secretSealed = seal(this.key, secretAccessKey).toString('base64');
+    await this.put(STORAGE_KEY, { ...current, remote: { ...current.remote, secretSealed } } satisfies StoredStorage);
+    return true;
+  }
+
   async getSchedule(): Promise<ScheduleSettings> {
     const v = await this.get(SCHEDULE_KEY);
     return { ...DEFAULT_SCHEDULE, ...(v as Partial<ScheduleSettings> | undefined) };
