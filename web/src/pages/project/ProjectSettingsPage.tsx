@@ -1,11 +1,14 @@
 import type { PasswordResponse, ProjectDetail, UpdateProjectRequest } from '@basalt/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useNavigate, useParams } from '@tanstack/react-router';
+import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api } from '../../api/client';
-import { useProject } from '../../api/queries';
+import { useBackupSchedule, useBackupStorage, useProject } from '../../api/queries';
 import { ConnectionPanel } from '../../components/projects/ConnectionPanel';
-import { Button, Dialog, Field, Input, PageHeader, Panel, Switch, toast } from '../../components/ui';
+import { Notice } from '../../components/backups/Notice';
+import { Button, Checkbox, Dialog, Field, Input, PageHeader, Panel, Switch, toast } from '../../components/ui';
+import { deleteDialogMode } from '../../lib/backups';
+import { plural } from '../../lib/format';
 
 const FALLBACK = "Couldn't save. Try again.";
 const messageOf = (e: unknown, fallback: string): string => (e instanceof ApiError ? e.message : fallback);
@@ -223,6 +226,7 @@ function BackupsSection({ project }: { project: ProjectDetail }) {
   const [days, setDays] = useState(String(project.retentionDays));
   const [error, setError] = useState<string | null>(null);
   const daysN = wholeNumber(days, 1, 365);
+  const time = useBackupSchedule().data?.time;
 
   function submit(e: FormEvent): void {
     e.preventDefault();
@@ -232,7 +236,14 @@ function BackupsSection({ project }: { project: ProjectDetail }) {
   }
 
   return (
-    <Section title="Backups" description="Stored now; backups themselves arrive in a later update.">
+    <Section
+      title="Backups"
+      description={
+        project.backupsEnabled
+          ? `${time ? `Nightly at ${time}, kept` : 'Kept'} ${plural(project.retentionDays, 'day')}`
+          : `Nightly backups are off. Existing backups are kept ${plural(project.retentionDays, 'day')}`
+      }
+    >
       <Switch
         label="Back up this project"
         checked={toggle.isPending ? (toggle.variables?.backupsEnabled ?? project.backupsEnabled) : project.backupsEnabled}
@@ -260,27 +271,44 @@ function BackupsSection({ project }: { project: ProjectDetail }) {
 function DangerSection({ project }: { project: ProjectDetail }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const storage = useBackupStorage().data;
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ code: string; message: string } | null>(null);
+  const [skip, setSkip] = useState(false);
+  const mode = deleteDialogMode(error?.code ?? null, skip);
+  const skipping = mode === 'skip-backup';
+  const toVps = storage?.mode === 'local';
+
   const remove = useMutation({
     mutationFn: () =>
-      api<void>(`/api/projects/${encodeURIComponent(project.name)}`, { method: 'DELETE', body: { confirmName: typed } }),
+      api<void>(`/api/projects/${encodeURIComponent(project.name)}`, {
+        method: 'DELETE',
+        body: skipping ? { confirmName: typed, skipBackup: true } : { confirmName: typed },
+      }),
     onSuccess: async () => {
       // Leave first: removing the queries under a mounted project page would refetch a project that is gone.
       await navigate({ to: '/projects' });
       queryClient.removeQueries({ queryKey: ['project', project.name] });
       void queryClient.invalidateQueries({ queryKey: ['projects'] });
+      // The backup it took (and its older ones) now belong to the deleted-projects list.
+      void queryClient.invalidateQueries({ queryKey: ['backups', 'other'] });
+      void queryClient.invalidateQueries({ queryKey: ['backups', 'summary'] });
       toast(`Deleted ${project.name}`);
     },
-    onError: (e) => setError(messageOf(e, "Couldn't delete the project.")),
+    onError: (e) => setError({ code: e instanceof ApiError ? e.code : '', message: messageOf(e, "Couldn't delete the project.") }),
   });
 
   function close(): void {
     setOpen(false);
     setTyped('');
     setError(null);
+    setSkip(false);
   }
+
+  const failed = mode !== 'backup-then-delete';
+  const label = skipping ? 'Delete without backup' : 'Back up and delete';
+  const where = toVps ? ' to this VPS' : '';
 
   return (
     <Panel className="border-danger/40">
@@ -304,7 +332,7 @@ function DangerSection({ project }: { project: ProjectDetail }) {
               Cancel
             </Button>
             <Button variant="danger" disabled={typed !== project.name} loading={remove.isPending} onClick={() => remove.mutate()}>
-              Delete
+              {remove.isPending && !skipping ? 'Backing up…' : label}
             </Button>
           </>
         }
@@ -316,11 +344,38 @@ function DangerSection({ project }: { project: ProjectDetail }) {
             if (typed === project.name && !remove.isPending) remove.mutate();
           }}
         >
-          <p>
-            This permanently deletes the database <code className="font-mono text-code-key">{project.dbName}</code> and its user. There is
-            no backup yet.
-          </p>
-          <Field label={`Type ${project.name} to confirm`} error={error}>
+          {failed ? (
+            <>
+              {error !== null && <Notice tone="danger">{error.message}</Notice>}
+              <Checkbox
+                checked={skip}
+                onChange={setSkip}
+                label={
+                  <span>
+                    Delete without a backup
+                    <span className="mt-0.5 block text-xs text-muted">This can’t be undone.</span>
+                  </span>
+                }
+              />
+            </>
+          ) : (
+            <>
+              <p>
+                Basalt first backs up <code className="font-mono text-code-key">{project.dbName}</code>
+                {where} (kept for {plural(project.retentionDays, 'day')}), then deletes the database and its user.
+                {toVps ? '' : ' Apps using it stop working.'}
+              </p>
+              {toVps && (
+                <p className="-mt-1.5 text-xs text-muted">
+                  The backup stays on this VPS only.{' '}
+                  <Link to="/settings/backups" className="font-medium text-ok hover:underline">
+                    Set up Cloudflare R2
+                  </Link>
+                </p>
+              )}
+            </>
+          )}
+          <Field label={<>Type <span className="font-mono text-code-key">{project.name}</span> to confirm</>} error={failed ? undefined : error?.message}>
             <Input
               data-autofocus
               mono

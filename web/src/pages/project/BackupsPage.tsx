@@ -1,9 +1,10 @@
 import type { BackupStorageView, BackupView, RestoreJobView } from '@basalt/shared';
 import { Link, useParams } from '@tanstack/react-router';
-import { Save, TriangleAlert } from 'lucide-react';
+import { Save } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError } from '../../api/client';
 import { useBackUpNow, useBackupSchedule, useBackupStorage, useProject, useProjectBackups, useRestoreJob } from '../../api/queries';
+import { Notice } from '../../components/backups/Notice';
 import { BackupsTable } from '../../components/backups/BackupsTable';
 import { RestoreDialog } from '../../components/backups/RestoreDialog';
 import { Button, PageHeader, Panel, StatCard, Switch, toast } from '../../components/ui';
@@ -11,12 +12,9 @@ import { formatNext, formatWhen, trackedJobId } from '../../lib/backups';
 import { formatBytes, plural } from '../../lib/format';
 import { useUpdateProject } from './ProjectSettingsPage';
 
-/** Settings → Backups arrives with Task 13, which registers the route; the typed link target is widened until then. */
-const STORAGE_SETTINGS = '/settings/backups' as '/settings';
-
 function StorageLink({ children }: { children: ReactNode }) {
   return (
-    <Link to={STORAGE_SETTINGS} className="font-medium text-ok hover:underline">
+    <Link to="/settings/backups" className="font-medium text-ok hover:underline">
       {children}
     </Link>
   );
@@ -43,20 +41,6 @@ function savedLine(storage: BackupStorageView | undefined, fallback: 'vps' | 'cl
         {remote ? ` · ${remote.bucket}` : ''}
       </span>
     </>
-  );
-}
-
-function Notice({ tone, children }: { tone: 'warn' | 'danger' | 'info'; children: ReactNode }) {
-  const tones = {
-    warn: 'border-warn/28 bg-warn/10 text-[#f5d68a]',
-    danger: 'border-danger-soft/30 bg-danger-soft/10 text-danger-soft',
-    info: 'border-border bg-panel text-text',
-  };
-  return (
-    <div role={tone === 'danger' ? 'alert' : 'status'} className={`flex items-center gap-2.5 rounded-[9px] border px-3 py-2.5 text-md ${tones[tone]}`}>
-      {tone === 'warn' && <TriangleAlert className="size-4 shrink-0" aria-hidden="true" />}
-      <div className="min-w-0 flex-1">{children}</div>
-    </div>
   );
 }
 

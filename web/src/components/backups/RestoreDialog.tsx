@@ -103,7 +103,8 @@ function RestoreForm({ backup, job, onStarted, onClose, retentionDays, preBackup
   const projectName = backup.projectName ?? '';
   const servers = useServers().data;
   const timeZone = useBackupSchedule().data?.timeZone;
-  const restore = useRestoreBackup(projectName === '' ? null : projectName);
+  // A deleted project has no pages left to refresh; the hook then refreshes only the projects list.
+  const restore = useRestoreBackup(projectName === '' || backup.projectDeleted ? null : projectName);
   const groupName = useId();
   const confirmRef = useRef<HTMLInputElement>(null);
 

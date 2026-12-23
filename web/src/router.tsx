@@ -18,7 +18,7 @@ import { AppLayout } from './components/shell/AppLayout';
 import { ProjectLayout } from './components/shell/ProjectLayout';
 import { Button, EmptyState, Toaster, toast } from './components/ui';
 import { LoginPage } from './pages/LoginPage';
-import { BackupsPage } from './pages/project/BackupsPage';
+import { BackupsPage as ProjectBackupsPage } from './pages/project/BackupsPage';
 import { OverviewPage } from './pages/project/OverviewPage';
 import { ProjectSettingsPage } from './pages/project/ProjectSettingsPage';
 import { ProjectsPage } from './pages/ProjectsPage';
@@ -26,6 +26,7 @@ import { ServerHealthPage } from './pages/ServerHealthPage';
 import { SetupPage } from './pages/SetupPage';
 import { AccountPage } from './pages/settings/AccountPage';
 import { ActivityPage } from './pages/settings/ActivityPage';
+import { BackupsPage as SettingsBackupsPage } from './pages/settings/BackupsPage';
 import { DefaultsPage } from './pages/settings/DefaultsPage';
 import { PostgresVersionsPage } from './pages/settings/PostgresVersionsPage';
 import { PublicAddressPage } from './pages/settings/PublicAddressPage';
@@ -145,6 +146,7 @@ const settingsAccountRoute = createRoute({ getParentRoute: () => settingsRoute, 
 const settingsPublicAddressRoute = createRoute({ getParentRoute: () => settingsRoute, path: 'public-address', component: PublicAddressPage });
 const settingsDefaultsRoute = createRoute({ getParentRoute: () => settingsRoute, path: 'defaults', component: DefaultsPage });
 const settingsPostgresRoute = createRoute({ getParentRoute: () => settingsRoute, path: 'postgres', component: PostgresVersionsPage });
+const settingsBackupsRoute = createRoute({ getParentRoute: () => settingsRoute, path: 'backups', component: SettingsBackupsPage });
 const settingsActivityRoute = createRoute({ getParentRoute: () => settingsRoute, path: 'activity', component: ActivityPage });
 // A project's own pages; the project is loaded here, the frame comes from the layout above.
 const projectRoute = createRoute({
@@ -153,7 +155,7 @@ const projectRoute = createRoute({
   component: ProjectLayout,
 });
 const projectOverviewRoute = createRoute({ getParentRoute: () => projectRoute, path: '/', component: OverviewPage });
-const projectBackupsRoute = createRoute({ getParentRoute: () => projectRoute, path: 'backups', component: BackupsPage });
+const projectBackupsRoute = createRoute({ getParentRoute: () => projectRoute, path: 'backups', component: ProjectBackupsPage });
 const projectSettingsRoute = createRoute({ getParentRoute: () => projectRoute, path: 'settings', component: ProjectSettingsPage });
 
 const routeTree = rootRoute.addChildren([
@@ -169,6 +171,7 @@ const routeTree = rootRoute.addChildren([
       settingsPublicAddressRoute,
       settingsDefaultsRoute,
       settingsPostgresRoute,
+      settingsBackupsRoute,
       settingsActivityRoute,
     ]),
     projectRoute.addChildren([projectOverviewRoute, projectBackupsRoute, projectSettingsRoute]),

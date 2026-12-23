@@ -1,4 +1,4 @@
-import type { BackupKind, BackupStatus, BackupView, NightlySummary, ProjectSummary, RestoreJobView, RestoreStep, ServerView } from '@basalt/shared';
+import type { BackupKind, BackupStatus, BackupStorageRequest, BackupStorageView, BackupView, NightlySummary, ProjectSummary, RestoreJobView, RestoreStep, ServerView } from '@basalt/shared';
 
 const KIND_LABELS: Readonly<Record<BackupKind, string>> = {
   scheduled: 'Nightly',
@@ -149,4 +149,67 @@ export function untouched(job: RestoreJobView): boolean {
 /** The restore job the page follows: the one started here, else the one the server reports as running (after a reload or navigation). */
 export function trackedJobId(local: RestoreJobView | null, info: { activeRestore: RestoreJobView | null } | undefined): number | null {
   return local?.id ?? info?.activeRestore?.id ?? null;
+}
+
+const ACCOUNT_ID = /^[0-9a-f]{32}$/;
+
+/** The R2 endpoint an Account ID gives, or null while the ID isn't 32 lowercase hex characters. */
+export function r2Endpoint(accountId: string): string | null {
+  return ACCOUNT_ID.test(accountId) ? `https://${accountId}.r2.cloudflarestorage.com` : null;
+}
+
+function isHttpUrl(text: string): boolean {
+  try {
+    const u = new URL(text);
+    return (u.protocol === 'http:' || u.protocol === 'https:') && u.hostname !== '';
+  } catch {
+    return false;
+  }
+}
+
+const strip = (endpoint: string): string => endpoint.trim().replace(/\/+$/, '');
+
+/**
+ * What the storage form allows. A cloud secret may be left empty only while the server can reuse the saved one:
+ * it exists and the endpoint (or R2 account) and access key ID are unchanged (Ruling R2); otherwise it is required.
+ * Save also needs a change from what is saved (switching mode counts); Test doesn't, and never applies to local.
+ */
+export function storageFormState(
+  view: BackupStorageView,
+  draft: BackupStorageRequest,
+): { secretRequired: boolean; canSave: boolean; canTest: boolean; endpointPreview: string | null } {
+  if (draft.mode === 'local') return { secretRequired: false, canSave: view.mode !== 'local', canTest: false, endpointPreview: null };
+
+  const endpoint = draft.mode === 'r2' ? r2Endpoint(draft.accountId) : strip(draft.endpoint) === '' ? null : strip(draft.endpoint);
+  const saved = view.remote;
+  const reusable = saved !== null && saved.secretSet && endpoint !== null && strip(saved.endpoint) === endpoint && saved.accessKeyId === draft.accessKeyId;
+  const secretRequired = !reusable;
+  const typedSecret = (draft.secretAccessKey ?? '') !== '';
+
+  const filled =
+    draft.bucket.trim() !== '' &&
+    draft.accessKeyId.trim() !== '' &&
+    (draft.mode === 'r2' ? endpoint !== null : endpoint !== null && isHttpUrl(endpoint) && draft.region.trim() !== '');
+  const canTest = filled && (!secretRequired || typedSecret);
+
+  const unchanged =
+    view.mode === draft.mode &&
+    saved !== null &&
+    endpoint !== null &&
+    strip(saved.endpoint) === endpoint &&
+    saved.bucket === draft.bucket &&
+    saved.prefix === draft.prefix &&
+    saved.accessKeyId === draft.accessKeyId &&
+    (draft.mode === 'r2' || (saved.region === draft.region && saved.forcePathStyle === draft.forcePathStyle)) &&
+    !typedSecret;
+
+  return { secretRequired, canSave: canTest && !unchanged, canTest, endpointPreview: endpoint };
+}
+
+export type DeleteDialogMode = 'backup-then-delete' | 'backup-failed' | 'skip-backup';
+
+/** Which state the delete dialog is in: the normal one, after the pre-delete backup failed, or with "Delete without a backup" ticked. */
+export function deleteDialogMode(lastErrorCode: string | null, skipTicked: boolean): DeleteDialogMode {
+  if (lastErrorCode !== 'backup_failed') return 'backup-then-delete';
+  return skipTicked ? 'skip-backup' : 'backup-failed';
 }

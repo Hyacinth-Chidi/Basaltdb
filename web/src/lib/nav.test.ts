@@ -46,6 +46,7 @@ describe('SETTINGS_PAGES', () => {
       { to: '/settings/public-address', label: 'Public address' },
       { to: '/settings/defaults', label: 'New-project defaults' },
       { to: '/settings/postgres', label: 'Postgres versions' },
+      { to: '/settings/backups', label: 'Backups' },
       { to: '/settings/activity', label: 'Activity log' },
     ]);
   });

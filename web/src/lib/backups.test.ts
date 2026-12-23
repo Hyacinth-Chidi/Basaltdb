@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import type { BackupKind, BackupView, NightlySummary, RestoreJobView, ProjectSummary, ServerView } from '@basalt/shared';
+import type { BackupKind, BackupStorageRequest, BackupStorageView, BackupView, NightlySummary, RestoreJobView, ProjectSummary, ServerView } from '@basalt/shared';
 import { describe, expect, it } from 'vitest';
-import { formatTook, formatWhen, kindLabel, lastBackupCell, nightlyCard, restoreChoices, restoreSteps, trackedJobId, untouched, restoreNamePreview } from './backups';
+import { deleteDialogMode, storageFormState, formatTook, formatWhen, kindLabel, lastBackupCell, nightlyCard, restoreChoices, restoreSteps, trackedJobId, untouched, restoreNamePreview } from './backups';
 
 // Local-time ISO strings (no zone), so the tests don't depend on the machine's zone.
 const NOW = new Date('2026-12-22T10:00:00');
@@ -209,5 +209,108 @@ describe('trackedJobId and untouched', () => {
     expect(untouched(job({ status: 'running' }))).toBe(false);
     expect(untouched(job({ status: 'succeeded', step: 'done' }))).toBe(false);
     expect(untouched(job({ mode: 'new', status: 'failed', step: 'loading' }))).toBe(false);
+  });
+});
+
+// ---- Settings → Backups --------------------------------------------------------------------------------------
+const ACCOUNT = '8f2c41d0e9b3a7c5d6e1f2a3b4c5d6e7';
+const LOCAL_INFO = { path: '/var/lib/basalt/backups', freeBytes: 1, totalBytes: 2, backupBytes: 0 };
+const localView: BackupStorageView = { mode: 'local', remote: null, local: LOCAL_INFO };
+const r2View = (over: Partial<NonNullable<BackupStorageView['remote']>> = {}, mode: 'r2' | 'local' = 'r2'): BackupStorageView => ({
+  mode,
+  remote: {
+    accountId: ACCOUNT, endpoint: `https://${ACCOUNT}.r2.cloudflarestorage.com`, region: 'auto', bucket: 'basalt-backups', prefix: '',
+    accessKeyId: 'AKIA1', secretSet: true, forcePathStyle: true, ...over,
+  },
+  local: LOCAL_INFO,
+});
+type R2Req = Extract<BackupStorageRequest, { mode: 'r2' }>;
+const r2Draft = (over: Partial<R2Req> = {}): R2Req => ({
+  mode: 'r2', accountId: ACCOUNT, bucket: 'basalt-backups', prefix: '', accessKeyId: 'AKIA1', ...over,
+});
+const s3Draft = (over: Partial<Extract<BackupStorageRequest, { mode: 's3' }>> = {}): BackupStorageRequest => ({
+  mode: 's3', endpoint: 'https://s3.example.com', region: 'eu-1', bucket: 'b', prefix: '', accessKeyId: 'K', secretAccessKey: 'S', forcePathStyle: true, ...over,
+});
+
+describe('storageFormState', () => {
+  it('never offers Save or Test for local, and Save only when switching back from cloud', () => {
+    const same = storageFormState(localView, { mode: 'local' });
+    expect(same).toEqual({ secretRequired: false, canSave: false, canTest: false, endpointPreview: null });
+    const back = storageFormState(r2View(), { mode: 'local' });
+    expect(back.canSave).toBe(true);
+    expect(back.canTest).toBe(false);
+  });
+
+  it('requires the secret on the first cloud save, and accepts it once typed', () => {
+    const draft = r2Draft({ accessKeyId: 'K' });
+    expect(storageFormState(localView, draft)).toMatchObject({ secretRequired: true, canSave: false, canTest: false });
+    expect(storageFormState(localView, { ...draft, secretAccessKey: 'shh' })).toMatchObject({ secretRequired: true, canSave: true, canTest: true });
+    expect(storageFormState(localView, { ...draft, secretAccessKey: '' }).canSave).toBe(false);
+  });
+
+  it('reuses the saved secret only while the account/endpoint and access key id are unchanged (Ruling R2)', () => {
+    const view = r2View();
+    expect(storageFormState(view, r2Draft()).secretRequired).toBe(false);
+    expect(storageFormState(view, r2Draft({ bucket: 'other' })).secretRequired).toBe(false);
+    expect(storageFormState(view, r2Draft({ accessKeyId: 'AKIA2' }))).toMatchObject({ secretRequired: true, canSave: false, canTest: false });
+    expect(storageFormState(view, r2Draft({ accountId: 'a'.repeat(32) })).secretRequired).toBe(true);
+    expect(storageFormState(view, r2Draft({ accessKeyId: 'AKIA2', secretAccessKey: 'new' }))).toMatchObject({ canSave: true, canTest: true });
+    // A saved s3 endpoint equal to the typed one keeps the secret too.
+    const s3View = r2View({ accountId: null, endpoint: 'https://s3.example.com', accessKeyId: 'K', region: 'eu-1', bucket: 'b' }, 'local');
+    s3View.mode = 's3';
+    expect(storageFormState(s3View, s3Draft({ secretAccessKey: undefined })).secretRequired).toBe(false);
+    expect(storageFormState(s3View, s3Draft({ endpoint: 'https://other.example.com', secretAccessKey: undefined })).secretRequired).toBe(true);
+  });
+
+  it('requires a saved secret to exist', () => {
+    expect(storageFormState(r2View({ secretSet: false }), r2Draft()).secretRequired).toBe(true);
+  });
+
+  it('checks the R2 account id (32 lowercase hex) and derives the endpoint', () => {
+    expect(storageFormState(localView, r2Draft({ secretAccessKey: 's' })).endpointPreview).toBe(`https://${ACCOUNT}.r2.cloudflarestorage.com`);
+    for (const bad of ['', 'ABCDEF0123456789abcdef0123456789', ACCOUNT.slice(1), `${ACCOUNT}0`, `${ACCOUNT.slice(1)}g`]) {
+      const st = storageFormState(localView, r2Draft({ accountId: bad, secretAccessKey: 's' }));
+      expect(st).toMatchObject({ canSave: false, canTest: false, endpointPreview: null });
+    }
+  });
+
+  it('needs bucket and access key id; the folder is optional', () => {
+    const base = { secretAccessKey: 's' };
+    expect(storageFormState(localView, r2Draft({ ...base, bucket: ' ' })).canSave).toBe(false);
+    expect(storageFormState(localView, r2Draft({ ...base, accessKeyId: '' })).canTest).toBe(false);
+    expect(storageFormState(localView, r2Draft({ ...base, prefix: '' })).canSave).toBe(true);
+  });
+
+  it('S3 needs an http(s) endpoint, a region and previews the typed endpoint', () => {
+    expect(storageFormState(localView, s3Draft())).toMatchObject({ canSave: true, canTest: true, endpointPreview: 'https://s3.example.com' });
+    expect(storageFormState(localView, s3Draft({ endpoint: 'http://minio:9000' })).canSave).toBe(true);
+    for (const endpoint of ['', 'ftp://x.example.com', 's3.example.com', 'https://']) {
+      expect(storageFormState(localView, s3Draft({ endpoint })).canSave).toBe(false);
+      expect(storageFormState(localView, s3Draft({ endpoint })).canTest).toBe(false);
+    }
+    expect(storageFormState(localView, s3Draft({ region: '' })).canSave).toBe(false);
+  });
+
+  it('Save needs a change from what is saved; Test does not', () => {
+    const view = r2View();
+    const same = storageFormState(view, r2Draft());
+    expect(same).toMatchObject({ canSave: false, canTest: true });
+    expect(storageFormState(view, r2Draft({ prefix: 'vps-1/' })).canSave).toBe(true);
+    expect(storageFormState(view, r2Draft({ secretAccessKey: 'new secret' })).canSave).toBe(true);
+    // Switching the mode counts, even to saved settings that are kept while local.
+    expect(storageFormState(r2View({}, 'local'), r2Draft()).canSave).toBe(true);
+    expect(storageFormState(view, s3Draft()).canSave).toBe(true);
+  });
+});
+
+describe('deleteDialogMode', () => {
+  it('backs up then deletes until a backup fails', () => {
+    expect(deleteDialogMode(null, false)).toBe('backup-then-delete');
+    expect(deleteDialogMode('storage_error', false)).toBe('backup-then-delete');
+    expect(deleteDialogMode('bad_request', true)).toBe('backup-then-delete');
+  });
+  it('shows the failure, then the skip once ticked', () => {
+    expect(deleteDialogMode('backup_failed', false)).toBe('backup-failed');
+    expect(deleteDialogMode('backup_failed', true)).toBe('skip-backup');
   });
 });
