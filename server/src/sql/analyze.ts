@@ -40,8 +40,8 @@ export function byteToCharOffset(text: string, byteOffset: number): number {
   return Buffer.from(text, 'utf8').subarray(0, byteOffset).toString('utf8').length;
 }
 
-/** libpg-query's `cursorPosition` counts characters (code points); JavaScript counts UTF-16 units. */
-function codePointToCharOffset(text: string, codePoints: number): number {
+/** Postgres (and libpg-query's `cursorPosition`) count characters (code points); JavaScript counts UTF-16 units. */
+export function codePointToCharOffset(text: string, codePoints: number): number {
   let units = 0;
   let n = 0;
   for (const ch of text) {
