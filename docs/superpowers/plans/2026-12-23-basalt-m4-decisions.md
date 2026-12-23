@@ -63,7 +63,15 @@ Two more were found on the way:
 30. A very long query (150,000 characters) holds the dashboard for about 0.2 s while it's checked. *Cost:* a short pause, for you only.
 31. Stopping Basalt can take a few seconds while queries are cancelled. This now fits Docker's 10 s limit. *Cost:* none.
 
+## Tests: one thing not explained
+
+- **Final result on the finished code:** 447 of 447 database tests (one file at a time), 245 server unit tests, 211 web tests and 41 browser tests pass.
+- **Run three files at a time, the database tests failed twice, each time in different files.** Two of those failures are explained or likely: a test that counted a connection still closing (fixed), and one that missed its 5 s limit by 52 ms, probably because the test database stalled under load. The other two weren't traced: a nightly backup and a dropped connection, both while a test file was setting up.
+- **The disaster recovery drill also failed once on its own**, when a connection dropped while it was reading Basalt's own data from storage. It passed every other time, and M4 doesn't change that code. I looked for the cause and didn't find it. If it happened to you, the new server would be left as it was, and you'd run the recovery command again.
+
 ## Left for later (small)
+
+- A dropped connection while recovery loads Basalt's own data isn't retried, although one during a project's download is. Running the command again works.
 
 - `EXPLAIN (ANALYZE off, ANALYZE on) DELETE …` isn't caught by the safety check.
 - Result columns named `a`, `a_2` and `a` give two equal names in a JSON export.
