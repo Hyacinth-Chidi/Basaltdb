@@ -27,10 +27,13 @@ export function metaKey(id: number, at: Date): string {
   return `basalt/${utcStamp(at)}-meta-${id}.dump`;
 }
 
+/** `yyyymmdd-hhmm` in the process's time zone (TZ). */
+export function localStamp(d: Date): string {
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
+}
+
 /** `<project or basalt>-<local yyyymmdd-hhmm>-<kind>.dump`, in the process's time zone (TZ). */
 export function downloadFilename(projectName: string | null, kind: BackupKind, startedAt: Date): string {
-  const pad = (n: number): string => String(n).padStart(2, '0');
-  const d = startedAt;
-  const local = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
-  return `${projectName ?? 'basalt'}-${local}-${kind}.dump`;
+  return `${projectName ?? 'basalt'}-${localStamp(startedAt)}-${kind}.dump`;
 }

@@ -13,7 +13,7 @@ import { MANIFEST_KEY } from '../src/backups/keys.js';
 import { LocalStore, type DiskSpace } from '../src/backups/local-store.js';
 import { verifyManifest, type SignedManifest } from '../src/backups/manifest.js';
 import { ObjectStore } from '../src/backups/object-store.js';
-import { ToolError, type PgTools, type ToolRun } from '../src/backups/pg-tools.js';
+import { StoppablePgTools, ToolError, type PgTools, type ToolRun } from '../src/backups/pg-tools.js';
 import { JOB_LOCK, JobQueue, primaryClient } from '../src/backups/queue.js';
 import { BackupRepo, type BackupRow } from '../src/backups/repo.js';
 import { BackupBusy, BackupFailed, BackupService, type BackupServiceOptions } from '../src/backups/service.js';
@@ -531,6 +531,55 @@ describe('BackupService', () => {
       await waiting;
       expect(ran).toBe(true);
       expect(await lockFree()).toBe(true);
+    } finally {
+      await other.end();
+    }
+  });
+
+  it('shutdown kills the running pg_dump, fails the queued backup without starting it, and takes no new jobs', async () => {
+    const q = new JobQueue({ connectPrimary: primaryClient(config), logger: quiet });
+    const hung = fakeDump(Buffer.alloc(1024, 1), 'hang');
+    let started = 0;
+    const stoppable = new StoppablePgTools({ run: (tool, target, args) => { started++; return hung.tools.run(tool, target, args); } });
+    const svc = service({ tools: stoppable, queue: q });
+    const first = svc.backupProject(shop, 'manual').catch((e: unknown) => e);
+    const second = svc.backupProject(blog, 'manual').catch((e: unknown) => e);
+    for (let i = 0; started === 0 && i < 200; i++) await sleep(50);
+    expect(started).toBe(1);
+    expect(q.idle()).toBe(false);
+
+    stoppable.stop();
+    await q.shutdown();
+    expect(hung.killed()).toBe(true);
+    expect(started).toBe(1); // the queued backup never started a tool
+    expect(q.idle()).toBe(true);
+    const [a, b] = [await first, await second];
+    expect(a).toBeInstanceOf(BackupFailed);
+    expect((a as BackupFailed).backup.error).toBe('pg_dump was stopped because Basalt is shutting down');
+    expect(await exists(path.join(root, (a as BackupFailed).backup.storageKey))).toBe(false);
+    expect(b).toBeInstanceOf(BackupFailed);
+    expect((b as BackupFailed).backup.error).toBe("Couldn't start the backup: Basalt is shutting down");
+
+    await expect(q.run(null, async () => 1)).rejects.toThrow('Basalt is shutting down');
+    expect(() => stoppable.run('pg_dump', { major: 18, database: 'shop' }, [])).toThrow('Basalt is shutting down');
+    expect(q.idle()).toBe(true);
+  });
+
+  it("shutdown doesn't wait out a job that is waiting for another process's lock", async () => {
+    const other = await primaryClient(config)();
+    try {
+      await other.query('select pg_advisory_lock($1)', [JOB_LOCK]);
+      const q = new JobQueue({ connectPrimary: primaryClient(config), logger: quiet, retryMs: 60_000 });
+      let ran = false;
+      const waiting = q.run('a', async () => { ran = true; });
+      waiting.catch(() => {});
+      await sleep(300);
+      const t0 = Date.now();
+      await q.shutdown();
+      expect(Date.now() - t0).toBeLessThan(5000);
+      await expect(waiting).rejects.toThrow('Basalt is shutting down');
+      expect(ran).toBe(false);
+      expect(q.busy('a')).toBe(false);
     } finally {
       await other.end();
     }

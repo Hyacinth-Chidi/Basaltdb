@@ -46,6 +46,8 @@ export class BackupScheduler {
   /** Bumped by every arm() and by stop(), so an arm() overtaken by another one (or by stop) arms nothing. */
   private armGeneration = 0;
   private readonly retries = new Set<Timer>();
+  /** The catch-up, nightly runs and retries under way, for stop() to wait for. */
+  private readonly underway = new Set<Promise<void>>();
 
   constructor(private readonly o: BackupSchedulerOptions) {
     this.clock = o.clock ?? (() => new Date());
@@ -61,12 +63,15 @@ export class BackupScheduler {
   async start(): Promise<void> {
     this.state = 'started';
     await this.arm();
-    try {
-      const { time } = await this.o.settings.getSchedule();
-      await this.runNightly(lastSlot(this.clock(), time));
-    } catch (e) {
-      this.logger.error(`Catching up the last nightly backup run failed: ${reason(e)}`);
-    }
+    if (this.state !== 'started') return;
+    await this.track(async () => {
+      try {
+        const { time } = await this.o.settings.getSchedule();
+        await this.runNightly(lastSlot(this.clock(), time));
+      } catch (e) {
+        this.logger.error(`Catching up the last nightly backup run failed: ${reason(e)}`);
+      }
+    });
   }
 
   /** After a schedule change: cancels the timer and arms the next run again. Does nothing unless started. */
@@ -75,14 +80,18 @@ export class BackupScheduler {
     await this.arm();
   }
 
-  /** Cancels the next run and any pending retry. Backups already queued are the JobQueue's to finish or stop. */
-  stop(): void {
+  /**
+   * Cancels the next run and any pending retry, at once. Resolves when a run already under way has finished: its
+   * backups are the JobQueue's to finish or stop (at shutdown, stop the queue before waiting for this).
+   */
+  stop(): Promise<void> {
     this.state = 'stopped';
     this.armGeneration++;
     this.timer?.cancel();
     this.timer = null;
     for (const t of this.retries) t.cancel();
     this.retries.clear();
+    return Promise.allSettled([...this.underway]).then(() => {});
   }
 
   /** The next slot by the saved schedule time (it comes round even while nightly backups are off: retention runs). */
@@ -179,7 +188,14 @@ export class BackupScheduler {
       return;
     }
     const slot = next;
-    this.timer = this.after(slot.getTime() - this.clock().getTime(), () => this.fire(slot));
+    this.timer = this.after(slot.getTime() - this.clock().getTime(), () => this.track(() => this.fire(slot)));
+  }
+
+  /** Runs `work` (which never rejects) as a run under way, until it settles. */
+  private track(work: () => Promise<void>): Promise<void> {
+    const p = work().finally(() => this.underway.delete(p));
+    this.underway.add(p);
+    return p;
   }
 
   /** The armed slot is due. Never rejects. */
@@ -197,10 +213,10 @@ export class BackupScheduler {
 
   private armRetry(runId: number, at: Date, failed: ProjectRow[], result: NightlyResult): void {
     if (this.state === 'stopped') return;
-    const timer = this.after(at.getTime() - this.clock().getTime(), async () => {
+    const timer = this.after(at.getTime() - this.clock().getTime(), () => this.track(async () => {
       this.retries.delete(timer);
       await this.retry(runId, failed, result);
-    });
+    }));
     this.retries.add(timer);
   }
 

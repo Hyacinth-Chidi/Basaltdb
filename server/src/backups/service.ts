@@ -105,6 +105,11 @@ export class BackupService {
     return s.mode === 'local' ? this.o.local : this.storeFor(s.remote);
   }
 
+  /** Settings → Backups' check of cloud settings, saved or not: writes, reads back and deletes a test object. */
+  async testStorage(remote: RemoteConfig): Promise<void> {
+    await this.storeFor(remote).test();
+  }
+
   /** 'local' → the folder; the current cloud location → its store; anything else (previous storage) → null. */
   async storeAt(location: string): Promise<BackupStore | null> {
     if (location === 'local') return this.o.local;

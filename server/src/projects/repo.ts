@@ -57,10 +57,16 @@ export class ProjectRepo {
     return rows[0] ? toRow(rows[0]) : null;
   }
 
-  private async getById(id: number): Promise<ProjectRow> {
+  /** The project with this id, whatever its status, or null. */
+  async get(id: number): Promise<ProjectRow | null> {
     const { rows } = await this.meta.query<Raw>(`${SELECT} where p.id = $1`, [id]);
-    if (!rows[0]) throw new AppError(404, 'not_found', 'No such project.');
-    return toRow(rows[0]);
+    return rows[0] ? toRow(rows[0]) : null;
+  }
+
+  private async getById(id: number): Promise<ProjectRow> {
+    const row = await this.get(id);
+    if (!row) throw new AppError(404, 'not_found', 'No such project.');
+    return row;
   }
 
   async insertCreating(i: NewProject): Promise<ProjectRow> {

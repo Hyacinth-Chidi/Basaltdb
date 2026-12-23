@@ -11,7 +11,8 @@ export interface DiskSpace { freeBytes: number; totalBytes: number }
 const FLOOR = 0.15;
 const CHECK_EVERY = 64 * 1024 * 1024;
 
-function fmt(bytes: number): string {
+/** `150.0 MiB`, `2.3 GiB`: sizes in the messages the owner reads. */
+export function formatBytes(bytes: number): string {
   const mib = bytes / (1024 * 1024);
   return mib >= 1024 ? `${(mib / 1024).toFixed(1)} GiB` : `${mib.toFixed(1)} MiB`;
 }
@@ -46,7 +47,7 @@ export class LocalStore implements BackupStore {
     if (freeBytes < needed) {
       throw new StorageError(
         'disk_full',
-        `Not enough disk space for this backup: ${fmt(freeBytes)} free, ${fmt(needed)} needed (the backup plus 15% of the disk kept free)`,
+        `Not enough disk space for this backup: ${formatBytes(freeBytes)} free, ${formatBytes(needed)} needed (the backup plus 15% of the disk kept free)`,
       );
     }
   }
@@ -65,7 +66,7 @@ export class LocalStore implements BackupStore {
           sinceCheck = 0;
           this.disk().then(({ freeBytes, totalBytes }) => {
             if (freeBytes < FLOOR * totalBytes) {
-              cb(new StorageError('disk_full', `Stopped: the disk is down to 15% free (${fmt(freeBytes)} free, ${fmt(FLOOR * totalBytes)} needed)`));
+              cb(new StorageError('disk_full', `Stopped: the disk is down to 15% free (${formatBytes(freeBytes)} free, ${formatBytes(FLOOR * totalBytes)} needed)`));
             } else cb(null, chunk);
           }, (e: unknown) => cb(e as Error));
         },

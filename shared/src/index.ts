@@ -48,6 +48,7 @@ export interface TableSize { schema: string; name: string; totalBytes: number; r
 export interface ProjectOverview {
   health: ProjectHealth; sizeBytes: number | null; connections: number | null; connectionLimit: number;
   tableCount: number | null; largestTables: TableSize[]; slowestQuery: { maxMs: number; since: string | null } | null;
+  backups: BackupView[];   // the latest 3, newest first
 }
 export interface SettingsView { publicHost: string; publicHostIsDefault: boolean; defaults: ProjectDefaults }
 export interface PublicHostRequest { publicHost: string | null }   // null = back to the dashboard's hostname

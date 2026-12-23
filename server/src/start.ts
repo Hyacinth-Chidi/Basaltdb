@@ -4,6 +4,14 @@ import type pg from 'pg';
 import { AdminRepo } from './auth/admin-repo.js';
 import { SessionStore } from './auth/sessions.js';
 import { LoginThrottle } from './auth/throttle.js';
+import { LocalStore, type DiskSpace } from './backups/local-store.js';
+import { LocalPgTools, StoppablePgTools, type PgTools } from './backups/pg-tools.js';
+import { JobQueue, primaryClient } from './backups/queue.js';
+import { BackupRepo, NightlyRunRepo, RestoreJobRepo } from './backups/repo.js';
+import { RestoreService } from './backups/restore.js';
+import { BackupScheduler } from './backups/scheduler.js';
+import { BackupService } from './backups/service.js';
+import { BackupSettings } from './backups/settings.js';
 import type { Config } from './config.js';
 import { createPool, ensureMetaDatabase, runMigrations, waitForPostgres } from './db/meta.js';
 import { VpsSampler } from './health/vps.js';
@@ -25,12 +33,19 @@ const stderrLogger = {
   warn: (msg: string) => void process.stderr.write(`warn: ${msg}\n`),
   error: (msg: string) => void process.stderr.write(`error: ${msg}\n`),
 };
+const reason = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 export interface RunningServer { app: FastifyInstance; url: string; close(): Promise<void> }
 
 export async function startServer(
   config: Config,
-  opts: { logger?: FastifyServerOptions['logger'] } = {},
+  opts: {
+    logger?: FastifyServerOptions['logger'];
+    /** Runs pg_dump and pg_restore; tests replace it. Default: the client tools installed in this container. */
+    tools?: PgTools;
+    /** Measures the disk under the backup folder; tests replace it. Default: statfs. */
+    statfs?: (path: string) => Promise<DiskSpace>;
+  } = {},
 ): Promise<RunningServer> {
   const primary = config.pgEndpoints[config.pgPrimaryVersion]!;
   await waitForPostgres(primary, config.pgAdminUser, config.pgAdminPassword);
@@ -41,6 +56,9 @@ export async function startServer(
   let app: FastifyInstance | undefined;
   let projects: ProjectService | undefined;
   const pools = new AdminPools(config);
+  // Stopped at shutdown: a running pg_dump or pg_restore is killed and no job starts after it.
+  const tools = new StoppablePgTools(opts.tools ?? new LocalPgTools(config));
+  const queue = new JobQueue({ connectPrimary: primaryClient(config), logger: stderrLogger });
   try {
     await runMigrations(meta, MIGRATIONS_DIR);
     await checkSecretKey(meta, config.secretKey);
@@ -58,25 +76,57 @@ export async function startServer(
     });
     await registry.syncManaged();
     const settings = new SettingsRepo(meta);
-    projects = new ProjectService({ repo, settings, pools, hba, meta, config, registry, logger: stderrLogger });
+    const backupSettings = new BackupSettings(meta, config.secretKey);
+    const backupRepo = new BackupRepo(meta);
+    const restoreJobs = new RestoreJobRepo(meta);
+    // One folder for both services: backups are written there, and cloud backups are staged there to be restored.
+    const local = new LocalStore(config.localBackupDir, opts.statfs ? { statfs: opts.statfs } : {});
+    const backups = new BackupService({
+      repo: backupRepo, projects: repo, settings: backupSettings, tools, queue, meta, config, registry, pools,
+      logger: stderrLogger, local,
+    });
+    projects = new ProjectService({
+      repo, settings, pools, hba, meta, config, registry, logger: stderrLogger, backupSettings,
+      backups: { service: backups, queue, repo: backupRepo },
+    });
     await projects.recoverInterrupted().catch((e: unknown) => {
-      stderrLogger.error(`Startup recovery of interrupted projects failed: ${e instanceof Error ? e.message : String(e)}`);
+      stderrLogger.error(`Startup recovery of interrupted projects failed: ${reason(e)}`);
     });
     const synced = await Promise.allSettled(config.pgVersions.map((m) => hba.ensureSynced(m)));
     synced.forEach((r, i) => {
       if (r.status === 'rejected') {
-        stderrLogger.error(`Could not sync pg_hba rules for Postgres ${config.pgVersions[i]}: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`);
+        stderrLogger.error(`Could not sync pg_hba rules for Postgres ${config.pgVersions[i]}: ${reason(r.reason)}`);
       }
     });
     vps = new VpsSampler({ procRoot: config.procRoot, diskPath: config.diskPath });
     vps.start();
+    const restores = new RestoreService({
+      backups, repo: backupRepo, jobs: restoreJobs, projects, projectRepo: repo, tools, queue, pools, registry, settings,
+      vps, meta, config, logger: stderrLogger, local,
+    });
+    // Before any job can be queued: what a restart cut short is marked failed and cleaned up.
+    await backups.recoverInterrupted().catch((e: unknown) => {
+      stderrLogger.error(`Startup recovery of interrupted backups failed: ${reason(e)}`);
+    });
+    await restores.recoverInterrupted().catch((e: unknown) => {
+      stderrLogger.error(`Startup recovery of interrupted restores failed: ${reason(e)}`);
+    });
+    const scheduler = new BackupScheduler({
+      backups, repo: backupRepo, runs: new NightlyRunRepo(meta), projects: repo, settings: backupSettings,
+      restores: restoreJobs, logger: stderrLogger,
+    });
     app = await buildApp({
       config, meta, admins: new AdminRepo(meta, config.secretKey), sessions: new SessionStore(meta),
       throttle: new LoginThrottle(), servers: registry, vps,
-      projects, settings, stats: new ProjectStats({ pools, registry, vps }),
+      projects, settings, stats: new ProjectStats({ pools, registry, vps, backups: { repo: backupRepo, settings: backupSettings } }),
+      backups: { service: backups, repo: backupRepo, queue, local },
+      restores: { service: restores, jobs: restoreJobs },
+      scheduler, backupSettings,
       ...(opts.logger === undefined ? {} : { logger: opts.logger }),
     });
     await app.listen({ host: '0.0.0.0', port: config.httpPort });
+    // Not awaited: catching up a missed nightly run can take a while, and the dashboard is up meanwhile.
+    scheduler.start().catch((e: unknown) => stderrLogger.error(`The backup scheduler failed to start: ${reason(e)}`));
     const address = app.server.address();
     const port = typeof address === 'object' && address ? address.port : config.httpPort;
     const sampler = vps;
@@ -86,6 +136,12 @@ export async function startServer(
       app: server,
       url: `http://127.0.0.1:${port}`,
       close: async () => {
+        // The scheduler stops arming runs; the queue drains, its running pg_dump or pg_restore killed; once the run
+        // under way has wound down (its last steps use the pools), the rest closes.
+        const schedulerStopped = scheduler.stop();
+        tools.stop();
+        await queue.shutdown();
+        await schedulerStopped;
         sampler.stop();
         svc.close();
         await server.close();
@@ -94,6 +150,8 @@ export async function startServer(
       },
     };
   } catch (err) {
+    tools.stop();
+    await queue.shutdown().catch(() => {});
     vps?.stop();
     projects?.close();
     await app?.close().catch(() => {});

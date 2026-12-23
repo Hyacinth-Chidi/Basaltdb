@@ -1,3 +1,5 @@
+import { localStamp } from '../backups/keys.js';
+
 export const RESERVED_NAMES: readonly string[] = [
   'postgres', 'template0', 'template1', 'basalt', 'basalt_admin',
   'public', 'none', 'all', 'sameuser', 'samerole', 'samehost', 'samenet',
@@ -17,4 +19,17 @@ export function validateProjectName(name: string): NameResult {
     return { ok: false, message: `“${name}” is reserved. Pick another name.` };
   }
   return { ok: true, dbName };
+}
+
+/** `-restore-<yyyymmdd>-<hhmm>`: 22 characters, leaving 18 of the 40 for the base. */
+const RESTORE_SUFFIX_LENGTH = '-restore-yyyymmdd-hhmm'.length;
+
+/**
+ * The name of a project restored from a backup of `base` that started at `at`: `<base>-restore-<yyyymmdd>-<hhmm>` in
+ * local time, with `base` cut to fit 40 characters (its first 18, as the suffix takes 22) and no trailing hyphen.
+ * shared/fixtures/restore-names.json is the source of truth.
+ */
+export function restoreProjectName(base: string, at: Date): string {
+  const cut = base.slice(0, 40 - RESTORE_SUFFIX_LENGTH).replace(/-+$/, '');
+  return `${cut}-restore-${localStamp(at)}`;
 }

@@ -1,19 +1,67 @@
+import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { PassThrough } from 'node:stream';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AdminRepo } from '../src/auth/admin-repo.js';
+import { ToolError, type PgTools, type ToolRun } from '../src/backups/pg-tools.js';
 import { resetAdmin } from '../src/cli/reset-admin.js';
-import { createPool } from '../src/db/meta.js';
+import type { Config } from '../src/config.js';
+import { createPool, ensureMetaDatabase, runMigrations } from '../src/db/meta.js';
 import { startServer } from '../src/start.js';
 import { StartupError } from '../src/startup/guards.js';
 import { testConfig } from './helpers/app.js';
 import { startPg, type TestPg } from './helpers/pg.js';
 
+const MIGRATIONS_DIR = fileURLToPath(new URL('../src/db/migrations', import.meta.url));
+
 let pgc: TestPg;
-beforeAll(async () => { pgc = await startPg(18); }, 180_000);
-afterAll(async () => { await pgc?.stop(); });
+let backupDir: string;
+beforeAll(async () => {
+  pgc = await startPg(18);
+  backupDir = await mkdtemp(path.join(tmpdir(), 'basalt-main-'));
+}, 180_000);
+afterAll(async () => {
+  await pgc?.stop();
+  if (backupDir) await rm(backupDir, { recursive: true, force: true });
+});
+
+/** This machine's disk may be fuller than the backup floor allows. */
+const ROOMY_DISK = { freeBytes: 500 * 1024 ** 3, totalBytes: 1000 * 1024 ** 3 };
+const cfg = (over: Partial<Config> = {}): Config => testConfig(pgc, { localBackupDir: backupDir, ...over });
+
+/** A pg_dump stand-in that runs until it is killed. */
+function hangingTools(): { tools: PgTools; started: () => number; killed: () => boolean } {
+  let started = 0;
+  let killed = false;
+  return {
+    started: () => started,
+    killed: () => killed,
+    tools: {
+      run: (): ToolRun => {
+        started++;
+        const stdout = new PassThrough();
+        let reject!: (e: Error) => void;
+        const done = new Promise<void>((_resolve, r) => { reject = r; });
+        done.catch(() => {});
+        return {
+          stdin: new PassThrough(), stdout, done,
+          kill: () => {
+            killed = true;
+            stdout.end();
+            reject(new ToolError('pg_dump failed: stopped by SIGTERM', null, ''));
+          },
+        };
+      },
+    },
+  };
+}
 
 describe('startServer', () => {
   it('boots end to end and serves healthz', async () => {
-    const s = await startServer({ ...testConfig(pgc), httpPort: 0 }, { logger: false });
+    const s = await startServer({ ...cfg(), httpPort: 0 }, { logger: false });
     try {
       expect(await (await fetch(`${s.url}/api/healthz`)).json()).toEqual({ ok: true });
       expect(await (await fetch(`${s.url}/api/auth/session`)).json()).toMatchObject({ setupState: 'needed' });
@@ -23,7 +71,7 @@ describe('startServer', () => {
   });
 
   it('starts although a non-primary server is down', async () => {
-    const config = testConfig(pgc, {
+    const config = cfg({
       pgVersions: [17, 18], pgEndpoints: { 17: { host: '127.0.0.1', port: 1 }, 18: pgc.endpoint },
     });
     const s = await startServer({ ...config, httpPort: 0 }, { logger: false });
@@ -31,7 +79,7 @@ describe('startServer', () => {
   });
 
   it('refuses to start while a version left out of BASALT_PG_VERSIONS still has projects', async () => {
-    const config = testConfig(pgc);
+    const config = cfg();
     await (await startServer({ ...config, httpPort: 0 }, { logger: false })).close();
     const meta = createPool(pgc.endpoint, pgc.user, pgc.password, config.metaDatabase, 1);
     try {
@@ -49,19 +97,60 @@ describe('startServer', () => {
   });
 
   it('cleans up and rethrows when listen fails', async () => {
-    const first = await startServer({ ...testConfig(pgc), httpPort: 0 }, { logger: false });
+    const first = await startServer({ ...cfg(), httpPort: 0 }, { logger: false });
     try {
       const port = Number(new URL(first.url).port);
-      await expect(startServer({ ...testConfig(pgc), httpPort: port }, { logger: false })).rejects.toThrow(/EADDRINUSE/);
+      await expect(startServer({ ...cfg(), httpPort: port }, { logger: false })).rejects.toThrow(/EADDRINUSE/);
     } finally {
       await first.close();
+    }
+  });
+
+  it('main starts with nothing saved (local storage) and stops cleanly', async () => {
+    const config = cfg();
+    await ensureMetaDatabase(pgc.endpoint, pgc.user, pgc.password, config.metaDatabase);
+    const meta = createPool(pgc.endpoint, pgc.user, pgc.password, config.metaDatabase, 2);
+    try {
+      await runMigrations(meta, MIGRATIONS_DIR);
+      // The last nightly slot never ran here, so startup catches it up: in the background, after listening.
+      await meta.query('delete from nightly_run');
+      await meta.query("delete from setting where key = 'backup_storage'");
+      const hung = hangingTools();
+      const s = await startServer({ ...config, httpPort: 0 }, { logger: false, tools: hung.tools, statfs: async () => ROOMY_DISK });
+      let running: { id: number; location: string };
+      try {
+        expect(await (await fetch(`${s.url}/api/healthz`)).json()).toEqual({ ok: true });
+        // The catch-up's dump of Basalt's own data, still running, goes to this VPS's folder.
+        running = await (async () => {
+          for (let i = 0; i < 300; i++) {
+            const row = (await meta.query("select id, location from backup where kind = 'meta' and status = 'running'")).rows[0];
+            if (row && hung.started() > 0) return row as { id: number; location: string };
+            await sleep(100);
+          }
+          throw new Error('the catch-up never started its backup');
+        })();
+        expect(running.location).toBe('local');
+        expect(hung.killed()).toBe(false);
+      } finally {
+        await s.close();
+      }
+      // Closing killed the running tool and waited for the catch-up to wind down: nothing is left running.
+      expect(hung.killed()).toBe(true);
+      expect((await meta.query('select status, error from backup where id = $1', [running.id])).rows[0]).toEqual({
+        status: 'failed', error: 'pg_dump was stopped because Basalt is shutting down',
+      });
+      expect((await meta.query("select count(*)::int n from backup where status = 'running'")).rows[0].n).toBe(0);
+      expect((await meta.query('select count(*)::int n from nightly_run where finished_at is not null')).rows[0].n).toBe(1);
+      expect((await stat(path.join(backupDir, 'manifest.json'))).isFile()).toBe(true);
+    } finally {
+      await meta.end();
     }
   });
 });
 
 describe('reset-admin', () => {
   it('returns the app to first-run setup', async () => {
-    const config = testConfig(pgc);
+    const config = cfg();
     const s = await startServer({ ...config, httpPort: 0 }, { logger: false });
     const meta = createPool(pgc.endpoint, pgc.user, pgc.password, config.metaDatabase, 2);
     try {

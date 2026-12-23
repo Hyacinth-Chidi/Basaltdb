@@ -5,6 +5,8 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ZodError } from 'zod';
 import type { ProjectHealth, ServerStatus } from '@basalt/shared';
+import { BackupRepo } from '../src/backups/repo.js';
+import { BackupSettings } from '../src/backups/settings.js';
 import { createPool, ensureMetaDatabase, runMigrations } from '../src/db/meta.js';
 import { HbaManager } from '../src/hba/manager.js';
 import { renderInternetRules } from '../src/hba/render.js';
@@ -29,7 +31,7 @@ const req = (name: string, internetAccess = false) => ({ name, majorVersion: 18,
 
 interface World {
   config: ReturnType<typeof testConfig>; meta: pg.Pool; pools: AdminPools; repo: ProjectRepo; registry: ServerRegistry; service: ProjectService;
-  stats: ProjectStats; close(): Promise<void>;
+  stats: ProjectStats; backups: { repo: BackupRepo; settings: BackupSettings }; close(): Promise<void>;
 }
 
 async function buildWorld(
@@ -48,10 +50,12 @@ async function buildWorld(
   const service = new ProjectService({
     repo, settings: new SettingsRepo(meta), pools, meta, config, registry, logger, hba, ...extra.service,
   });
+  const backups = { repo: new BackupRepo(meta), settings: new BackupSettings(meta, KEY) };
   const stats = new ProjectStats({
     pools, registry, vps: { latest: () => ({ cpuPercent: null, memTotalBytes: null, memUsedBytes: null, diskTotalBytes: 100, diskUsedBytes: 10, sampledAt: '' }) },
+    backups,
   });
-  return { config, meta, pools, repo, registry, service, stats, close: async () => { await pools.closeAll(); await meta.end(); } };
+  return { config, meta, pools, repo, registry, service, stats, backups, close: async () => { await pools.closeAll(); await meta.end(); } };
 }
 
 const rejection = async (p: Promise<unknown>): Promise<unknown> => {
@@ -224,7 +228,8 @@ describe('project changes (plain Postgres)', () => {
     await w.meta.query("update server set status = 'offline' where major_version = 18 and kind = 'managed'");
     try {
       const map = await w.stats.summaries([a, b]);
-      expect(map.get(a.id)).toEqual({ sizeBytes: null, connections: null, health: 'unreachable', lastBackup: null, nextBackupAt: null });
+      // Backups are always wired in and the nightly run is on by default, so the next run shows even while the server is offline.
+      expect(map.get(a.id)).toEqual({ sizeBytes: null, connections: null, health: 'unreachable', lastBackup: null, nextBackupAt: expect.any(String) });
       expect((await w.stats.overview(a))).toMatchObject({ health: 'unreachable', sizeBytes: null, connections: null, tableCount: null, largestTables: [], slowestQuery: null });
     } finally {
       await w.meta.query("update server set status = 'online' where major_version = 18 and kind = 'managed'");
@@ -236,8 +241,9 @@ describe('project changes (plain Postgres)', () => {
     const broken = new ProjectStats({
       pools: { get: () => ({ query: async () => { throw new Error('boom'); } }) } as unknown as AdminPools,
       registry: w.registry, vps: { latest: () => ({ cpuPercent: null, memTotalBytes: null, memUsedBytes: null, diskTotalBytes: null, diskUsedBytes: null, sampledAt: '' }) },
+      backups: w.backups,
     });
-    expect((await broken.summaries([a])).get(a.id)).toEqual({ sizeBytes: null, connections: null, health: 'unreachable', lastBackup: null, nextBackupAt: null });
+    expect((await broken.summaries([a])).get(a.id)).toEqual({ sizeBytes: null, connections: null, health: 'unreachable', lastBackup: null, nextBackupAt: expect.any(String) });
     expect(await broken.overview(a)).toMatchObject({ health: 'unreachable', tableCount: null, largestTables: [], slowestQuery: null });
   });
 

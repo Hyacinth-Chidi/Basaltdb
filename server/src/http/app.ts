@@ -8,6 +8,13 @@ import type { ServerStatus, ServerView, VpsStats } from '@basalt/shared';
 import type { AdminRepo } from '../auth/admin-repo.js';
 import type { SessionStore } from '../auth/sessions.js';
 import type { LoginThrottle } from '../auth/throttle.js';
+import type { LocalStore } from '../backups/local-store.js';
+import type { JobQueue } from '../backups/queue.js';
+import type { BackupRepo, RestoreJobRepo } from '../backups/repo.js';
+import type { RestoreService } from '../backups/restore.js';
+import type { BackupScheduler } from '../backups/scheduler.js';
+import type { BackupService } from '../backups/service.js';
+import type { BackupSettings } from '../backups/settings.js';
 import type { Config } from '../config.js';
 import { safeEqual } from '../crypto/tokens.js';
 import { AppError } from '../errors.js';
@@ -16,6 +23,7 @@ import type { ProjectStats } from '../projects/stats.js';
 import type { SettingsRepo } from '../settings/settings-repo.js';
 import { registerAccountRoutes } from './account-routes.js';
 import { registerAuthRoutes } from './auth-routes.js';
+import { registerBackupRoutes } from './backup-routes.js';
 import { registerProjectRoutes } from './project-routes.js';
 import { SESSION_COOKIE, isSameOrigin } from './security.js';
 import { registerServerRoutes } from './server-routes.js';
@@ -33,6 +41,10 @@ export interface AppDeps {
   config: Config; meta: pg.Pool; admins: AdminRepo; sessions: SessionStore; throttle: LoginThrottle;
   servers: ServerSource; vps: VpsSource;
   projects: ProjectService; stats: ProjectStats; settings: SettingsRepo;
+  /** The backup service and what the backup routes read beside it: the rows, the job queue and this VPS's folder. */
+  backups: { service: BackupService; repo: BackupRepo; queue: JobQueue; local: LocalStore };
+  restores: { service: RestoreService; jobs: RestoreJobRepo };
+  scheduler: BackupScheduler; backupSettings: BackupSettings;
   /** Epoch milliseconds; routes use Math.floor(clock() / 1000) for TOTP. Defaults to Date.now. */
   clock?: () => number;
   logger?: FastifyServerOptions['logger'];
@@ -103,6 +115,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   registerSetupRoutes(app, routeDeps);
   registerServerRoutes(app, routeDeps);
   registerProjectRoutes(app, routeDeps);
+  registerBackupRoutes(app, routeDeps);
   registerSettingsRoutes(app, routeDeps);
   registerAccountRoutes(app, routeDeps);
 

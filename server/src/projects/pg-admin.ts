@@ -118,6 +118,79 @@ export async function terminateOutsideSessions(
   return Number(rows[0]!.n);
 }
 
+/** A restore's temporary database: `basalt_restore_<job>` (loading) or `basalt_old_<job>` (the database it replaced). */
+const TEMP_DB_RE = /^basalt_(restore|old)_[0-9]+$/;
+
+function tempIdent(name: string): string {
+  if (!TEMP_DB_RE.test(name)) throw new Error(`invalid temporary database name: ${name}`);
+  return ident(name);
+}
+
+const reason = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** The database a replace loads into: owned by the project role, with no rights for PUBLIC, like the project's own. */
+export async function createDatabaseFor(pool: pg.Pool, p: { db: string; owner: string }): Promise<void> {
+  const db = tempIdent(p.db);
+  const owner = ident(p.owner);
+  await pool.query(`CREATE DATABASE ${db} OWNER ${owner}`);
+  await pool.query(`REVOKE ALL ON DATABASE ${db} FROM PUBLIC`);
+}
+
+/**
+ * Puts `incoming` in the place of `live`, in one session on the server's `postgres` database: `live` stops taking
+ * connections and its sessions (and any on `incoming`) are ended; it is renamed to `old`, and `incoming` takes its
+ * name. If a step after the first fails, `live` gets its name back and takes connections again before the error is
+ * thrown. Dropping `old` is the caller's.
+ */
+export async function swapDatabase(pool: pg.Pool, p: { live: string; incoming: string; old: string }): Promise<void> {
+  const live = ident(p.live);
+  const incoming = tempIdent(p.incoming);
+  const old = tempIdent(p.old);
+  const client = await pool.connect();
+  let broken: Error | undefined;
+  try {
+    await client.query(`ALTER DATABASE ${live} WITH ALLOW_CONNECTIONS false`);
+    let movedAway = false;
+    try {
+      // A rename waits up to 5 s for the database's other sessions to end, then fails.
+      await client.query(
+        `select pg_catalog.count(pg_catalog.pg_terminate_backend(pid)) from pg_catalog.pg_stat_activity
+         where datname::text = any($1::text[]) and pid <> pg_catalog.pg_backend_pid()`,
+        [[p.live, p.incoming]],
+      );
+      await client.query(`ALTER DATABASE ${live} RENAME TO ${old}`);
+      movedAway = true;
+      await client.query(`ALTER DATABASE ${incoming} RENAME TO ${live}`);
+    } catch (e) {
+      try {
+        if (movedAway) await client.query(`ALTER DATABASE ${old} RENAME TO ${live}`);
+        await client.query(`ALTER DATABASE ${live} WITH ALLOW_CONNECTIONS true`);
+      } catch (ue) {
+        broken = ue as Error;
+        throw new Error(`${reason(e)}; putting ${p.live} back failed too: ${reason(ue)}`, { cause: e });
+      }
+      throw e;
+    }
+  } finally {
+    client.release(broken);
+  }
+}
+
+/** `ALTER DATABASE … RENAME`, to or from a restore's temporary name (recovery puts a live database back with it). */
+export async function renameDatabase(pool: pg.Pool, from: string, to: string): Promise<void> {
+  if (!TEMP_DB_RE.test(from) && !TEMP_DB_RE.test(to)) throw new Error(`refusing to rename ${from} to ${to}: neither is a temporary database`);
+  await pool.query(`ALTER DATABASE ${ident(from)} RENAME TO ${ident(to)}`);
+}
+
+export async function allowConnections(pool: pg.Pool, db: string): Promise<void> {
+  await pool.query(`ALTER DATABASE ${ident(db)} WITH ALLOW_CONNECTIONS true`);
+}
+
+/** Drops a restore's temporary database if it is there, ending its sessions. Never anything else. */
+export async function dropTempDatabase(pool: pg.Pool, db: string): Promise<void> {
+  await pool.query(`DROP DATABASE IF EXISTS ${tempIdent(db)} WITH (FORCE)`);
+}
+
 /** Injectable so tests can override a single function. */
 export const pgAdmin = {
   dbOrRoleExists, createRoleAndDatabase, dropRoleAndDatabase, dropOwnedProject, databaseExists, databaseSize,
