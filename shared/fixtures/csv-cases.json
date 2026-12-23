@@ -1,0 +1,79 @@
+[
+  {
+    "values": [
+      "plain",
+      "word"
+    ],
+    "line": "plain,word\r\n"
+  },
+  {
+    "values": [
+      null,
+      ""
+    ],
+    "line": ",\"\"\r\n"
+  },
+  {
+    "values": [
+      "a,b"
+    ],
+    "line": "\"a,b\"\r\n"
+  },
+  {
+    "values": [
+      "say \"hi\""
+    ],
+    "line": "\"say \"\"hi\"\"\"\r\n"
+  },
+  {
+    "values": [
+      "line1\nline2"
+    ],
+    "line": "\"line1\nline2\"\r\n"
+  },
+  {
+    "values": [
+      "crlf\r\nx"
+    ],
+    "line": "\"crlf\r\nx\"\r\n"
+  },
+  {
+    "values": [
+      "cr\ronly"
+    ],
+    "line": "\"cr\ronly\"\r\n"
+  },
+  {
+    "values": [
+      " lead"
+    ],
+    "line": "\" lead\"\r\n"
+  },
+  {
+    "values": [
+      "trail "
+    ],
+    "line": "\"trail \"\r\n"
+  },
+  {
+    "values": [
+      "é",
+      "日本"
+    ],
+    "line": "é,日本\r\n"
+  },
+  {
+    "values": [
+      "1",
+      null,
+      "x"
+    ],
+    "line": "1,,x\r\n"
+  },
+  {
+    "values": [
+      null
+    ],
+    "line": "\r\n"
+  }
+]
