@@ -193,7 +193,7 @@ What to expect:
 
 - The command refuses to run on an install that already has an account or projects, and it never overwrites a project database or user it finds already on a server.
 - If a project's Postgres version isn't turned on, it stops before changing anything and tells you which version to add.
-- If it stops partway (for example your SSH session drops), run the same command again. It continues where it stopped and keeps the projects it already finished.
+- If it stops partway (for example your SSH session drops), run the same command again, with the same storage and folder. It continues where it stopped and keeps the projects it already finished. Until it has finished, the dashboard refuses to start and says so.
 
 **Lost the recovery kit too?** Add `--without-key`:
 
