@@ -1,5 +1,5 @@
 import { ConfigError, loadConfig } from './config.js';
-import { startServer } from './start.js';
+import { startWhenRecovered } from './start.js';
 import { StartupError } from './startup/guards.js';
 
 async function main(): Promise<void> {
@@ -13,7 +13,15 @@ async function main(): Promise<void> {
     }
     throw err;
   }
-  const server = await startServer(config);
+  // A stop while the start waits for a disaster recovery to finish ends the wait (startWhenRecovered).
+  const stopWaiting = new AbortController();
+  const stopEarly = (): void => stopWaiting.abort();
+  process.on('SIGTERM', stopEarly);
+  process.on('SIGINT', stopEarly);
+  const server = await startWhenRecovered(config, { signal: stopWaiting.signal });
+  process.off('SIGTERM', stopEarly);
+  process.off('SIGINT', stopEarly);
+  if (!server) process.exit(0);
   let closing = false;
   const shutdown = (): void => {
     if (closing) return;

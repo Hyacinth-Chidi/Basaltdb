@@ -33,7 +33,8 @@ Work through this once, in order. Live apps move onto Basalt only at the end, af
 6. Open `https://<your domain>` and finish first-run setup. Save the recovery kit and the recovery codes.
 7. In **Settings → Backups**, set up **Cloudflare R2** (see "Backups" below): **Test connection**, then **Save**.
 8. Create a throwaway project, put a row in it, click **Back up now**, then **Restore as new** from that backup and check the row is there. Delete both projects afterwards.
-9. Only now move live apps onto Basalt, once you've seen a backup reach cloud storage.
+9. Wait for the first nightly run after saving R2 (03:00 in your `TZ`). That run writes Basalt's own data and the recovery list to the bucket, and `restore-from-storage` needs both to rebuild a lost VPS: until then the bucket holds only project backups. The next morning, check that **Settings → Backups** shows last night's run with the recovery list ✓.
+10. Only now move live apps onto Basalt.
 
 ## Save the recovery kit
 
@@ -193,7 +194,7 @@ What to expect:
 
 - The command refuses to run on an install that already has an account or projects, and it never overwrites a project database or user it finds already on a server.
 - If a project's Postgres version isn't turned on, it stops before changing anything and tells you which version to add.
-- If it stops partway (for example your SSH session drops), run the same command again, with the same storage and folder. It continues where it stopped and keeps the projects it already finished. Until it has finished, the dashboard refuses to start and says so.
+- If it stops partway (for example your SSH session drops), run the same command again, with the same storage and folder. It continues where it stopped and keeps the projects it already finished. Until it has finished, the dashboard waits instead of starting and says so in its log (`docker compose logs basalt-app`). The container stays up, so the same `docker compose exec` command still works, even after a reboot. Restart `basalt-app` only once the command prints “Restart the dashboard now”.
 
 **Lost the recovery kit too?** Add `--without-key`:
 

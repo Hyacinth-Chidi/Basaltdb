@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import type { FastifyInstance, FastifyServerOptions } from 'fastify';
 import type pg from 'pg';
@@ -24,7 +25,7 @@ import { ProjectStats } from './projects/stats.js';
 import { AdminPools } from './servers/admin-pools.js';
 import { ServerRegistry } from './servers/registry.js';
 import { SettingsRepo } from './settings/settings-repo.js';
-import { checkNoRecoveryInProgress, checkPrimaryVersion, checkRemovedVersions, checkSecretKey } from './startup/guards.js';
+import { checkNoRecoveryInProgress, checkPrimaryVersion, checkRemovedVersions, checkSecretKey, RecoveryInProgress } from './startup/guards.js';
 
 const MIGRATIONS_DIR = fileURLToPath(new URL('./db/migrations', import.meta.url));
 
@@ -36,6 +37,34 @@ const stderrLogger = {
 const reason = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 export interface RunningServer { app: FastifyInstance; url: string; close(): Promise<void> }
+
+/**
+ * startServer, except that while a disaster recovery is partway it waits (trying again every `pollMs`) instead of
+ * failing: exiting would put the container into a restart loop, where `docker compose exec … restore-from-storage`,
+ * the only way to finish the recovery, can't reach it (final review I5). Resolves null when `signal` aborts first.
+ */
+export async function startWhenRecovered(
+  config: Config,
+  opts: Parameters<typeof startServer>[1] & { pollMs?: number; log?: (line: string) => void; signal?: AbortSignal } = {},
+): Promise<RunningServer | null> {
+  const { pollMs = 10_000, log = stderrLogger.info, signal, ...startOpts } = opts;
+  let told = false;
+  for (;;) {
+    if (signal?.aborted) return null;
+    try {
+      return await startServer(config, startOpts);
+    } catch (e) {
+      if (!(e instanceof RecoveryInProgress)) throw e;
+      if (!told) log(`${e.message} The dashboard starts once it has finished.`);
+      told = true;
+    }
+    try {
+      await sleep(pollMs, undefined, signal ? { signal } : {});
+    } catch {
+      return null; // aborted
+    }
+  }
+}
 
 export async function startServer(
   config: Config,

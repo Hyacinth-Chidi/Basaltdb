@@ -112,5 +112,8 @@ export const DR_IN_PROGRESS_KEY = 'dr_in_progress';
  */
 export async function checkNoRecoveryInProgress(meta: pg.Pool): Promise<void> {
   const r = await meta.query('select 1 from setting where key = $1', [DR_IN_PROGRESS_KEY]);
-  if ((r.rowCount ?? 0) > 0) throw new StartupError('A disaster recovery is still in progress: run restore-from-storage again to finish.');
+  if ((r.rowCount ?? 0) > 0) throw new RecoveryInProgress('A disaster recovery is still in progress: run restore-from-storage again to finish.');
 }
+
+/** checkNoRecoveryInProgress's refusal: the one a start waits out (startWhenRecovered) rather than exits on. */
+export class RecoveryInProgress extends StartupError {}

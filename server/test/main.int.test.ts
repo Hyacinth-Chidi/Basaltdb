@@ -10,7 +10,7 @@ import { ToolError, type PgTools, type ToolRun } from '../src/backups/pg-tools.j
 import { resetAdmin } from '../src/cli/reset-admin.js';
 import type { Config } from '../src/config.js';
 import { createPool, ensureMetaDatabase, runMigrations } from '../src/db/meta.js';
-import { startServer } from '../src/start.js';
+import { startServer, startWhenRecovered } from '../src/start.js';
 import { StartupError } from '../src/startup/guards.js';
 import { testConfig } from './helpers/app.js';
 import { startPg, type TestPg } from './helpers/pg.js';
@@ -105,6 +105,43 @@ describe('startServer', () => {
       const p = startServer({ ...config, httpPort: 0 }, { logger: false });
       await expect(p).rejects.toBeInstanceOf(StartupError);
       await expect(p).rejects.toThrow('A disaster recovery is still in progress: run restore-from-storage again to finish.');
+    } finally {
+      await meta.query("delete from setting where key = 'dr_in_progress'");
+      await meta.end();
+    }
+  });
+
+  it('waits instead of exiting while a disaster recovery is in progress, and starts once it has finished (final review I5)', async () => {
+    const config = cfg();
+    await (await startServer({ ...config, httpPort: 0 }, { logger: false })).close();
+    const meta = createPool(pgc.endpoint, pgc.user, pgc.password, config.metaDatabase, 1);
+    const lines: string[] = [];
+    try {
+      await meta.query("insert into setting (key, value) values ('dr_in_progress', '{}'::jsonb) on conflict (key) do nothing");
+      // Waiting keeps the process (and its container) up, so `docker compose exec … restore-from-storage` still works.
+      const starting = startWhenRecovered({ ...config, httpPort: 0 }, { logger: false, pollMs: 200, log: (l) => lines.push(l) });
+      let settled = false;
+      starting.then(() => { settled = true; }, () => { settled = true; });
+      await sleep(1500);
+      expect(settled).toBe(false);
+      expect(lines).toEqual([
+        'A disaster recovery is still in progress: run restore-from-storage again to finish. The dashboard starts once it has finished.',
+      ]);
+      await meta.query("delete from setting where key = 'dr_in_progress'");
+      const s = await starting;
+      try {
+        expect(await (await fetch(`${s!.url}/api/healthz`)).json()).toEqual({ ok: true });
+      } finally {
+        await s!.close();
+      }
+
+      // Shut down while waiting: it stops without starting.
+      await meta.query("insert into setting (key, value) values ('dr_in_progress', '{}'::jsonb)");
+      const stop = new AbortController();
+      const waiting = startWhenRecovered({ ...config, httpPort: 0 }, { logger: false, pollMs: 200, log: () => {}, signal: stop.signal });
+      await sleep(500);
+      stop.abort();
+      expect(await waiting).toBeNull();
     } finally {
       await meta.query("delete from setting where key = 'dr_in_progress'");
       await meta.end();
