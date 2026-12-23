@@ -18,7 +18,8 @@ export function ResultsGrid({ set }: { set: SqlRowSet }) {
               scope="col"
               className="sticky top-0 z-10 border-r border-b border-border bg-topnav px-3.5 py-[7px] text-left font-sans text-xs font-semibold whitespace-nowrap text-muted"
             >
-              {c.name}
+              {/* The space is for screen readers, which would run the name and type together. */}
+              {c.name}{' '}
               <small className="ml-1.5 font-mono text-2xs font-medium text-faint">{c.type}</small>
             </th>
           ))}

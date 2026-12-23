@@ -124,6 +124,45 @@ The Node, Drizzle and Prisma snippets in the dashboard already include it.
 
 Turning internet access off takes effect at once: Postgres drops that project's open connections from the internet and refuses new ones.
 
+## Using the SQL editor
+
+Open a project and click **SQL Editor** in the sidebar. Type a query and press **Ctrl + Enter** (or **Run**). If you select part of the text, only that part runs.
+
+**Queries run as the project's own user**, never as the admin. The editor can do what your app's `DATABASE_URL` can do, and nothing more: it can't reach another project's database.
+
+**Limits**, so a query can't take your live app down with it:
+
+- **Time:** a run stops after 60 seconds, counted over all its statements. Change it per project in the project's **Settings → Limits** (1–600 seconds).
+- **Locks:** a statement waits at most 10 seconds for a table that's in use, then gives up. Without that, an `ALTER TABLE` waiting behind a long query would make every query your app sends to that table wait too. If it happens, try again at a quiet time.
+- **At once:** at most 3 runs per project. Closing the browser tab cancels what is still running in it.
+- **Rows:** the grid shows the first 1,000. **Export CSV** and **Copy as JSON** go up to 100,000 when the run was one plain `SELECT` (Basalt runs it again, read-only); for anything else they give you the rows on screen, and the page says so.
+
+**Several statements** run all-or-nothing: if one fails, the ones before it are undone. If you write `BEGIN` and `COMMIT` yourself, the text runs exactly as you wrote it.
+
+**Read-only tabs.** Each tab is either **Read & write** or **Read-only**. Postgres itself refuses changes in a read-only tab, so it's the safe choice while you only look around.
+
+**The safety check.** In a Read & write tab, Basalt asks you to type the project name before it runs:
+
+- a `DELETE` or `UPDATE` with no `WHERE`
+- a `TRUNCATE`
+- any `DROP`, and `ALTER TABLE … DROP COLUMN`
+
+The dialog shows about how many rows it affects and the newest backup you could restore. It reads the query, not what the query sets off, so it **doesn't catch**:
+
+- a `WHERE` that matches everything (`where true`)
+- deletes inside a function or a `DO` block
+- rows removed by `ON DELETE CASCADE`
+
+Before a risky change, click **Back up now** on the project's Backups page.
+
+**Postgres 19 projects.** The check reads Postgres 18's syntax. If it can't read a query on a Postgres 19 project, it asks for the project name to be safe, even if the query is harmless.
+
+**What is kept, and where:**
+
+- **Saved queries** (up to 200 per project) and **History** (the last 500 runs per project, with each query's first 20,000 characters) are in Basalt's own database, so its nightly backup includes them. Deleting the project deletes them.
+- **Open tabs** stay in your browser, on that computer only.
+- **The Activity log** (Settings → Activity log) records every Read & write run as `sql.run` and every confirmed safety check as `sql.guard_override`, with the start of the query. If you type a password into a query, it ends up in History and in the log.
+
 ## Backups
 
 Every project is backed up every night (03:00 in your `TZ`), and you can click **Back up now** at any time. Basalt also backs a project up on its own before it deletes it and before it replaces it from a backup. Each project keeps its backups for its retention period (Settings → Backups sets the default), and Basalt always keeps the newest 3 good ones.
@@ -225,6 +264,19 @@ docker compose exec basalt-app basalt reset-admin
 ```
 
 Locked out by too many wrong attempts? The login throttle lives in memory, so `docker compose restart basalt-app` clears it.
+
+## Upgrading from M3
+
+Run these in `deploy/`:
+
+```
+git pull
+docker compose up -d --build basalt-app
+```
+
+Only the dashboard restarts, so your apps keep their connections. There is nothing to change in `.env`, and the Postgres servers don't need a restart. See "Using the SQL editor" for what's new.
+
+Coming from M2? Follow "Upgrading from M2" instead: it brings you to the newest version in one go.
 
 ## Upgrading from M2
 
