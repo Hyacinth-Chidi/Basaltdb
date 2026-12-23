@@ -26,7 +26,17 @@ export async function createRoleAndDatabase(
   pool: pg.Pool,
   p: { db: string; role: string; verifier: string; connectionLimit: number; marker: string },
 ): Promise<void> {
-  const db = ident(p.db);
+  ident(p.db); // both names are checked before anything is created
+  await createProjectRole(pool, p);
+  // No undo here: the caller rolls back with dropOwnedProject, which is safe from any partial state.
+  await createProjectDatabase(pool, p);
+}
+
+/** createRoleAndDatabase's first step: the login role, tagged with `marker`, in one transaction. */
+export async function createProjectRole(
+  pool: pg.Pool,
+  p: { role: string; verifier: string; connectionLimit: number; marker: string },
+): Promise<void> {
   const role = ident(p.role);
   if (!SCRAM_VERIFIER_RE.test(p.verifier)) throw new Error('invalid SCRAM verifier');
   if (!MARKER_RE.test(p.marker)) throw new Error('invalid marker');
@@ -46,7 +56,12 @@ export async function createRoleAndDatabase(
   } finally {
     client.release();
   }
-  // No undo here: the caller rolls back with dropOwnedProject, which is safe from any partial state.
+}
+
+/** createRoleAndDatabase's second step: the role's database, with no rights for PUBLIC. */
+export async function createProjectDatabase(pool: pg.Pool, p: { db: string; role: string }): Promise<void> {
+  const db = ident(p.db);
+  const role = ident(p.role);
   await pool.query(`CREATE DATABASE ${db} OWNER ${role}`);
   await pool.query(`REVOKE ALL ON DATABASE ${db} FROM PUBLIC`);
 }

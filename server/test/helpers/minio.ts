@@ -7,6 +7,8 @@ import { MINIO_IMAGE } from './images.js';
 export interface TestMinio {
   /** A config for a freshly created bucket. */
   remote: RemoteConfig;
+  /** Another access key with read-write rights on every bucket, as rotating the storage's keys would give. */
+  addUser(): Promise<{ accessKeyId: string; secretAccessKey: string }>;
   stop(): Promise<void>;
 }
 
@@ -35,5 +37,17 @@ export async function startMinio(): Promise<TestMinio> {
   });
   await client.send(new CreateBucketCommand({ Bucket: remote.bucket }));
   client.destroy();
-  return { remote, stop: async () => { await container.stop(); } };
+  const mc = async (...args: string[]): Promise<void> => {
+    // The image ships the MinIO client; its config goes under /tmp, the one folder the non-root user can write.
+    const r = await container.exec(['mc', ...args], { env: { MC_CONFIG_DIR: '/tmp/mc' } });
+    if (r.exitCode !== 0) throw new Error(`mc ${args.slice(0, 3).join(' ')} failed (exit ${r.exitCode})`);
+  };
+  const addUser = async (): Promise<{ accessKeyId: string; secretAccessKey: string }> => {
+    const user = { accessKeyId: `rotated${randomBytes(4).toString('hex')}`, secretAccessKey: randomBytes(18).toString('hex') };
+    await mc('alias', 'set', 'local', 'http://127.0.0.1:9000', 'basalt', password);
+    await mc('admin', 'user', 'add', 'local', user.accessKeyId, user.secretAccessKey);
+    await mc('admin', 'policy', 'attach', 'local', 'readwrite', '--user', user.accessKeyId);
+    return user;
+  };
+  return { remote, addUser, stop: async () => { await container.stop(); } };
 }

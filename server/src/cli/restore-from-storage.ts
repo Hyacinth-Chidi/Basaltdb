@@ -1,10 +1,14 @@
 import type { Readable } from 'node:stream';
-import { DrError, restoreFromStorage } from '../backups/disaster-recovery.js';
+import { DrError, restoreFromStorage, type DrOptions, type DrResult } from '../backups/disaster-recovery.js';
 import { LocalPgTools } from '../backups/pg-tools.js';
 import { r2Endpoint } from '../backups/settings.js';
 import { ConfigError, loadConfig, type Config } from '../config.js';
 
-export interface DrArgs { endpoint: string; bucket: string; region: string; prefix: string; accessKeyId: string; forcePathStyle: boolean; withoutKey: boolean }
+export interface DrArgs {
+  /** Cloudflare R2's, which gave the endpoint; null for other S3 storage. */
+  accountId: string | null;
+  endpoint: string; bucket: string; region: string; prefix: string; accessKeyId: string; forcePathStyle: boolean; withoutKey: boolean;
+}
 
 /** The one place a storage secret comes from the environment: this command rebuilds the database that holds it. */
 export const SECRET_ENV = 'BASALT_RESTORE_SECRET_ACCESS_KEY';
@@ -79,10 +83,13 @@ export function parseDrArgs(argv: string[]): DrArgs | { error: string } {
   }
   const region = values.get('region') ?? 'auto';
   if (region === '') return { error: '--region needs a value' };
+  const prefix = values.get('prefix') ?? '';
+  // As the storage settings take it: a folder ends with /.
+  if (prefix !== '' && !prefix.endsWith('/')) return { error: '--prefix must be empty or a folder ending with /, such as basalt/' };
   const pathStyle = values.get('path-style') ?? 'true';
   if (pathStyle !== 'true' && pathStyle !== 'false') return { error: '--path-style must be true or false' };
   return {
-    endpoint, bucket: values.get('bucket')!, region, prefix: values.get('prefix') ?? '', accessKeyId: values.get('access-key-id')!,
+    accountId: accountId ?? null, endpoint, bucket: values.get('bucket')!, region, prefix, accessKeyId: values.get('access-key-id')!,
     forcePathStyle: pathStyle === 'true', withoutKey,
   };
 }
@@ -104,10 +111,12 @@ async function firstLine(stream: Readable): Promise<string | null> {
 }
 
 /**
- * The storage's secret access key: BASALT_RESTORE_SECRET_ACCESS_KEY, or else one line from stdin. A terminal isn't
- * read (the secret would show as it is typed), and nothing there is an error, never a prompt.
+ * The storage's secret access key: BASALT_RESTORE_SECRET_ACCESS_KEY, or else one line from stdin, `waiting` called
+ * just before stdin is read. A terminal isn't read (the secret would show as it is typed): nothing given is an error.
  */
-export async function readSecret(env: Record<string, string | undefined>, stdin: Readable & { isTTY?: boolean }): Promise<string | { error: string }> {
+export async function readSecret(
+  env: Record<string, string | undefined>, stdin: Readable & { isTTY?: boolean }, waiting: () => void = () => {},
+): Promise<string | { error: string }> {
   const fromEnv = env[SECRET_ENV];
   if (fromEnv !== undefined && fromEnv !== '') return fromEnv;
   const missing = {
@@ -115,6 +124,7 @@ export async function readSecret(env: Record<string, string | undefined>, stdin:
       + `  printf '%s\\n' "$S3_SECRET" | docker compose exec -T basalt-app basalt restore-from-storage …`,
   };
   if (stdin.isTTY === true) return missing;
+  waiting();
   const line = await firstLine(stdin);
   if (line === null) return { error: `The secret access key on stdin is longer than ${MAX_SECRET_BYTES} bytes` };
   return line === '' ? missing : line;
@@ -127,8 +137,15 @@ export interface CliIo {
   err: (text: string) => void;
 }
 
-/** `basalt restore-from-storage …`: the exit code (0 done, 1 failed or refused, 2 bad usage). */
-export async function runRestoreFromStorage(argv: string[], io: CliIo): Promise<number> {
+export const READING_STDIN = 'Reading the secret access key from stdin…';
+
+/**
+ * `basalt restore-from-storage …`: the exit code (0 done, 1 failed or refused, 2 bad usage). `restore` is
+ * restoreFromStorage, replaceable in tests.
+ */
+export async function runRestoreFromStorage(
+  argv: string[], io: CliIo, restore: (o: DrOptions) => Promise<DrResult> = restoreFromStorage,
+): Promise<number> {
   const args = parseDrArgs(argv);
   if ('error' in args) {
     io.err(`${args.error}\n\n${DR_USAGE}`);
@@ -144,15 +161,15 @@ export async function runRestoreFromStorage(argv: string[], io: CliIo): Promise<
     }
     throw e;
   }
-  const secret = await readSecret(io.env, io.stdin);
+  const secret = await readSecret(io.env, io.stdin, () => io.err(`${READING_STDIN}\n`));
   if (typeof secret !== 'string') {
     io.err(`${secret.error}\n`);
     return 2;
   }
-  const { withoutKey, ...remote } = args;
+  const { withoutKey, accountId, ...remote } = args;
   try {
-    await restoreFromStorage({
-      config, storage: { ...remote, secretAccessKey: secret }, tools: new LocalPgTools(config), withoutKey,
+    await restore({
+      config, storage: { ...remote, secretAccessKey: secret }, accountId, tools: new LocalPgTools(config), withoutKey,
       log: (line) => io.out(`${line}\n`),
     });
   } catch (e) {

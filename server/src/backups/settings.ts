@@ -101,15 +101,23 @@ export class BackupSettings {
   }
 
   /**
-   * Seals `secretAccessKey` with this key in place of the saved cloud secret (disaster recovery without the old key,
-   * whose sealed secret nobody can open any more). False, changing nothing, when no cloud storage is saved.
+   * Disaster recovery (ruling R26): the cloud storage restore-from-storage was given, which has just read the bucket,
+   * becomes the whole storage setting, its secret sealed with this key; `accountId` set means Cloudflare R2. Returns
+   * the location saved before (none when there was no cloud storage), so a move can be reported.
    */
-  async resealSecret(secretAccessKey: string): Promise<boolean> {
-    const current = await this.stored();
-    if (!current.remote) return false;
-    const secretSealed = seal(this.key, secretAccessKey).toString('base64');
-    await this.put(STORAGE_KEY, { ...current, remote: { ...current.remote, secretSealed } } satisfies StoredStorage);
-    return true;
+  async replaceRemote(
+    accountId: string | null, r: RemoteConfig,
+  ): Promise<{ accountId: string | null; endpoint: string; bucket: string; prefix: string } | null> {
+    const before = (await this.stored()).remote;
+    const kind = accountId === null ? 's3' : 'r2';
+    await this.put(STORAGE_KEY, {
+      mode: kind,
+      remote: {
+        kind, accountId, endpoint: r.endpoint.replace(/\/+$/, ''), region: r.region, bucket: r.bucket, prefix: r.prefix,
+        accessKeyId: r.accessKeyId, secretSealed: seal(this.key, r.secretAccessKey).toString('base64'), forcePathStyle: r.forcePathStyle,
+      },
+    } satisfies StoredStorage);
+    return before ? { accountId: before.accountId, endpoint: before.endpoint, bucket: before.bucket, prefix: before.prefix } : null;
   }
 
   async getSchedule(): Promise<ScheduleSettings> {

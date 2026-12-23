@@ -5,11 +5,11 @@ import { AdminRepo } from '../auth/admin-repo.js';
 import type { Config } from '../config.js';
 import { randomToken } from '../crypto/tokens.js';
 import { createPool, quoteIdent, runMigrations } from '../db/meta.js';
-import { createRoleAndDatabase, databaseExists, dropOwnedProject } from '../projects/pg-admin.js';
+import { createProjectDatabase, createProjectRole, databaseExists, dbOrRoleExists, dropOwnedProject } from '../projects/pg-admin.js';
 import { ProjectRepo, type ProjectRow } from '../projects/repo.js';
 import { generateProjectPassword, scramVerifier } from '../projects/secrets.js';
 import { AdminPools } from '../servers/admin-pools.js';
-import { checkSecretKey, StartupError } from '../startup/guards.js';
+import { checkSecretKey, DR_IN_PROGRESS_KEY, StartupError } from '../startup/guards.js';
 import { MANIFEST_KEY } from './keys.js';
 import { LocalStore } from './local-store.js';
 import { verifyManifest, type Manifest, type SignedManifest } from './manifest.js';
@@ -19,10 +19,12 @@ import { JOB_LOCK, primaryClient } from './queue.js';
 import { BackupRepo, RestoreJobRepo } from './repo.js';
 import { checkLoaded, loadArchive, stageVerified } from './restore.js';
 import { BackupSettings, type RemoteConfig } from './settings.js';
-import { StorageError, type BackupStore, type PutResult } from './store.js';
+import { normalizePrefix, StorageError, type BackupStore, type PutResult } from './store.js';
 
 export interface DrOptions {
   config: Config; storage: RemoteConfig; tools: PgTools; withoutKey: boolean; log: (line: string) => void;
+  /** Cloudflare R2's account id when the storage is R2 (--account-id); saved with the storage settings. */
+  accountId?: string | null;
   adminPool?: (major: number) => pg.Pool; // defaults to new AdminPools(config).get
   /** The backup folder, where each dump is downloaded and verified before pg_restore reads it. Default: config.localBackupDir. */
   local?: LocalStore;
@@ -49,10 +51,11 @@ const NOT_FRESH = 'This install already has an account or projects; restore-from
 const NO_MANIFEST = 'No recovery list in this bucket. Disaster recovery needs backups in cloud storage.';
 const BAD_SIGNATURE = "The recovery list's signature doesn't match this BASALT_SECRET_KEY. Use the key from your recovery kit, or --without-key";
 const OTHER_KEY = "Basalt's data in the recovery list was sealed with another BASALT_SECRET_KEY. Use the key from your recovery kit, or --without-key";
+const RESUME_OTHER_KEY = 'The recovery that stopped partway was started with another BASALT_SECRET_KEY: set that key and run restore-from-storage again.';
 const INTERRUPTED = 'Interrupted: the VPS it ran on was lost (Basalt was restored from cloud storage)';
 
 const reason = (e: unknown): string => (e instanceof Error ? e.message : String(e));
-const byName = (a: ProjectRow, b: ProjectRow): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+const byName = (a: { name: string }, b: { name: string }): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
 const dumpSchema = z.object({ key: z.string().min(1), sha256: z.string().regex(/^[0-9a-f]{64}$/), at: z.string() });
 const manifestSchema = z.object({
@@ -66,60 +69,106 @@ const manifestSchema = z.object({
 });
 type Dump = z.infer<typeof dumpSchema>;
 
+const locationSchema = z.object({ accountId: z.string().nullable(), endpoint: z.string(), bucket: z.string(), prefix: z.string() });
+type Location = z.infer<typeof locationSchema>;
+
+/**
+ * Ruling R25: what a recovery that stopped partway continues from, kept in Basalt's database (setting
+ * dr_in_progress) from just before the swap until the very end. `dumps` are each ready project's, by id, as the
+ * recovery list named them when the recovery began; `started` is recorded before a project's CREATE ROLE, `done`
+ * once its data is loaded and checked, or it was skipped and removed.
+ */
+const progressSchema = z.object({
+  version: z.literal(1),
+  storage: locationSchema,
+  withoutKey: z.boolean(),
+  dumps: z.record(z.string(), dumpSchema),
+  started: z.array(z.number().int()),
+  done: z.array(z.object({
+    id: z.number().int(), name: z.string(), kind: z.enum(['restored', 'empty', 'skipped']), reason: z.string().optional(),
+  })),
+});
+type Progress = z.infer<typeof progressSchema>;
+type Done = Progress['done'][number];
+
 interface Ctx {
-  config: Config; storage: RemoteConfig; tools: PgTools; withoutKey: boolean; log: (line: string) => void;
-  adminPool: (major: number) => pg.Pool; local: LocalStore;
+  config: Config; storage: RemoteConfig; accountId: string | null; tools: PgTools; withoutKey: boolean;
+  log: (line: string) => void; adminPool: (major: number) => pg.Pool; local: LocalStore;
   /** The text with the storage secret masked: for everything that leaves restoreFromStorage. */
   redact: (text: string) => string;
+  /** Set once Basalt's restored data is in place (or a recovery that stopped partway is continued). */
+  partway: boolean;
 }
 
-type Outcome = { kind: 'restored' } | { kind: 'empty' } | { kind: 'skipped'; reason: string };
+/** `created`: this run created the project's role, so removeProject may drop it and the database it owns (R25). */
+type Outcome = { kind: 'restored' } | { kind: 'empty' } | { kind: 'skipped'; reason: string; created: boolean };
 
 /**
  * Rebuilds a fresh install from cloud storage alone: Basalt's own database, then each ready project's role (with its
  * password), database and latest dump, as the signed recovery list (manifest.json) names them. With `withoutKey` the
  * list's signature isn't checked, and everything sealed with the lost key is replaced: the admin account goes (setup
- * runs again) and project passwords are new. Either way the storage secret is sealed again with the one given (R24).
+ * runs again) and project passwords are new. Either way the storage given becomes the storage setting (R26).
  *
  * Each dump is downloaded into the backup folder and its sha256 checked before pg_restore reads any of it. Basalt's
  * own dump loads as the admin (it belongs to basalt_admin) into basalt_incoming, where it is also migrated and
- * cleaned up; only then does it replace this install's database, so a failure before that (a ready project on a
- * Postgres version that isn't turned on, say: R23) leaves the install as it was. Each project dump loads as the
- * project's own login (R20); a project that can't be restored is removed, its backups kept as a deleted project's.
- * Holds the job lock throughout, so the dashboard's backups and restores wait.
+ * cleaned up; only then does it replace this install's database, so a refusal or failure before that (a ready
+ * project on a Postgres version that isn't turned on, R23, or whose role or database is already there, R25) leaves
+ * the install as it was. Each project dump loads as the project's own login (R20); a project that can't be restored
+ * is removed, its backups kept as a deleted project's. If the run stops after the swap, running it again continues
+ * where it stopped (R25). Holds the job lock throughout, so the dashboard's backups and restores wait.
  */
 export async function restoreFromStorage(o: DrOptions): Promise<DrResult> {
   const secret = o.storage.secretAccessKey;
   const redact = (s: string): string => (secret === '' ? s : s.split(secret).join('***'));
   const pools = o.adminPool ? null : new AdminPools(o.config);
   const c: Ctx = {
-    config: o.config, storage: o.storage, tools: o.tools, withoutKey: o.withoutKey,
+    config: o.config, storage: o.storage, accountId: o.accountId ?? null, tools: o.tools, withoutKey: o.withoutKey,
     log: (line) => o.log(redact(line)),
     adminPool: o.adminPool ?? ((major) => pools!.get(major)),
     local: o.local ?? new LocalStore(o.config.localBackupDir),
     redact,
+    partway: false,
   };
   try {
     return await withJobLock(c.config, () => recover(c));
   } catch (e) {
-    throw new DrError(redact(e instanceof DrError ? e.message : `Disaster recovery stopped: ${reason(e)}`));
+    if (!c.partway) throw new DrError(redact(e instanceof DrError ? e.message : `Disaster recovery stopped: ${reason(e)}`));
+    throw new DrError(redact(`Recovery stopped partway: ${reason(e).replace(/\.$/, '')}. `
+      + 'Run the same restore-from-storage command again to continue; finished projects are kept.'));
   } finally {
     await pools?.closeAll();
   }
 }
 
 async function recover(c: Ctx): Promise<DrResult> {
-  await ensureFresh(c.config);
+  const install = await inspectInstall(c.config);
+  if (install !== 'fresh') refuseOtherRecovery(c, install);
   const store = new ObjectStore(c.storage);
   const folder = c.storage.prefix === '' ? '' : `, folder ${c.storage.prefix}`;
   c.log(`Reading the recovery list in bucket ${c.storage.bucket} at ${c.storage.endpoint}${folder}`);
+  // Read on a re-run too: it proves the storage given still opens the bucket before anything changes.
   const manifest = await readManifest(c, store);
-  if (manifest.meta === null) throw new DrError("The recovery list has no backup of Basalt's own data, so there is nothing to restore from.");
-  c.log(`Restoring Basalt's own data, as backed up at ${manifest.meta.at}`);
-  await restoreMeta(c, store, manifest.meta);
-  const result = await restoreProjects(c, store, manifest);
-  summarize(c, result);
-  return result;
+  let progress: Progress;
+  if (install === 'fresh') {
+    if (manifest.meta === null) throw new DrError("The recovery list has no backup of Basalt's own data, so there is nothing to restore from.");
+    c.log(`Restoring Basalt's own data, as backed up at ${manifest.meta.at}`);
+    progress = await restoreMeta(c, store, manifest);
+  } else {
+    progress = install;
+    await checkResume(c, progress);
+    c.partway = true;
+    c.log('Continuing the recovery that stopped partway; finished projects are kept');
+  }
+  const meta = poolOn(c.config, c.config.metaDatabase);
+  try {
+    const result = await restoreProjects(c, store, meta, progress);
+    summarize(c, result);
+    // Only now can the dashboard start (checkNoRecoveryInProgress).
+    await meta.query('delete from setting where key = $1', [DR_IN_PROGRESS_KEY]);
+    return result;
+  } finally {
+    await meta.end();
+  }
 }
 
 /** Runs `fn` holding the job advisory lock in a session of its own; refuses at once if another process holds it. */
@@ -139,23 +188,66 @@ function poolOn(config: Config, database: string): pg.Pool {
   return createPool(config.pgEndpoints[config.pgPrimaryVersion]!, config.pgAdminUser, config.pgAdminPassword, database, 2);
 }
 
-/** No admin user (not even a setup in progress) and no project, of any status. Changes nothing. */
-async function ensureFresh(config: Config): Promise<void> {
+async function readProgress(meta: pg.Pool): Promise<Progress | null> {
+  const { rows } = await meta.query<{ value: unknown }>('select value from setting where key = $1', [DR_IN_PROGRESS_KEY]);
+  if (rows.length === 0) return null;
+  const parsed = progressSchema.safeParse(rows[0]!.value);
+  if (!parsed.success) throw new DrError("The recovery that stopped partway isn't in a form this version of Basalt can read.");
+  return parsed.data;
+}
+
+async function writeProgress(meta: pg.Pool, progress: Progress): Promise<void> {
+  await meta.query(
+    'insert into setting (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value',
+    [DR_IN_PROGRESS_KEY, JSON.stringify(progress)],
+  );
+}
+
+/**
+ * 'fresh' (no admin user, not even a setup in progress, and no project), or the progress of a recovery that stopped
+ * partway (R25); anything else is refused. Changes nothing.
+ */
+async function inspectInstall(config: Config): Promise<'fresh' | Progress> {
   const meta = poolOn(config, config.metaDatabase);
   try {
-    const used = async (table: 'admin_user' | 'project'): Promise<boolean> => {
+    const exists = async (table: string): Promise<boolean> => {
       const { rows } = await meta.query<{ present: boolean }>('select pg_catalog.to_regclass($1) is not null as present', [`public.${table}`]);
-      if (!rows[0]!.present) return false;
-      return ((await meta.query(`select 1 from public.${table} limit 1`)).rowCount ?? 0) > 0;
+      return rows[0]!.present;
     };
+    if (await exists('setting')) {
+      const progress = await readProgress(meta);
+      if (progress) return progress;
+    }
+    const used = async (table: 'admin_user' | 'project'): Promise<boolean> =>
+      (await exists(table)) && ((await meta.query(`select 1 from public.${table} limit 1`)).rowCount ?? 0) > 0;
     if ((await used('admin_user')) || (await used('project'))) throw new DrError(NOT_FRESH);
+    return 'fresh';
   } catch (e) {
     // No Basalt database at all yet: there is nothing to lose either.
-    if ((e as { code?: unknown }).code === '3D000') return;
+    if ((e as { code?: unknown }).code === '3D000') return 'fresh';
     throw e;
   } finally {
     await meta.end();
   }
+}
+
+function locationOf(c: Ctx): Location {
+  return {
+    accountId: c.accountId, endpoint: c.storage.endpoint.replace(/\/+$/, ''), bucket: c.storage.bucket, prefix: c.storage.prefix,
+  };
+}
+
+const sameLocation = (a: Location, b: Location): boolean => a.accountId === b.accountId
+  && a.endpoint.replace(/\/+$/, '') === b.endpoint.replace(/\/+$/, '') && a.bucket === b.bucket
+  && normalizePrefix(a.prefix) === normalizePrefix(b.prefix);
+
+const describeLocation = (l: Location): string => `bucket ${l.bucket} at ${l.endpoint}${l.prefix === '' ? '' : `, folder ${l.prefix}`}`;
+
+/** A re-run continues only the recovery that stopped: from the same storage, with the same --without-key. */
+function refuseOtherRecovery(c: Ctx, progress: Progress): void {
+  if (sameLocation(locationOf(c), progress.storage) && progress.withoutKey === c.withoutKey) return;
+  throw new DrError(`A recovery from ${describeLocation(progress.storage)}${progress.withoutKey ? ', with --without-key,' : ''} stopped partway: `
+    + 'run restore-from-storage again with that storage and the same options to finish it.');
 }
 
 /** manifest.json, its signature checked against BASALT_SECRET_KEY unless `withoutKey`. */
@@ -169,7 +261,9 @@ async function readManifest(c: Ctx, store: BackupStore): Promise<Manifest> {
   }
   if (c.withoutKey) {
     c.log("--without-key: the recovery list's signature was not checked, so nothing vouches for the dumps it names or "
-      + 'their checksums. Project passwords will be new, and the dashboard account is removed (first-run setup runs again).');
+      + "their checksums, and Basalt's own data from this bucket will be loaded as the Postgres superuser: use this only "
+      + 'with a bucket you control. Project passwords will be new, and the dashboard account is removed (first-run setup '
+      + 'runs again).');
   } else if (!verifyManifest(c.config.secretKey, raw as SignedManifest)) {
     throw new DrError(BAD_SIGNATURE);
   } else {
@@ -182,14 +276,24 @@ async function readManifest(c: Ctx, store: BackupStore): Promise<Manifest> {
 
 /**
  * Downloads `dump` into the backup folder, checks its sha256 (stageVerified), then hands the verified copy to `fn`;
- * the copy is removed afterwards, whatever happens.
+ * the copy is removed afterwards, whatever happens. With `retryAs` (a project's name) a failed download or check is
+ * tried once more.
  */
 async function withVerifiedCopy<T>(
   c: Ctx, store: BackupStore, dump: Dump, fn: (copy: { store: BackupStore; key: string }, verified: PutResult) => Promise<T>,
+  retryAs?: string,
 ): Promise<T> {
   const staging = `.restore-dr-${randomToken(9)}`;
+  const stage = (): Promise<PutResult> => stageVerified(c.local, { store, key: dump.key }, staging, { sha256: dump.sha256, sizeBytes: null });
   try {
-    const verified = await stageVerified(c.local, { store, key: dump.key }, staging, { sha256: dump.sha256, sizeBytes: null });
+    let verified: PutResult;
+    try {
+      verified = await stage();
+    } catch (e) {
+      if (retryAs === undefined) throw e;
+      c.log(`Downloading the backup of ${retryAs} failed (${reason(e)}); trying once more`);
+      verified = await stage();
+    }
     return await fn({ store: c.local, key: staging }, verified);
   } finally {
     await c.local.delete(staging).catch((e: unknown) => {
@@ -201,13 +305,15 @@ async function withVerifiedCopy<T>(
 const dropIncoming = (primary: pg.Pool): Promise<unknown> => primary.query(`DROP DATABASE IF EXISTS ${quoteIdent(INCOMING)} WITH (FORCE)`);
 
 /**
- * Loads the verified meta dump into basalt_incoming, migrates and prepares it there (prepareIncoming), and only then
- * drops this install's database and renames basalt_incoming in its place. Until that drop, a failure drops
- * basalt_incoming and leaves the install as it was.
+ * Loads the verified meta dump into basalt_incoming, migrates and prepares it there (prepareIncoming), checks again
+ * that this install is fresh, and only then drops this install's database and renames basalt_incoming in its place.
+ * Until that drop, a failure drops basalt_incoming and leaves the install as it was.
  */
-async function restoreMeta(c: Ctx, store: BackupStore, dump: Dump): Promise<void> {
+async function restoreMeta(c: Ctx, store: BackupStore, manifest: Manifest): Promise<Progress> {
   const { config } = c;
+  const dump = manifest.meta!;
   const primary = c.adminPool(config.pgPrimaryVersion);
+  let progress: Progress;
   try {
     await withVerifiedCopy(c, store, dump, async (copy, verified) => {
       // A leftover of an interrupted run was never live.
@@ -216,7 +322,9 @@ async function restoreMeta(c: Ctx, store: BackupStore, dump: Dump): Promise<void
       const loaded = await loadArchive(c.tools, copy, { major: config.pgPrimaryVersion, database: INCOMING }, restoreArgs(null));
       checkLoaded(dump.sha256, verified, loaded);
     });
-    await prepareIncoming(c);
+    progress = await prepareIncoming(c, manifest);
+    // The dashboard runs alongside: its first-run setup may have been completed since the first check (R25).
+    if ((await inspectInstall(config)) !== 'fresh') throw new DrError(NOT_FRESH);
   } catch (e) {
     await dropIncoming(primary).catch((de: unknown) => {
       c.log(`warning: couldn't drop ${INCOMING} on Postgres ${config.pgPrimaryVersion}; drop it by hand: ${reason(de)}`);
@@ -238,15 +346,17 @@ async function restoreMeta(c: Ctx, store: BackupStore, dump: Dump): Promise<void
         + 'Run restore-from-storage again.');
     }
   }
+  c.partway = true;
   c.log("Basalt's own data is restored");
+  return progress;
 }
 
 /**
  * Ruling R23: a ready project on a Postgres version this install doesn't run would be left as a row with no role or
  * database, so the whole run is refused before anything is created.
  */
-async function refuseVersionsOff(config: Config, projects: ProjectRepo): Promise<void> {
-  const off = (await projects.listReady()).filter((p) => !config.pgVersions.includes(p.majorVersion));
+function refuseVersionsOff(config: Config, projects: ProjectRow[]): void {
+  const off = projects.filter((p) => !config.pgVersions.includes(p.majorVersion));
   if (off.length === 0) return;
   const majors = [...new Set(off.map((p) => p.majorVersion))].sort((a, b) => a - b);
   const names = off.map((p) => p.name).sort();
@@ -255,18 +365,38 @@ async function refuseVersionsOff(config: Config, projects: ProjectRepo): Promise
 }
 
 /**
- * In basalt_incoming: migrations; a refusal if a ready project's Postgres version isn't turned on; running backups and
- * restores marked failed, and the backups that were on the old VPS forgotten (their files went with it); project rows
- * that weren't ready removed; then the key check, or without the key, everything sealed with the lost key replaced;
- * and the storage secret sealed again with the one this run was given.
+ * Ruling R25: a role or database a project would get that is already on its server comes from an earlier install
+ * (a surviving volume, a snapshot), and may hold newer data than the backup: the whole run is refused, never
+ * overwriting it.
  */
-async function prepareIncoming(c: Ctx): Promise<void> {
+async function refuseExisting(c: Ctx, projects: ProjectRow[]): Promise<void> {
+  const taken = new Map<number, string[]>();
+  for (const p of projects) {
+    if (!(await dbOrRoleExists(c.adminPool(p.majorVersion), p.dbName, p.roleName))) continue;
+    taken.set(p.majorVersion, [...(taken.get(p.majorVersion) ?? []), ...new Set([p.roleName, p.dbName])]);
+  }
+  if (taken.size === 0) return;
+  const each = [...taken].sort(([a], [b]) => a - b)
+    .map(([major, names]) => `Postgres ${major} already has a role or database named ${names.sort().join(', ')}`);
+  throw new DrError(`${each.join('; ')} from an earlier install. restore-from-storage won't overwrite them. Nothing was changed.`);
+}
+
+/**
+ * In basalt_incoming: migrations; a refusal if a ready project's Postgres version isn't turned on, or its role or
+ * database is already there; running backups and restores marked failed, and the backups that were on the old VPS
+ * forgotten (their files went with it); project rows that weren't ready removed; then the key check, or without the
+ * key, everything sealed with the lost key replaced; the storage given saved as the storage setting; and last, the
+ * progress a re-run would continue from.
+ */
+async function prepareIncoming(c: Ctx, manifest: Manifest): Promise<Progress> {
   const { config } = c;
   const db = poolOn(config, INCOMING);
   try {
     await runMigrations(db, MIGRATIONS_DIR);
     const projects = new ProjectRepo(db, config.secretKey);
-    await refuseVersionsOff(config, projects);
+    const ready = await projects.listReady();
+    refuseVersionsOff(config, ready);
+    await refuseExisting(c, ready);
     const backups = new BackupRepo(db);
     await backups.markRunningFailed(INTERRUPTED);
     const jobs = new RestoreJobRepo(db);
@@ -292,77 +422,135 @@ async function prepareIncoming(c: Ctx): Promise<void> {
       // With no admin left to open, the check value is sealed afresh for this key.
       await db.query("delete from setting where key = 'key_check'");
       await checkSecretKey(db, config.secretKey);
-      for (const p of await projects.listReady()) await projects.setPassword(p.id, generateProjectPassword());
+      for (const p of ready) await projects.setPassword(p.id, generateProjectPassword());
     }
-    // Ruling R24: the secret given has just read the bucket; the stored one may be stale (a key rotation since).
-    await new BackupSettings(db, config.secretKey).resealSecret(c.storage.secretAccessKey);
+
+    // Ruling R26: the storage given has just read the bucket; the stored one may be stale (keys rotated, or moved).
+    const here = locationOf(c);
+    const before = await new BackupSettings(db, config.secretKey).replaceRemote(c.accountId, c.storage);
+    if (before === null || !sameLocation(before, here)) c.log(`Backup storage was updated to the location given to this command: ${describeLocation(here)}`);
+
+    const listed = new Map(manifest.projects.map((p) => [p.name, p.backup]));
+    const dumps: Record<string, Dump> = {};
+    for (const p of ready) {
+      const dump = listed.get(p.name);
+      if (dump) dumps[String(p.id)] = dump;
+    }
+    const progress: Progress = { version: 1, storage: here, withoutKey: c.withoutKey, dumps, started: [], done: [] };
+    await writeProgress(db, progress);
+    return progress;
   } finally {
     await db.end();
   }
 }
 
-/** Each ready project, by name: its role and database, then its dump when the recovery list names one. */
-async function restoreProjects(c: Ctx, store: BackupStore, manifest: Manifest): Promise<DrResult> {
-  const { config } = c;
-  const meta = poolOn(config, config.metaDatabase);
+/**
+ * Before a re-run continues (R25): the key it was started with, a Postgres version for each project left, and
+ * nothing already in the way of the projects it hasn't started. Changes nothing.
+ */
+async function checkResume(c: Ctx, progress: Progress): Promise<void> {
+  const meta = poolOn(c.config, c.config.metaDatabase);
   try {
-    const repo = new ProjectRepo(meta, config.secretKey);
-    const backups = new BackupRepo(meta);
-    const listed = new Map(manifest.projects.map((p) => [p.name, p.backup]));
-    const result: DrResult = {
-      restored: [], empty: [], skipped: [], passwords: c.withoutKey ? 'new' : 'original', adminNeedsSetup: false,
-    };
-    for (const p of (await repo.listReady()).sort(byName)) {
-      const outcome = await restoreProject(c, store, repo, p, listed.get(p.name) ?? null);
-      if (outcome.kind === 'restored') result.restored.push(p.name);
-      else if (outcome.kind === 'empty') result.empty.push(p.name);
-      else {
-        const note = await removeProject(c, repo, backups, p);
-        result.skipped.push({ name: p.name, reason: c.redact(`${outcome.reason}${note}`) });
-      }
+    try {
+      await checkSecretKey(meta, c.config.secretKey);
+    } catch (e) {
+      if (e instanceof StartupError) throw new DrError(RESUME_OTHER_KEY);
+      throw e;
     }
-    result.adminNeedsSetup = (await new AdminRepo(meta, config.secretKey).setupState()) !== 'done';
-    return result;
+    const done = new Set(progress.done.map((d) => d.id));
+    const left = (await new ProjectRepo(meta, c.config.secretKey).listReady()).filter((p) => !done.has(p.id));
+    refuseVersionsOff(c.config, left);
+    await refuseExisting(c, left.filter((p) => !progress.started.includes(p.id)));
   } finally {
     await meta.end();
   }
 }
 
 /**
- * A project that couldn't be restored leaves no ready row without its database (ruling R23): what this run made for
- * it is dropped (only a role carrying its marker, and the database that role owns), its backups expire after its
- * retention as a deleted project's do (they are listed with the deleted projects', to restore as new), and its row
- * goes. Returns a note for the reason when the drop failed.
+ * Each ready project not yet done, by name: its role and database, then its dump when the recovery list named one.
+ * A project this recovery started but didn't finish is dropped (only what carries its marker) and done again.
  */
-async function removeProject(c: Ctx, repo: ProjectRepo, backups: BackupRepo, p: ProjectRow): Promise<string> {
+async function restoreProjects(c: Ctx, store: BackupStore, meta: pg.Pool, progress: Progress): Promise<DrResult> {
+  const { config } = c;
+  const repo = new ProjectRepo(meta, config.secretKey);
+  const backups = new BackupRepo(meta);
+  const done = new Set(progress.done.map((d) => d.id));
+  for (const p of (await repo.listReady()).sort(byName)) {
+    if (done.has(p.id)) continue;
+    if (progress.started.includes(p.id)) {
+      await dropOwnedProject(c.adminPool(p.majorVersion), { db: p.dbName, role: p.roleName, marker: `basalt:project:${p.id}` });
+    } else {
+      progress.started.push(p.id);
+      await writeProgress(meta, progress);
+    }
+    const outcome = await restoreProject(c, store, repo, p, progress.dumps[String(p.id)] ?? null);
+    let entry: Done;
+    if (outcome.kind === 'skipped') {
+      const note = await removeProject(c, repo, backups, p, outcome.created);
+      entry = { id: p.id, name: p.name, kind: 'skipped', reason: c.redact(`${outcome.reason}${note}`) };
+      c.log(`Couldn't restore ${p.name}: ${entry.reason}`);
+    } else {
+      entry = { id: p.id, name: p.name, kind: outcome.kind };
+      c.log(outcome.kind === 'restored' ? `Restored ${p.name}` : `Created ${p.name} empty: the recovery list has no backup of it`);
+    }
+    progress.done.push(entry);
+    await writeProgress(meta, progress);
+  }
+  const result: DrResult = {
+    restored: [], empty: [], skipped: [], passwords: progress.withoutKey ? 'new' : 'original', adminNeedsSetup: false,
+  };
+  for (const d of [...progress.done].sort(byName)) {
+    if (d.kind === 'skipped') result.skipped.push({ name: d.name, reason: d.reason ?? '' });
+    else result[d.kind].push(d.name);
+  }
+  result.adminNeedsSetup = (await new AdminRepo(meta, config.secretKey).setupState()) !== 'done';
+  return result;
+}
+
+/**
+ * A project that couldn't be restored leaves no ready row without its database (ruling R23). What this run created
+ * for it is dropped (`created`: only a role carrying its marker, and the database that role owns; never one that was
+ * already there, R25), its backups expire after its retention as a deleted project's do (they are listed with the
+ * deleted projects', to restore as new), and its row goes. Returns a note for the reason when the drop failed.
+ */
+async function removeProject(c: Ctx, repo: ProjectRepo, backups: BackupRepo, p: ProjectRow, created: boolean): Promise<string> {
   let note = '';
-  try {
-    await dropOwnedProject(c.adminPool(p.majorVersion), { db: p.dbName, role: p.roleName, marker: `basalt:project:${p.id}` });
-  } catch (e) {
-    note = ` Its role and database ${p.dbName} on Postgres ${p.majorVersion} couldn't be removed; drop them by hand: ${reason(e)}`;
+  if (created) {
+    try {
+      await dropOwnedProject(c.adminPool(p.majorVersion), { db: p.dbName, role: p.roleName, marker: `basalt:project:${p.id}` });
+    } catch (e) {
+      note = ` Its role and database ${p.dbName} on Postgres ${p.majorVersion} couldn't be removed; drop them by hand: ${reason(e)}`;
+    }
   }
   await backups.orphanProject(p.id, new Date(Date.now() + p.retentionDays * DAY_MS));
   await repo.delete(p.id);
   return note;
 }
 
-/** Every major is turned on here (refuseVersionsOff ran before the swap). */
+/** Every major is turned on here (refuseVersionsOff ran first). */
 async function restoreProject(c: Ctx, store: BackupStore, repo: ProjectRepo, p: ProjectRow, backup: Dump | null): Promise<Outcome> {
-  const skipped = (why: string): Outcome => ({ kind: 'skipped', reason: why });
+  const skipped = (why: string, created: boolean): Outcome => ({ kind: 'skipped', reason: why, created });
   c.log(`Restoring ${p.name} on Postgres ${p.majorVersion}`);
   let password: string | null;
   try {
     password = await repo.getPassword(p.id);
   } catch {
-    return skipped("Its stored password doesn't open with this BASALT_SECRET_KEY");
+    return skipped("Its stored password doesn't open with this BASALT_SECRET_KEY", false);
   }
-  if (password === null) return skipped('It has no stored password');
+  if (password === null) return skipped('It has no stored password', false);
+  const pool = c.adminPool(p.majorVersion);
   try {
-    await createRoleAndDatabase(c.adminPool(p.majorVersion), {
-      db: p.dbName, role: p.roleName, verifier: scramVerifier(password), connectionLimit: p.connectionLimit, marker: `basalt:project:${p.id}`,
+    await createProjectRole(pool, {
+      role: p.roleName, verifier: scramVerifier(password), connectionLimit: p.connectionLimit, marker: `basalt:project:${p.id}`,
     });
   } catch (e) {
-    return skipped(`Couldn't create its role and database on Postgres ${p.majorVersion}: ${reason(e)}`);
+    // Nothing of this run's to drop: the role may well be someone else's.
+    return skipped(`Couldn't create its role on Postgres ${p.majorVersion}: ${reason(e)}`, false);
+  }
+  try {
+    await createProjectDatabase(pool, { db: p.dbName, role: p.roleName });
+  } catch (e) {
+    return skipped(`Couldn't create its database on Postgres ${p.majorVersion}: ${reason(e)}`, true);
   }
   if (backup === null) return { kind: 'empty' };
   const login = { user: p.roleName, password };
@@ -372,9 +560,9 @@ async function restoreProject(c: Ctx, store: BackupStore, repo: ProjectRepo, p: 
       const loaded = await loadArchive(c.tools, copy, { major: p.majorVersion, database: p.dbName, login }, restoreArgs(null));
       // If pg_restore read other bytes than were checked, removeProject drops what they loaded.
       checkLoaded(backup.sha256, verified, loaded);
-    });
+    }, p.name);
   } catch (e) {
-    return skipped(reason(e));
+    return skipped(reason(e), true);
   }
   return { kind: 'restored' };
 }

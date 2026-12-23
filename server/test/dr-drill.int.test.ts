@@ -21,7 +21,7 @@ import { JOB_LOCK, JobQueue, primaryClient } from '../src/backups/queue.js';
 import { BackupRepo, NightlyRunRepo, RestoreJobRepo, type BackupRow } from '../src/backups/repo.js';
 import { BackupScheduler } from '../src/backups/scheduler.js';
 import { BackupService } from '../src/backups/service.js';
-import { BackupSettings } from '../src/backups/settings.js';
+import { BackupSettings, type RemoteConfig } from '../src/backups/settings.js';
 import { readAll } from '../src/backups/store.js';
 import type { Config } from '../src/config.js';
 import { createPool, ensureMetaDatabase, quoteIdent, runMigrations } from '../src/db/meta.js';
@@ -31,7 +31,7 @@ import { ProjectService } from '../src/projects/service.js';
 import { AdminPools } from '../src/servers/admin-pools.js';
 import { ServerRegistry } from '../src/servers/registry.js';
 import { SettingsRepo } from '../src/settings/settings-repo.js';
-import { checkSecretKey } from '../src/startup/guards.js';
+import { checkNoRecoveryInProgress, checkSecretKey } from '../src/startup/guards.js';
 import { testConfig } from './helpers/app.js';
 import { DockerPgTools } from './helpers/docker-pg-tools.js';
 import { startMinio, type TestMinio } from './helpers/minio.js';
@@ -50,6 +50,7 @@ const OLD_PREFIX = 'old/';
 const LOCK_HELD = 'Basalt is running a backup; try again in a minute';
 const NOT_FRESH = 'This install already has an account or projects; restore-from-storage only runs on a fresh install';
 const NO_MANIFEST = 'No recovery list in this bucket. Disaster recovery needs backups in cloud storage.';
+const PARTWAY = /^Recovery stopped partway: .+\. Run the same restore-from-storage command again to continue; finished projects are kept\.$/;
 const BAD_SIGNATURE = "The recovery list's signature doesn't match this BASALT_SECRET_KEY. Use the key from your recovery kit, or --without-key";
 
 let network: StartedNetwork;
@@ -76,6 +77,8 @@ let oldShop: unknown;
 let oldLegacy: unknown;
 let oldBackups: BackupRow[];
 let fakeJobId: number;
+/** The storage's keys after a rotation: another access key id and secret than the old install saved. */
+let rotated: { accessKeyId: string; secretAccessKey: string } | undefined;
 /** Pools a test opened on the new install; ended after it. */
 const opened: pg.Pool[] = [];
 
@@ -168,14 +171,59 @@ function recordingTools(): { tools: PgTools; runs: Array<{ tool: PgTool; databas
 
 interface Run { lines: string[]; done: Promise<DrResult> }
 
-function recover(o: { config?: Config; prefix?: string; withoutKey?: boolean; tools?: PgTools; local?: LocalStore } = {}): Run {
+function recover(o: {
+  config?: Config; prefix?: string; storage?: Partial<RemoteConfig>; withoutKey?: boolean; tools?: PgTools; local?: LocalStore;
+  adminPool?: (major: number) => pg.Pool;
+  /** The run dies at this line (its terminal went away, say): the line is written, then the write throws. */
+  dieAt?: string;
+} = {}): Run {
   const lines: string[] = [];
   const done = restoreFromStorage({
-    config: o.config ?? newConfig(), storage: { ...minio.remote, prefix: o.prefix ?? OLD_PREFIX },
-    tools: o.tools ?? newTools, withoutKey: o.withoutKey ?? false, log: (line) => lines.push(line),
+    config: o.config ?? newConfig(), storage: { ...minio.remote, prefix: o.prefix ?? OLD_PREFIX, ...o.storage },
+    tools: o.tools ?? newTools, withoutKey: o.withoutKey ?? false,
+    log: (line) => {
+      lines.push(line);
+      if (line === o.dieAt) throw new Error('the terminal went away');
+    },
     local: o.local ?? new LocalStore(newRoot, { statfs: plentyOfDisk }),
+    ...(o.adminPool ? { adminPool: o.adminPool } : {}),
   });
   return { lines, done };
+}
+
+/**
+ * The new servers' admin pools, every statement recorded in `statements`, and `CREATE ROLE <role>` failing as a
+ * permission problem would: a CREATE ROLE that fails for a reason other than the role being there.
+ */
+function failingCreateRole(pools: AdminPools, role: string, statements: string[]): (major: number) => pg.Pool {
+  const textOf = (q: unknown): string => (typeof q === 'string' ? q : String((q as { text?: unknown }).text));
+  const recording = <T extends object>(target: T, query: (q: unknown, ...rest: unknown[]) => unknown): T => new Proxy(target, {
+    get(t, prop) {
+      if (prop === 'query') return query;
+      const v: unknown = Reflect.get(t, prop);
+      return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+    },
+  });
+  return (major) => {
+    const pool = pools.get(major);
+    const viaPool = (q: unknown, ...rest: unknown[]): unknown => {
+      statements.push(textOf(q));
+      return (pool.query as (...a: unknown[]) => unknown)(q, ...rest);
+    };
+    return new Proxy(recording(pool, viaPool), {
+      get(t, prop) {
+        if (prop !== 'connect') return Reflect.get(t, prop);
+        return async () => {
+          const client = await pool.connect();
+          return recording(client, (q: unknown, ...rest: unknown[]) => {
+            statements.push(textOf(q));
+            if (textOf(q).startsWith(`CREATE ROLE ${quoteIdent(role)} `)) return Promise.reject(new Error('permission denied to create role'));
+            return (client.query as (...a: unknown[]) => unknown)(q, ...rest);
+          });
+        };
+      },
+    });
+  };
 }
 
 /**
@@ -204,6 +252,7 @@ class SwappingStore extends LocalStore {
 function expectNoSecrets(lines: string[]): void {
   const out = lines.join('\n');
   expect(out).not.toContain(minio.remote.secretAccessKey);
+  if (rotated) expect(out).not.toContain(rotated.secretAccessKey);
   expect(out).not.toContain(shopPassword);
   expect(out).not.toContain(legacyPassword);
 }
@@ -249,15 +298,20 @@ async function expectShopRemoved(lines: string[]): Promise<void> {
 
 /**
  * A copy of the old recovery list and its dumps under `prefix`, the list edited by `edit` and signed with the
- * recovery kit's key: a bucket whose list is genuine but whose dumps don't match it.
+ * recovery kit's key: a bucket whose list is genuine but whose dumps don't match it. The dumps of the projects in
+ * `missing` aren't copied.
  */
-async function signedCopy(prefix: string, edit: (body: Manifest) => Manifest): Promise<void> {
+async function signedCopy(prefix: string, edit: (body: Manifest) => Manifest, missing: string[] = []): Promise<void> {
   const from = new ObjectStore({ ...minio.remote, prefix: OLD_PREFIX });
   const to = new ObjectStore({ ...minio.remote, prefix });
   const { body } = await from.getJson<SignedManifest>(MANIFEST_KEY);
-  for (const key of [body.meta!.key, ...body.projects.map((p) => p.backup.key)]) await to.put(key, await from.get(key));
+  const copied = body.projects.filter((p) => !missing.includes(p.name)).map((p) => p.backup.key);
+  for (const key of [body.meta!.key, ...copied]) await to.put(key, await from.get(key));
   await to.putJson(MANIFEST_KEY, signManifest(KEY, edit(body)));
 }
+
+const dbOid = async (server: TestPg, db: string): Promise<unknown> =>
+  (await query<{ oid: unknown }>(server, 'postgres', 'select oid from pg_catalog.pg_database where datname = $1', [db]))[0]?.oid;
 
 const OTHER_SHA = 'f'.repeat(64);
 
@@ -352,6 +406,7 @@ beforeAll(async () => {
   oldRows = await projectRepo.listReady();
   [oldShop, oldLegacy] = [await contents('old', shop), await contents('old', legacy)];
   oldBackups = await backupRepo.listAll();
+  rotated = await minio.addUser();
 }, 400_000);
 
 afterAll(async () => {
@@ -375,7 +430,8 @@ afterEach(async () => {
 describe('restoreFromStorage', { timeout: 300_000 }, () => {
   it('drill: rebuilds projects, passwords and admin from storage alone', async () => {
     const { tools, runs } = recordingTools();
-    const { lines, done } = recover({ tools });
+    // The storage's keys were rotated since the old install saved them (ruling R26).
+    const { lines, done } = recover({ tools, storage: rotated });
     expect(await done).toEqual({
       restored: ['legacy', 'shop'], empty: [], skipped: [], passwords: 'original', adminNeedsSetup: false,
     });
@@ -426,13 +482,18 @@ describe('restoreFromStorage', { timeout: 300_000 }, () => {
     expectNoSecrets(lines);
     expect(lines.join('\n')).toContain('Restored 2 projects: legacy, shop');
 
-    // Ruling R24: the storage secret is sealed again with the one the command was given (a fresh seal, not the old
-    // install's bytes), and opens to it.
+    // Rulings R24 and R26: the storage the command was given, rotated keys and all, is the storage setting now, its
+    // secret sealed afresh (not the old install's bytes); the location is the same, so no move is reported.
     const sealed = "select value->'remote'->>'secretSealed' as s from setting where key = 'backup_storage'";
     const [now, before] = [(await meta.query<{ s: string }>(sealed)).rows[0]!.s, (await oldMeta.query<{ s: string }>(sealed)).rows[0]!.s];
     expect(now).toBeTruthy();
     expect(now).not.toBe(before);
-    expect(await new BackupSettings(meta, KEY).getStorage()).toMatchObject({ mode: 's3', remote: { secretAccessKey: minio.remote.secretAccessKey } });
+    expect(await new BackupSettings(meta, KEY).getStorage()).toEqual({
+      mode: 's3', accountId: null, remote: { ...minio.remote, prefix: OLD_PREFIX, ...rotated },
+    });
+    expect(lines.join('\n')).not.toContain('Backup storage was updated');
+    // Ruling R25: finished, so nothing of the run's progress is left and the dashboard may start.
+    await checkNoRecoveryInProgress(meta);
   });
 
   it("a planted function that escalates inside a --role restore leaves the project's role without superuser (R20)", async () => {
@@ -574,5 +635,89 @@ describe('restoreFromStorage', { timeout: 300_000 }, () => {
     await expect(recover({ prefix: 'bad-meta/', tools }).done).rejects.toThrow("doesn't match its checksum");
     expect(runs).toEqual([]);
     await expectUntouched();
+  });
+
+  it("a project whose role and database are already on its server refuses the run, and they're kept as they were (R25)", async () => {
+    // An earlier install's shop survived on the Postgres 18 volume, with data newer than the last nightly.
+    await query(new18, 'postgres', `create role ${quoteIdent(shop.roleName)} login password 'still-here'`);
+    await query(new18, 'postgres', `comment on role ${quoteIdent(shop.roleName)} is 'basalt:project:${shop.id}'`);
+    await query(new18, 'postgres', `create database ${quoteIdent(shop.dbName)} owner ${quoteIdent(shop.roleName)}`);
+    await query(new18, shop.dbName, "create table public.newer (v text); insert into public.newer values ('after the last nightly')");
+    const { tools, runs } = recordingTools();
+    await expect(recover({ tools }).done).rejects.toThrow(
+      "Postgres 18 already has a role or database named shop from an earlier install. restore-from-storage won't overwrite them. Nothing was changed.");
+    // Refused in basalt_incoming, before the swap: no project was touched, and this install is still fresh.
+    expect(runs.map((r) => r.database)).toEqual(['basalt_incoming']);
+    expect(await query(new18, shop.dbName, 'select v from public.newer')).toEqual([{ v: 'after the last nightly' }]);
+    expect(await projectRoles(new18)).toEqual([{ rolname: 'shop', rolsuper: false }]);
+    expect(await databases(new18)).toEqual(['basalt', 'shop']);
+    expect(await databases(new17)).toEqual([]);
+    const { rows } = await newMeta().query<{ admins: number; projects: number }>(
+      'select (select count(*)::int from admin_user) as admins, (select count(*)::int from project) as projects');
+    expect(rows[0]).toEqual({ admins: 0, projects: 0 });
+    expect(await readdir(newRoot)).toEqual([]);
+  });
+
+  it('a project whose CREATE ROLE fails for another reason is removed, and nothing is dropped (R25)', async () => {
+    const pools = new AdminPools(newConfig());
+    const statements: string[] = [];
+    try {
+      const { lines, done } = recover({ adminPool: failingCreateRole(pools, shop.roleName, statements) });
+      const result = await done;
+      expect(result.restored).toEqual(['legacy']);
+      expect(result.skipped).toEqual([{ name: 'shop', reason: "Couldn't create its role on Postgres 18: permission denied to create role" }]);
+      // The role may be someone else's: no drop, nor even the look for a marked role to drop (dropOwnedProject's).
+      expect(statements.filter((s) => /^DROP /.test(s) && !/"basalt(_incoming)?"/.test(s))).toEqual([]);
+      expect(statements.filter((s) => s.includes('pg_authid'))).toEqual([]);
+      await expectShopRemoved(lines);
+    } finally {
+      await pools.closeAll();
+    }
+  });
+
+  it('a run that stops after the swap is finished by running it again (R25)', async () => {
+    // The run dies right after shop's data is loaded and checked, before shop is recorded as done.
+    const first = recordingTools();
+    const stopped = recover({ tools: first.tools, dieAt: 'Restored shop' });
+    await expect(stopped.done).rejects.toThrow(PARTWAY);
+    expect(first.runs.map((r) => r.database)).toEqual(['basalt_incoming', 'legacy', 'shop']);
+    const meta = newMeta();
+    // Meanwhile the dashboard doesn't start, and only the same storage continues it.
+    await expect(checkNoRecoveryInProgress(meta)).rejects.toThrow('A disaster recovery is still in progress: run restore-from-storage again to finish.');
+    await expect(recover({ prefix: 'elsewhere/' }).done).rejects.toThrow(/stopped partway: run restore-from-storage again with that storage/);
+    const legacyOid = await dbOid(new17, legacy.dbName);
+
+    const second = recordingTools();
+    const resumed = recover({ tools: second.tools });
+    expect(await resumed.done).toEqual({
+      restored: ['legacy', 'shop'], empty: [], skipped: [], passwords: 'original', adminNeedsSetup: false,
+    });
+    // Only shop, started but not done, is done again (dropped first: no second copy of its rows); legacy is untouched.
+    expect(second.runs).toEqual([{ tool: 'pg_restore', database: 'shop', user: 'shop' }]);
+    expect(await dbOid(new17, legacy.dbName)).toBe(legacyOid);
+    expect(await contents('new', shop)).toEqual(oldShop);
+    expect(await contents('new', legacy)).toEqual(oldLegacy);
+    expect(await new ProjectRepo(meta, KEY).listReady()).toEqual(oldRows);
+    expect(await query(new18, shop.dbName, 'select current_user as me', [], { user: shop.roleName, password: shopPassword })).toEqual([{ me: 'shop' }]);
+    expect(await projectRoles(new18)).toEqual([{ rolname: 'shop', rolsuper: false }]);
+    expect(resumed.lines.join('\n')).toContain('Continuing the recovery that stopped partway');
+    await checkNoRecoveryInProgress(meta);
+    expect(await databases(new18)).toEqual(['basalt', 'shop']);
+    expect(await readdir(newRoot)).toEqual([]);
+    expectNoSecrets([...stopped.lines, ...resumed.lines]);
+  });
+
+  it('a dump missing from storage is tried twice, then its project removed; the storage given is saved (R26)', async () => {
+    await signedCopy('missing-dump/', (body) => body, ['shop']);
+    const { lines, done } = recover({ prefix: 'missing-dump/' });
+    const result = await done;
+    expect(result.restored).toEqual(['legacy']);
+    expect(result.skipped).toEqual([{ name: 'shop', reason: expect.stringContaining("Couldn't read the backup") }]);
+    expect(lines.filter((l) => l.startsWith('Downloading the backup of shop failed'))).toHaveLength(1);
+    await expectShopRemoved(lines);
+    // The folder isn't the one the old install saved: the setting follows the command, which says so.
+    expect(lines).toContain(
+      `Backup storage was updated to the location given to this command: bucket ${minio.remote.bucket} at ${minio.remote.endpoint}, folder missing-dump/`);
+    expect(await new BackupSettings(newMeta(), KEY).getStorage()).toMatchObject({ mode: 's3', remote: { prefix: 'missing-dump/' } });
   });
 });

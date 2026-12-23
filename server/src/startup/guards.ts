@@ -102,3 +102,15 @@ export async function checkRemovedVersions(meta: pg.Pool, config: Config): Promi
     'A version can be turned off only when it has no projects (including unfinished creates or deletes).',
   );
 }
+
+/** The setting restore-from-storage keeps while a recovery is partway (ruling R25). */
+export const DR_IN_PROGRESS_KEY = 'dr_in_progress';
+
+/**
+ * Ruling R25: while a disaster recovery is partway, projects may have no role or database yet; the dashboard waits
+ * until restore-from-storage has finished.
+ */
+export async function checkNoRecoveryInProgress(meta: pg.Pool): Promise<void> {
+  const r = await meta.query('select 1 from setting where key = $1', [DR_IN_PROGRESS_KEY]);
+  if ((r.rowCount ?? 0) > 0) throw new StartupError('A disaster recovery is still in progress: run restore-from-storage again to finish.');
+}
