@@ -105,6 +105,22 @@ export async function setConnectionLimit(pool: pg.Pool, p: { role: string; limit
   await pool.query(`ALTER ROLE ${role} CONNECTION LIMIT ${p.limit}`);
 }
 
+/**
+ * Pauses a project's app for a replace's "Before restore" backup: its role may no longer log in (CONNECTION LIMIT 0;
+ * superusers such as pg_dump's login aren't limited) and its sessions on `db` are ended, each waited for up to 5 s.
+ * Throws if one is still there. setConnectionLimit lifts it.
+ */
+export async function pauseRole(pool: pg.Pool, p: { role: string; db: string }): Promise<void> {
+  const role = ident(p.role);
+  ident(p.db);
+  await pool.query(`ALTER ROLE ${role} CONNECTION LIMIT 0`);
+  const sessions = 'from pg_catalog.pg_stat_activity where usename = $1 and datname = $2';
+  await pool.query(`select pg_catalog.count(pg_catalog.pg_terminate_backend(pid, 5000)) ${sessions}`, [p.role, p.db]);
+  const { rows } = await pool.query<{ n: string }>(`select pg_catalog.count(*) as n ${sessions}`, [p.role, p.db]);
+  const left = Number(rows[0]!.n);
+  if (left > 0) throw new Error(`${left} session(s) of ${p.role} on ${p.db} didn't end within 5 s`);
+}
+
 /** Ends the role's sessions that come from outside `subnet`, or from the gateway itself. Returns how many were ended. */
 export async function terminateOutsideSessions(
   pool: pg.Pool,
@@ -194,6 +210,7 @@ export async function dropTempDatabase(pool: pg.Pool, db: string): Promise<void>
 /** Injectable so tests can override a single function. */
 export const pgAdmin = {
   dbOrRoleExists, createRoleAndDatabase, dropRoleAndDatabase, dropOwnedProject, databaseExists, databaseSize,
-  setRolePassword, setConnectionLimit, terminateOutsideSessions,
+  setRolePassword, setConnectionLimit, terminateOutsideSessions, pauseRole,
+  createDatabaseFor, swapDatabase, renameDatabase, allowConnections, dropTempDatabase,
 };
 export type PgAdmin = typeof pgAdmin;

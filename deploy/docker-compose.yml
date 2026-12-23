@@ -13,7 +13,10 @@
 # creates its self-signed TLS certificate on first start and rewrites a fixed pg_hba.conf at every start. Over TCP,
 # basalt_admin may connect only from BASALT_APP_INTERNAL_IP, and project roles only into their own database from
 # basalt_net (BASALT_NET_SUBNET), or over TLS from anywhere once the dashboard lists them in the internet rules
-# (basalt/internet.conf in the pg<major>_hba volume, which basalt-app mounts at /basalt/hba/<major>). Each server
+# (basalt/internet.conf in the pg<major>_hba volume, which basalt-app mounts at /basalt/hba/<major>). The dashboard
+# restores a backup as the project role, so project roles may also connect from the dashboard's address
+# (BASALT_APP_INTERNAL_IP), into their own database or a basalt_restore_<job> temp database (only the role that
+# owns it can open it). Each server
 # is published on 0.0.0.0:BASALT_PG_PORT_<major> (IPv4 only); anything pg_hba.conf doesn't allow is rejected.
 # BASALT_NET_SUBNET and BASALT_NET_GATEWAY are detected by init.sh from basalt_net, never guessed.
 #

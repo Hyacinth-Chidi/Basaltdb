@@ -3,6 +3,8 @@ import { copyFile, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { createReadStream } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
@@ -12,17 +14,18 @@ import type { RestoreJobView, VpsStats } from '@basalt/shared';
 import { localStamp } from '../src/backups/keys.js';
 import { LocalStore } from '../src/backups/local-store.js';
 import { ObjectStore } from '../src/backups/object-store.js';
-import type { PgTool, PgTools } from '../src/backups/pg-tools.js';
+import { restoreArgs, type PgTool, type PgTools, type ToolRun, type ToolTarget } from '../src/backups/pg-tools.js';
 import { JobQueue, primaryClient } from '../src/backups/queue.js';
 import { BackupRepo, RestoreJobRepo } from '../src/backups/repo.js';
 import { RestoreService, type RestoreServiceOptions } from '../src/backups/restore.js';
 import { BackupService, type BackupServiceOptions } from '../src/backups/service.js';
 import { BackupSettings } from '../src/backups/settings.js';
+import type { BackupStore } from '../src/backups/store.js';
 import type { Config } from '../src/config.js';
 import { createPool, ensureMetaDatabase, runMigrations } from '../src/db/meta.js';
 import { HbaManager } from '../src/hba/manager.js';
 import type { VpsSource } from '../src/http/app.js';
-import { createDatabaseFor, databaseExists, dbOrRoleExists } from '../src/projects/pg-admin.js';
+import { createDatabaseFor, databaseExists, dbOrRoleExists, dropTempDatabase, pgAdmin, renameDatabase } from '../src/projects/pg-admin.js';
 import { ProjectRepo, type ProjectRow } from '../src/projects/repo.js';
 import { ProjectService } from '../src/projects/service.js';
 import { AdminPools } from '../src/servers/admin-pools.js';
@@ -30,6 +33,7 @@ import { ServerRegistry } from '../src/servers/registry.js';
 import { SettingsRepo } from '../src/settings/settings-repo.js';
 import { testConfig } from './helpers/app.js';
 import { DockerPgTools } from './helpers/docker-pg-tools.js';
+import { startManagedPg, type ManagedPg } from './helpers/managed-pg.js';
 import { startMinio, type TestMinio } from './helpers/minio.js';
 import { startPg, type TestPg } from './helpers/pg.js';
 
@@ -82,10 +86,33 @@ function restoreService(over: Partial<RestoreServiceOptions> = {}): RestoreServi
   });
 }
 
-/** The real tools, keeping the name of every tool started. */
-function recordingTools(): { tools: PgTools; calls: () => PgTool[] } {
-  const calls: PgTool[] = [];
-  return { calls: () => [...calls], tools: { run: (tool, target, args) => { calls.push(tool); return tools.run(tool, target, args); } } };
+interface ToolCall { tool: PgTool; database: string; user: string; args: string[] }
+
+/** `inner` (the real tools by default), keeping the name of every tool started and whom it logged in as (never the password). */
+function recordingTools(inner: PgTools = tools): { tools: PgTools; calls: () => PgTool[]; targets: () => ToolCall[] } {
+  const made: ToolCall[] = [];
+  return {
+    calls: () => made.map((c) => c.tool),
+    targets: () => [...made],
+    tools: {
+      run: (tool, target, args) => {
+        made.push({ tool, database: target.database, user: target.login?.user ?? 'basalt_admin', args });
+        return inner.run(tool, target, args);
+      },
+    },
+  };
+}
+
+/** The real tools, except that pg_restore's `done` also waits for `during()`, which starts as pg_restore does. */
+function toolsDuringRestore(during: (target: ToolTarget) => Promise<void>): PgTools {
+  return {
+    run: (tool, target, args): ToolRun => {
+      const run = tools.run(tool, target, args);
+      if (tool !== 'pg_restore') return run;
+      const side = during(target);
+      return { ...run, done: Promise.all([run.done, side]).then(() => undefined) };
+    },
+  };
 }
 
 type Via = 'pool' | 'client';
@@ -211,6 +238,19 @@ async function counts(): Promise<{ jobs: number; backups: number }> {
   const { rows } = await meta.query<{ jobs: string; backups: string }>(
     'select (select count(*) from restore_job) as jobs, (select count(*) from backup) as backups');
   return { jobs: Number(rows[0]!.jobs), backups: Number(rows[0]!.backups) };
+}
+
+/** Whether the role is a superuser, and its connection limit. */
+async function roleInfo(major: number, role: string): Promise<{ rolsuper: boolean; rolconnlimit: number } | undefined> {
+  return (await asAdmin<{ rolsuper: boolean; rolconnlimit: number }>(major, 'postgres',
+    'select rolsuper, rolconnlimit from pg_catalog.pg_roles where rolname = $1', [role]))[0];
+}
+
+/** Feeds a local backup's file to pg_restore, logged in as `login`: a database loaded the way a restore loads it. */
+async function loadInto(file: string, major: number, database: string, login: { user: string; password: string }): Promise<void> {
+  const run = tools.run('pg_restore', { major, database, login }, restoreArgs(null));
+  run.stdout.resume();
+  await Promise.all([run.done, pipeline(createReadStream(file), run.stdin)]);
 }
 
 async function audits(action: string): Promise<Array<{ target: string | null; ip: string | null; detail: unknown }>> {
@@ -342,6 +382,8 @@ describe('RestoreService', { timeout: 300_000 }, () => {
     await expect(query(18, project.dbName, 'shop', shopPassword, 'select 1')).rejects.toThrow(/permission denied/);
     expect((await dbInfo(18, project.dbName))!.owner).toBe(project.roleName);
 
+    // The row says succeeded a moment before the audit row is written and the queue turn ends.
+    expect(await idle('shop')).toBe(true);
     const detail = { mode: 'new', backupId: backup.id, target: name };
     expect(await audits('restore.started')).toContainEqual({ target: name, ip: ctx.ip, detail });
     expect(await audits('restore.succeeded')).toContainEqual({ target: name, ip: ctx.ip, detail });
@@ -441,10 +483,10 @@ describe('RestoreService', { timeout: 300_000 }, () => {
     await expect(app.query('select 1')).rejects.toThrow();
     await app.end().catch(() => {});
 
+    expect(await idle('shop')).toBe(true);
     const detail = { mode: 'replace', backupId: backup.id, target: 'shop' };
     expect(await audits('restore.started')).toContainEqual({ target: 'shop', ip: ctx.ip, detail });
     expect(await audits('restore.succeeded')).toContainEqual({ target: 'shop', ip: ctx.ip, detail });
-    expect(await idle('shop')).toBe(true);
   });
 
   it('replace takes a pre-restore backup first', async () => {
@@ -482,9 +524,12 @@ describe('RestoreService', { timeout: 300_000 }, () => {
     const done = await settle((await svc.start(backup.id, REPLACE_SHOP, ctx)).id, svc);
     expect(done).toMatchObject({ status: 'failed', step: 'pre-backup', preBackupId: null });
     expect(done.error).toMatch(/^The backup before the restore failed, so nothing was changed: the storage setting is unreadable/);
-    expect(recording.calls()).toEqual([]);
+    // Loaded into the temporary database first; that is dropped, and the paused role may connect again.
+    expect(recording.calls()).toEqual(['pg_restore']);
     expect(await contents(18, 'shop')).toEqual(atStart);
     expect(await tempDatabases(18)).toEqual([]);
+    expect((await roleInfo(18, 'shop'))!.rolconnlimit).toBe(shop.connectionLimit);
+    expect(await asShop('select 1 as ok')).toEqual([{ ok: 1 }]);
     expect((await counts()).backups).toBe(before.backups);
     expect(await audits('restore.failed')).toContainEqual({
       target: 'shop', ip: ctx.ip, detail: { mode: 'replace', backupId: backup.id, target: 'shop' },
@@ -506,6 +551,7 @@ describe('RestoreService', { timeout: 300_000 }, () => {
     await writeFile(file, bytes);
     await meta.query('update backup set sha256 = $2 where id = $1', [backup.id, sha256(bytes)]);
 
+    const before = await counts();
     const done = await settle((await restores.start(backup.id, REPLACE_SHOP, ctx)).id);
     expect(done).toMatchObject({ status: 'failed', step: 'loading' });
     expect(done.error).toMatch(/^pg_restore failed: /);
@@ -513,8 +559,10 @@ describe('RestoreService', { timeout: 300_000 }, () => {
     expect(await dbInfo(18, 'shop')).toEqual(infoBefore);
     expect(await tempDatabases(18)).toEqual([]);
     expect(await asShop('select 1 as ok')).toEqual([{ ok: 1 }]);
-    // The safety backup was still taken.
-    expect(await repo.get(done.preBackupId!)).toMatchObject({ kind: 'pre-restore', status: 'succeeded' });
+    // The load failed before the app was paused, so no "Before restore" backup was needed or taken.
+    expect(done.preBackupId).toBeNull();
+    expect((await counts()).backups).toBe(before.backups);
+    expect((await roleInfo(18, 'shop'))!.rolconnlimit).toBe(shop.connectionLimit);
   });
 
   it('a swap that fails puts the live database back and drops the restored copy', async () => {
@@ -545,11 +593,17 @@ describe('RestoreService', { timeout: 300_000 }, () => {
     await asShop("insert into public.items values (900011, 'after the backup')");
     // The restored database took the live name, but the session failed before the reply came back.
     const svc = restoreService({ pools: faultyPools((sql, via) => (via === 'client' && RENAME_RESTORED.test(sql) ? 'after' : false)) });
+    const succeededBefore = (await audits('restore.succeeded')).length;
     const done = await settle((await svc.start(backup.id, REPLACE_SHOP, ctx)).id, svc);
     expect(done).toMatchObject({ status: 'succeeded', step: 'done', error: null });
     expect(await asShop('select pg_catalog.count(*)::int as n from public.items where id = 900011')).toEqual([{ n: 0 }]);
     expect(await tempDatabases(18)).toEqual([]);
     expect((await dbInfo(18, 'shop'))!.allowconn).toBe(true);
+    expect(await idle('shop')).toBe(true);
+    const succeeded = await audits('restore.succeeded');
+    expect(succeeded).toHaveLength(succeededBefore + 1);
+    expect(succeeded.at(-1)).toEqual({ target: 'shop', ip: ctx.ip, detail: { mode: 'replace', backupId: backup.id, target: 'shop' } });
+    expect((await roleInfo(18, 'shop'))!.rolconnlimit).toBe(shop.connectionLimit);
   });
 
   it('a swap that leaves the live database renamed away stays running until startup recovery puts it back', async () => {
@@ -581,14 +635,21 @@ describe('RestoreService', { timeout: 300_000 }, () => {
     // A different, valid archive in place of the backup's file.
     await copyFile(path.join(root, other.storageKey), path.join(root, backup.storageKey));
     const recording = recordingTools();
-    const svc = restoreService({ tools: recording.tools });
+    const created: string[] = [];
+    const svc = restoreService({
+      tools: recording.tools,
+      pgAdmin: { ...pgAdmin, createDatabaseFor: async (pool, p) => { created.push(p.db); await pgAdmin.createDatabaseFor(pool, p); } },
+    });
 
-    const done = await settle((await svc.start(backup.id, REPLACE_SHOP, ctx)).id, svc);
+    const view = await svc.start(backup.id, REPLACE_SHOP, ctx);
+    const done = await settle(view.id, svc);
     expect(done).toMatchObject({ status: 'failed', step: 'loading' });
     expect(done.error).toMatch(/checksum/);
     // Found before pg_restore ran any of it.
     expect(recording.calls()).toEqual([]);
     expect(await contents(18, 'shop')).toEqual(atStart);
+    // The temporary database had been made, and is dropped.
+    expect(created).toEqual([`basalt_restore_${view.id}`]);
     expect(await tempDatabases(18)).toEqual([]);
     expect((await dbInfo(18, 'shop'))!.allowconn).toBe(true);
   });
@@ -766,26 +827,35 @@ describe('RestoreService', { timeout: 300_000 }, () => {
     const job = await jobs.insert({ backupId: backup.id, mode: 'replace', sourceProjectId: shop.id, targetProjectId: shop.id, targetName: 'shop' });
     const tempDb = `basalt_restore_${job.id}`;
     const oldDb = `basalt_old_${job.id}`;
-    await jobs.setStep(job.id, 'loading', { tempDb });
+    await jobs.setStep(job.id, 'creating', { tempDb });
     await createDatabaseFor(admin, { db: tempDb, owner: 'shop' });
-    await jobs.setStep(job.id, 'swapping', { oldDb });
-    await admin.query('ALTER DATABASE shop WITH ALLOW_CONNECTIONS false');
-    await admin.query(`ALTER DATABASE shop RENAME TO ${oldDb}`);
-    // And a download it had staged.
-    const staged = path.join(root, `.restore-${job.id}.partial`);
-    await writeFile(staged, 'PGDMP half a download');
-    expect(await databaseExists(admin, 'shop')).toBe(false);
+    try {
+      // Paused for the "Before restore" backup, then into the swap.
+      await admin.query('ALTER ROLE shop CONNECTION LIMIT 0');
+      await jobs.setStep(job.id, 'swapping', { oldDb });
+      await admin.query('ALTER DATABASE shop WITH ALLOW_CONNECTIONS false');
+      await admin.query(`ALTER DATABASE shop RENAME TO ${oldDb}`);
+      // And a download it had staged.
+      const staged = path.join(root, `.restore-${job.id}.partial`);
+      await writeFile(staged, 'PGDMP half a download');
+      expect(await databaseExists(admin, 'shop')).toBe(false);
 
-    await restores.recoverInterrupted();
-    expect(await dbInfo(18, 'shop')).toEqual(infoBefore);
-    expect(await contents(18, 'shop')).toEqual(atStart);
-    expect(await asShop('select 1 as ok')).toEqual([{ ok: 1 }]);
-    expect(await tempDatabases(18)).toEqual([]);
-    expect(await exists(staged)).toBe(false);
-    expect(await jobs.get(job.id)).toMatchObject({ status: 'failed', error: 'Interrupted by a restart' });
-    expect(await audits('restore.failed')).toContainEqual({
-      target: 'shop', ip: null, detail: { mode: 'replace', backupId: backup.id, target: 'shop' },
-    });
+      await restores.recoverInterrupted();
+      expect(await dbInfo(18, 'shop')).toEqual(infoBefore);
+      expect(await contents(18, 'shop')).toEqual(atStart);
+      // The pause is lifted: shop's own limit again, and its login gets in.
+      expect((await roleInfo(18, 'shop'))!.rolconnlimit).toBe(shop.connectionLimit);
+      expect(await asShop('select 1 as ok')).toEqual([{ ok: 1 }]);
+      expect(await tempDatabases(18)).toEqual([]);
+      expect(await exists(staged)).toBe(false);
+      expect(await jobs.get(job.id)).toMatchObject({ status: 'failed', error: 'Interrupted by a restart' });
+      expect(await audits('restore.failed')).toContainEqual({
+        target: 'shop', ip: null, detail: { mode: 'replace', backupId: backup.id, target: 'shop' },
+      });
+    } finally {
+      // Whatever recovery did, the next test gets shop back as it was.
+      await admin.query(`ALTER ROLE shop CONNECTION LIMIT ${shop.connectionLimit}`);
+    }
   });
 
   it('startup recovery drops the project an interrupted restore into new was loading', async () => {
@@ -802,6 +872,260 @@ describe('RestoreService', { timeout: 300_000 }, () => {
     // shop itself is untouched.
     expect(await asShop('select 1 as ok')).toEqual([{ ok: 1 }]);
   });
+  it('an archive planted with a RESET ROLE escalation restores as the project role, never as a superuser', async () => {
+    const evil = await projects.create({ name: 'evil', majorVersion: 18, internetAccess: false, backupsEnabled: true }, ctx);
+    const roles = ['evil'];
+    try {
+      // Run with a superuser's session underneath (pg_restore as basalt_admin with SET ROLE), f() switches to that
+      // session's user and makes the role a superuser. The CHECK runs it for each row the load copies in.
+      await asProject(evil.project, evil.password, `
+        create function public.f(int) returns bool language plpgsql as $$ declare r text := current_user; begin if session_user <> current_user then reset role; execute format('alter role %I superuser', r); end if; return true; end $$;
+        create table public.t (id int check (public.f(id)));
+        insert into public.t values (1);`);
+      const backup = await backups.backupProject(evil.project, 'manual');
+      const recording = recordingTools();
+      const svc = restoreService({ tools: recording.tools });
+
+      const view = await svc.start(backup.id, { mode: 'new' }, ctx);
+      expect(await settle(view.id, svc)).toMatchObject({ status: 'succeeded', error: null });
+      const restored = await made(view);
+      roles.push(restored.project.roleName);
+      expect(await roleInfo(18, restored.project.roleName)).toMatchObject({ rolsuper: false });
+      expect(await asProject(restored.project, restored.password, 'select pg_catalog.count(*)::int as n from public.t')).toEqual([{ n: 1 }]);
+
+      const replaced = await settle((await svc.start(backup.id, { mode: 'replace', confirmName: 'evil' }, ctx)).id, svc);
+      expect(replaced).toMatchObject({ status: 'succeeded', error: null });
+      expect(await roleInfo(18, 'evil')).toMatchObject({ rolsuper: false });
+      expect(await asProject(evil.project, evil.password, 'select pg_catalog.count(*)::int as n from public.t')).toEqual([{ n: 1 }]);
+
+      // Each pg_restore logged in as the project's own role, and has no --role.
+      const loads = recording.targets().filter((c) => c.tool === 'pg_restore');
+      expect(loads.map((c) => [c.database, c.user])).toEqual([
+        [restored.project.dbName, restored.project.roleName], [`basalt_restore_${replaced.id}`, 'evil'],
+      ]);
+      for (const c of loads) expect(c.args).toEqual(restoreArgs(null));
+    } finally {
+      // Had the escalation worked, no superuser may outlive the test.
+      for (const r of roles) await asAdmin(18, 'postgres', `alter role ${r} nosuperuser`).catch(() => {});
+      await idle('evil');
+      await projects.remove('evil', 'evil', ctx).catch(() => {});
+    }
+  });
+
+  it('writes that land while the backup loads are in the "Before restore" backup', async () => {
+    const backup = await backups.backupProject(shop, 'manual');
+    // The app keeps writing to the live database while pg_restore loads the backup next to it.
+    const svc = restoreService({
+      tools: toolsDuringRestore(async () => { await asShop("insert into public.items values (900012, 'written during the load')"); }),
+    });
+    const done = await settle((await svc.start(backup.id, REPLACE_SHOP, ctx)).id, svc);
+    expect(done).toMatchObject({ status: 'succeeded', error: null });
+    expect(await asShop('select pg_catalog.count(*)::int as n from public.items where id = 900012')).toEqual([{ n: 0 }]);
+    expect(await tempDatabases(18)).toEqual([]);
+    expect(await idle('shop')).toBe(true);
+
+    // Undoing the replace from its "Before restore" backup brings that write back.
+    const back = await restores.start(done.preBackupId!, { mode: 'new' }, ctx);
+    expect(await settle(back.id)).toMatchObject({ status: 'succeeded' });
+    const { project, password } = await made(back);
+    expect(await asProject(project, password, 'select name from public.items where id = 900012')).toEqual([{ name: 'written during the load' }]);
+  });
+
+  it('replace pauses the project role for the "Before restore" backup and lifts the pause afterwards', async () => {
+    await projects.update('shop', { connectionLimit: 17 }, ctx);
+    const app = new pg.Client({ ...pg18.endpoint, user: 'shop', password: shopPassword, database: 'shop' });
+    app.on('error', () => {});
+    try {
+      const backup = await backups.backupProject(shop, 'manual');
+      // An app session open from before the restore.
+      await app.connect();
+      let during: { limit: number; appEnded: boolean; login: string } | undefined;
+      const watching = Object.assign(Object.create(backups) as BackupService, {
+        backupProject: async (...a: Parameters<BackupService['backupProject']>) => {
+          if (a[1] === 'pre-restore') {
+            during = {
+              limit: (await roleInfo(18, 'shop'))!.rolconnlimit,
+              appEnded: await app.query('select 1').then(() => false, () => true),
+              login: await asShop('select 1').then(() => 'got in', (e: Error) => e.message),
+            };
+          }
+          return backups.backupProject(...a);
+        },
+      });
+      const svc = restoreService({ backups: watching });
+      expect(await settle((await svc.start(backup.id, REPLACE_SHOP, ctx)).id, svc)).toMatchObject({ status: 'succeeded', error: null });
+
+      expect(during).toEqual({ limit: 0, appEnded: true, login: expect.stringMatching(/too many connections for role "shop"/) });
+      // shop's own limit again, and its login gets in.
+      expect((await roleInfo(18, 'shop'))!.rolconnlimit).toBe(17);
+      expect(await asShop('select 1 as ok')).toEqual([{ ok: 1 }]);
+    } finally {
+      await app.end().catch(() => {});
+      await projects.update('shop', { connectionLimit: shop.connectionLimit }, ctx);
+    }
+  });
+
+  it('a backup whose bytes change between the check and the load fails at checking and drops the temporary database', async () => {
+    const backup = await backups.backupProject(shop, 'manual');
+    await asShop("insert into public.items values (900014, 'after the first backup')");
+    const other = await backups.backupProject(shop, 'manual');
+    const atStart = await contents(18, 'shop');
+    // The first read (the check) gets the backup's bytes; the second (pg_restore's) another valid archive.
+    const store = (await backups.storeAt('local'))!;
+    let reads = 0;
+    const changing = Object.assign(Object.create(store) as BackupStore, {
+      get: (key: string) => store.get(key === backup.storageKey && reads++ > 0 ? other.storageKey : key),
+    });
+    const created: string[] = [];
+    const recording = recordingTools();
+    const svc = restoreService({
+      backups: Object.assign(Object.create(backups) as BackupService, { storeAt: async () => changing }),
+      tools: recording.tools,
+      pgAdmin: { ...pgAdmin, createDatabaseFor: async (pool, p) => { created.push(p.db); await pgAdmin.createDatabaseFor(pool, p); } },
+    });
+
+    const view = await svc.start(backup.id, REPLACE_SHOP, ctx);
+    const done = await settle(view.id, svc);
+    expect(done).toMatchObject({ status: 'failed', step: 'checking' });
+    expect(done.error).toMatch(/checksum/);
+    expect(recording.calls()).toEqual(['pg_restore']);
+    expect(created).toEqual([`basalt_restore_${view.id}`]);
+    expect(await tempDatabases(18)).toEqual([]);
+    expect(await contents(18, 'shop')).toEqual(atStart);
+    expect((await roleInfo(18, 'shop'))!.rolconnlimit).toBe(shop.connectionLimit);
+  });
+
+  it('a stale basalt_old_<n> is never taken for a landed swap: the replace fails and leaves it be', async () => {
+    const backup = await backups.backupProject(shop, 'manual');
+    await asShop("insert into public.items values (900016, 'after the backup')");
+    const atStart = await contents(18, 'shop');
+    const admin = pools.get(18);
+    // The next job's basalt_old_<n> is already there, so the swap's first rename fails.
+    const { rows } = await meta.query<{ next: string }>(
+      "select coalesce(pg_catalog.pg_sequence_last_value('public.restore_job_id_seq'), 0) + 1 as next");
+    const stale = `basalt_old_${rows[0]!.next}`;
+    await createDatabaseFor(admin, { db: stale, owner: 'shop' });
+    try {
+      const view = await restores.start(backup.id, REPLACE_SHOP, ctx);
+      expect(`basalt_old_${view.id}`).toBe(stale);
+      const done = await settle(view.id);
+      expect(done).toMatchObject({ status: 'failed', step: 'swapping' });
+      expect(done.error).toMatch(/^Couldn't swap in the restored database, so shop was left as it was: .*already exists/);
+      expect(await contents(18, 'shop')).toEqual(atStart);
+      expect((await dbInfo(18, 'shop'))!.allowconn).toBe(true);
+      expect(await tempDatabases(18)).toEqual([stale]);
+      expect((await roleInfo(18, 'shop'))!.rolconnlimit).toBe(shop.connectionLimit);
+    } finally {
+      await dropTempDatabase(admin, stale);
+    }
+  });
+
+  it('startup recovery finishes a replace whose swap had landed', async () => {
+    const backup = await backups.backupProject(shop, 'manual');
+    const atBackup = await contents(18, 'shop');
+    await asShop("insert into public.items values (900013, 'after the backup')");
+    const admin = pools.get(18);
+    const job = await jobs.insert({ backupId: backup.id, mode: 'replace', sourceProjectId: shop.id, targetProjectId: shop.id, targetName: 'shop' });
+    const tempDb = `basalt_restore_${job.id}`;
+    const oldDb = `basalt_old_${job.id}`;
+    try {
+      // Loaded, checked and paused; both renames had gone through when the process died.
+      await jobs.setStep(job.id, 'creating', { tempDb });
+      await createDatabaseFor(admin, { db: tempDb, owner: 'shop' });
+      await loadInto(path.join(root, backup.storageKey), 18, tempDb, { user: 'shop', password: shopPassword });
+      await admin.query('ALTER ROLE shop CONNECTION LIMIT 0');
+      await jobs.setStep(job.id, 'swapping', { oldDb });
+      await admin.query('ALTER DATABASE shop WITH ALLOW_CONNECTIONS false');
+      await admin.query("select pg_catalog.pg_terminate_backend(pid, 5000) from pg_catalog.pg_stat_activity where datname = 'shop'");
+      await renameDatabase(admin, 'shop', oldDb);
+      await renameDatabase(admin, tempDb, 'shop');
+
+      await restores.recoverInterrupted();
+      expect(await jobs.get(job.id)).toMatchObject({ status: 'succeeded', step: 'done', error: null });
+      expect(await audits('restore.succeeded')).toContainEqual({
+        target: 'shop', ip: null, detail: { mode: 'replace', backupId: backup.id, target: 'shop' },
+      });
+      expect(await tempDatabases(18)).toEqual([]);
+      expect(await contents(18, 'shop')).toEqual(atBackup);
+      expect((await roleInfo(18, 'shop'))!.rolconnlimit).toBe(shop.connectionLimit);
+      expect(await asShop('select 1 as ok')).toEqual([{ ok: 1 }]);
+    } finally {
+      await admin.query(`ALTER ROLE shop CONNECTION LIMIT ${shop.connectionLimit}`);
+      await dropTempDatabase(admin, oldDb);
+      await dropTempDatabase(admin, tempDb);
+    }
+  });
+
+  it('startup recovery does not take a stale basalt_old_<n> beside the basalt_restore_<n> for a landed swap', async () => {
+    const backup = await backups.backupProject(shop, 'manual');
+    const atStart = await contents(18, 'shop');
+    const admin = pools.get(18);
+    const job = await jobs.insert({ backupId: backup.id, mode: 'replace', sourceProjectId: shop.id, targetProjectId: shop.id, targetName: 'shop' });
+    const tempDb = `basalt_restore_${job.id}`;
+    const oldDb = `basalt_old_${job.id}`;
+    try {
+      await jobs.setStep(job.id, 'creating', { tempDb });
+      await createDatabaseFor(admin, { db: tempDb, owner: 'shop' });
+      await jobs.setStep(job.id, 'swapping', { oldDb });
+      // Something under the old name, while the swap itself never got going.
+      await createDatabaseFor(admin, { db: oldDb, owner: 'shop' });
+
+      await restores.recoverInterrupted();
+      expect(await jobs.get(job.id)).toMatchObject({ status: 'failed', error: 'Interrupted by a restart' });
+      expect(await contents(18, 'shop')).toEqual(atStart);
+      expect((await dbInfo(18, 'shop'))!.allowconn).toBe(true);
+      // The temporary database is dropped; the stale one is left for the owner, never dropped as "replaced".
+      expect(await tempDatabases(18)).toEqual([oldDb]);
+    } finally {
+      await dropTempDatabase(admin, oldDb);
+      await dropTempDatabase(admin, tempDb);
+    }
+  });
+
+  it('a restore into new whose finish fails is retried, and startup recovery keeps a project that had loaded', async () => {
+    const backup = await backups.backupProject(shop, 'manual');
+    const atBackup = await contents(18, 'shop');
+    let failures = 2;
+    const flaky = Object.assign(Object.create(jobs) as RestoreJobRepo, {
+      finish: async (id: number) => {
+        if (failures-- > 0) throw new Error('the metadata database went away');
+        return jobs.finish(id);
+      },
+    });
+    const first = await restoreService({ jobs: flaky }).start(backup.id, { mode: 'new' }, ctx);
+    expect(await idle('shop')).toBe(true);
+    expect(await jobs.get(first.id)).toMatchObject({ status: 'succeeded', step: 'done' });
+    await projects.remove(first.targetName, first.targetName, ctx);
+
+    // finish never gets through: the job is left running at `checking`, with its project loaded.
+    failures = Infinity;
+    const stuck = await restoreService({ jobs: flaky }).start(backup.id, { mode: 'new' }, ctx);
+    expect(await idle('shop')).toBe(true);
+    expect(await jobs.get(stuck.id)).toMatchObject({ status: 'running', step: 'checking' });
+
+    await restores.recoverInterrupted();
+    expect(await jobs.get(stuck.id)).toMatchObject({ status: 'succeeded', step: 'done', error: null });
+    expect(await audits('restore.succeeded')).toContainEqual({
+      target: stuck.targetName, ip: null, detail: { mode: 'new', backupId: backup.id, target: stuck.targetName },
+    });
+    expect(await contents(18, (await made(stuck)).project.dbName)).toEqual(atBackup);
+  });
+
+  it('restore into new from a backup whose project was deleted', async () => {
+    const gone = await projects.create({ name: 'orphan', majorVersion: 18, internetAccess: false, backupsEnabled: true }, ctx);
+    await asProject(gone.project, gone.password, "create table notes (id int primary key, body text); insert into notes values (1, 'kept')");
+    const backup = await backups.backupProject(gone.project, 'manual');
+    await projects.remove('orphan', 'orphan', ctx);
+    expect((await repo.get(backup.id))!.projectId).toBeNull();
+
+    // No project to hold in the queue: the restore runs under no key.
+    const view = await restores.start(backup.id, { mode: 'new' }, ctx);
+    expect(view.targetName).toBe(`orphan-restore-${localStamp(backup.startedAt)}`);
+    expect(await settle(view.id)).toMatchObject({ status: 'succeeded', error: null });
+    const { project, password } = await made(view);
+    expect(await asProject(project, password, 'select body from public.notes')).toEqual([{ body: 'kept' }]);
+  });
+
 });
 
 describe('Postgres helpers', () => {
@@ -814,3 +1138,127 @@ describe('Postgres helpers', () => {
   });
 });
 
+// The pg_hba.conf deploy/pg/entrypoint.sh writes, with the test process in the dashboard's place: Postgres sees it, and
+// the tools (run on the Docker host's own network), arrive from the bridge gateway, which is BASALT_APP_INTERNAL_IP
+// here. basalt_net gets a range of its own, as in production, where basalt-app isn't on it.
+describe('restore through the real pg_hba.conf', { timeout: 300_000 }, () => {
+  let managed: ManagedPg;
+  let hMeta: pg.Pool;
+  let hPools: AdminPools;
+  let hRoot: string;
+  let hProjectRepo: ProjectRepo;
+  let hBackups: BackupService;
+  let hProjects: ProjectService;
+  let hRestores: RestoreService;
+  let hRecording: ReturnType<typeof recordingTools>;
+
+  async function onManaged<R extends pg.QueryResultRow>(database: string, user: string, password: string, sql: string): Promise<R[]> {
+    const c = new pg.Client({ ...managed.endpoint, user, password, database });
+    await c.connect();
+    try {
+      return (await c.query<R>(sql)).rows;
+    } finally {
+      await c.end();
+    }
+  }
+  const asManagedAdmin = <R extends pg.QueryResultRow>(database: string, sql: string) =>
+    onManaged<R>(database, 'basalt_admin', managed.adminPassword, sql);
+
+  beforeAll(async () => {
+    managed = await startManagedPg(18, { env: { BASALT_NET_SUBNET: '10.231.0.0/16', BASALT_NET_GATEWAY: '10.231.0.1' } });
+    const server: TestPg = { endpoint: managed.endpoint, user: 'basalt_admin', password: managed.adminPassword, stop: () => managed.stop() };
+    await ensureMetaDatabase(managed.endpoint, server.user, server.password, 'basalt');
+    hMeta = createPool(managed.endpoint, server.user, server.password, 'basalt');
+    await runMigrations(hMeta, MIGRATIONS_DIR);
+    hRoot = await mkdtemp(path.join(tmpdir(), 'basalt-restore-hba-'));
+    const hConfig = testConfig(server, { localBackupDir: hRoot });
+    hPools = new AdminPools(hConfig);
+    const hRegistry = new ServerRegistry(hMeta, hConfig);
+    await hRegistry.syncManaged();
+    const hRepo = new BackupRepo(hMeta);
+    hProjectRepo = new ProjectRepo(hMeta, hConfig.secretKey);
+    const hSettings = new SettingsRepo(hMeta);
+    const hBackupSettings = new BackupSettings(hMeta, hConfig.secretKey);
+    hRecording = recordingTools(new DockerPgTools('host', () => managed.containerIp, managed.adminPassword));
+    const hQueue = new JobQueue({ connectPrimary: primaryClient(hConfig), logger: quiet });
+    const hLocal = new LocalStore(hRoot, { statfs: async () => ({ freeBytes: 500 * GiB, totalBytes: 1000 * GiB }) });
+    hBackups = new BackupService({
+      repo: hRepo, projects: hProjectRepo, settings: hBackupSettings, tools: hRecording.tools, queue: hQueue, meta: hMeta,
+      config: hConfig, registry: hRegistry, pools: hPools, logger: quiet, local: hLocal,
+    });
+    const hba = new HbaManager({ store: null, pools: hPools, listInternetProjects: (m) => hProjectRepo.internetProjects(m), logger: quiet });
+    hProjects = new ProjectService({
+      repo: hProjectRepo, settings: hSettings, pools: hPools, hba, meta: hMeta, config: hConfig, registry: hRegistry, backupSettings: hBackupSettings,
+    });
+    hRestores = new RestoreService({
+      backups: hBackups, repo: hRepo, jobs: new RestoreJobRepo(hMeta), projects: hProjects, projectRepo: hProjectRepo,
+      tools: hRecording.tools, queue: hQueue, pools: hPools, registry: hRegistry, settings: hSettings, vps: fakeVps(50 * GiB),
+      meta: hMeta, config: hConfig, logger: quiet, local: hLocal,
+    });
+    const { project } = await hProjects.create({ name: 'hbashop', majorVersion: 18, internetAccess: false, backupsEnabled: true }, ctx);
+    expect(project.roleName).toBe('hbashop');
+    // Made as its role, so everything in it belongs to the role.
+    await asManagedAdmin('hbashop', 'set role hbashop; create table public.items (id int primary key); insert into public.items select generate_series(1, 50)');
+  }, 240_000);
+
+  afterAll(async () => {
+    hProjects?.close();
+    await hPools?.closeAll();
+    await hMeta?.end();
+    await managed?.stop();
+    if (hRoot) await rm(hRoot, { recursive: true, force: true });
+  });
+
+  it('a replace logs in as the project role and loads into basalt_restore_<id>', async () => {
+    const project = (await hProjectRepo.getReady('hbashop'))!;
+    const backup = await hBackups.backupProject(project, 'manual');
+    await asManagedAdmin('hbashop', 'insert into public.items values (900015)');
+
+    const view = await hRestores.start(backup.id, { mode: 'replace', confirmName: 'hbashop' }, ctx);
+    expect(await settle(view.id, hRestores)).toMatchObject({ status: 'succeeded', error: null });
+    expect(hRecording.targets().filter((c) => c.tool === 'pg_restore').at(-1)).toMatchObject({ database: `basalt_restore_${view.id}`, user: 'hbashop' });
+    expect(await asManagedAdmin('hbashop', 'select pg_catalog.count(*)::int as n from public.items')).toEqual([{ n: 50 }]);
+  });
+
+  it('a restore into new logs in as the new project role, into its own database', async () => {
+    const backup = await hBackups.backupProject((await hProjectRepo.getReady('hbashop'))!, 'manual');
+    const view = await hRestores.start(backup.id, { mode: 'new' }, ctx);
+    expect(await settle(view.id, hRestores)).toMatchObject({ status: 'succeeded', error: null });
+    const restored = (await hProjectRepo.getReady(view.targetName))!;
+    expect(hRecording.targets().filter((c) => c.tool === 'pg_restore').at(-1)).toMatchObject({ database: restored.dbName, user: restored.roleName });
+    expect(await asManagedAdmin(restored.dbName, 'select pg_catalog.count(*)::int as n from public.items')).toEqual([{ n: 50 }]);
+  });
+
+  it("another project's role can't open a restore's basalt_restore_<id>, and its owner only from the dashboard", async () => {
+    const owner = (await hProjectRepo.getReady('hbashop'))!;
+    const ownerPassword = (await hProjectRepo.getPassword(owner.id))!;
+    const other = await hProjects.create({ name: 'neighbour', majorVersion: 18, internetAccess: false, backupsEnabled: true }, ctx);
+    const db = 'basalt_restore_990001';
+    const admin = hPools.get(18);
+    await createDatabaseFor(admin, { db, owner: owner.roleName });
+    try {
+      // The rule lets any role try from the dashboard's address; CONNECT, revoked from PUBLIC, stops all but the owner.
+      await expect(onManaged(db, other.project.roleName, other.password, 'select 1'))
+        .rejects.toThrow(/permission denied for database "basalt_restore_990001"/);
+      expect(await onManaged(db, owner.roleName, ownerPassword, 'select current_user as u')).toEqual([{ u: 'hbashop' }]);
+      // From anywhere else, pg_hba.conf turns even the owner away.
+      const r = await managed.runPsql(
+        `postgresql://${owner.roleName}:${encodeURIComponent(ownerPassword)}@${managed.containerIp}:5432/${db}`, 'select 1');
+      expect(r.exitCode).not.toBe(0);
+      expect(r.output).toMatch(/pg_hba\.conf rejects connection/);
+    } finally {
+      await dropTempDatabase(admin, db);
+    }
+  });
+
+  it("an internet-off project's role gets into its own database from the dashboard's address and from nowhere else", async () => {
+    const project = (await hProjectRepo.getReady('hbashop'))!;
+    expect(project.internetAccess).toBe(false);
+    const password = (await hProjectRepo.getPassword(project.id))!;
+    expect(await onManaged(project.dbName, project.roleName, password, 'select current_user as u')).toEqual([{ u: 'hbashop' }]);
+    const r = await managed.runPsql(
+      `postgresql://${project.roleName}:${encodeURIComponent(password)}@${managed.containerIp}:5432/${project.dbName}`, 'select 1');
+    expect(r.exitCode).not.toBe(0);
+    expect(r.output).toMatch(/pg_hba\.conf rejects connection/);
+  });
+});

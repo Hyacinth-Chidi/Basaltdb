@@ -125,8 +125,14 @@ cat > "$hba_tmp" <<HBA
 local   all       all                                     scram-sha-256
 host    all       basalt_admin  ${BASALT_APP_INTERNAL_IP}/32  scram-sha-256
 host    all       basalt_admin  all                       reject
+# The dashboard restores a backup as the project role: a replace into basalt_restore_<job> (owned by that role,
+# CONNECT revoked from PUBLIC), a restore into new into the role's own database (the sameuser line for
+# BASALT_APP_INTERNAL_IP further down: after the gateway reject, so the gateway never gets in as a project role
+# without TLS, even if it were given as the dashboard's address).
+host    /^basalt_restore_[0-9]+\$  all  ${BASALT_APP_INTERNAL_IP}/32  scram-sha-256
 include_if_exists /etc/basalt/hba/basalt/internet.conf
 host    all       all           ${BASALT_NET_GATEWAY}/32  reject
+host    sameuser  all           ${BASALT_APP_INTERNAL_IP}/32  scram-sha-256
 host    sameuser  all           ${BASALT_NET_SUBNET}      scram-sha-256
 host    all       all           all                       reject
 HBA
