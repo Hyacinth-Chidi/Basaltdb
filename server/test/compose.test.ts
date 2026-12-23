@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { COMPOSE_PG_VERSIONS } from '../../web/src/lib/servers.js';
-import { PG_IMAGES } from './helpers/images.js';
+import { MINIO_IMAGE, PG_IMAGES } from './helpers/images.js';
 import { MANAGED_PG_COMMAND } from './helpers/managed-pg.js';
 
 type Networks = string[] | Record<string, { ipv4_address?: string } | null>;
@@ -133,8 +133,29 @@ describe('deploy/docker-compose.yml drift guard', () => {
     }
     expect(app.volumes).toEqual([
       'pg${BASALT_PG_PRIMARY_VERSION}_data:/pgdata-probe:ro',
+      'backups:/var/lib/basalt/backups',
       ...pgServices.map(({ major }) => `pg${major}_hba:/basalt/hba/${major}`),
     ]);
+  });
+
+  it('keeps local backups in the backups volume and runs the schedule in the VPS time zone', () => {
+    expect(app.volumes).toContain('backups:/var/lib/basalt/backups');
+    expect(compose.volumes).toHaveProperty('backups');
+    expect(app.environment?.TZ).toBe('${TZ:-UTC}');
+  });
+});
+
+describe('deploy/docker-compose.e2e.yml', () => {
+  const e2e = parse(
+    readFileSync(fileURLToPath(new URL('../../deploy/docker-compose.e2e.yml', import.meta.url)), 'utf8'),
+  ) as { services: Record<string, Service> };
+
+  it('adds only a MinIO pinned to the tag the integration tests use, reachable from the dashboard and from this host only', () => {
+    expect(Object.keys(e2e.services)).toEqual(['minio']);
+    const minio = e2e.services.minio;
+    expect(minio.image).toBe(MINIO_IMAGE);
+    expect(networkNames(minio)).toEqual(['edge']);
+    expect(minio.ports).toEqual(['127.0.0.1:9000:9000']);
   });
 });
 
@@ -143,5 +164,14 @@ describe('Dockerfile drift guard', () => {
     const newest = Math.max(...COMPOSE_PG_VERSIONS);
     const runtimeStage = dockerfile.slice(dockerfile.lastIndexOf('\nFROM '));
     expect(runtimeStage).toMatch(new RegExp(`apt-get install [^&]*\\bpostgresql-client-${newest}\\b`));
+  });
+
+  it('creates the backups folder owned by the app user before switching to it, so a new volume starts writable', () => {
+    const runtimeStage = dockerfile.slice(dockerfile.lastIndexOf('\nFROM '));
+    const userAt = runtimeStage.indexOf('\nUSER node');
+    expect(userAt).toBeGreaterThan(0);
+    const beforeUser = runtimeStage.slice(0, userAt);
+    expect(beforeUser).toMatch(/mkdir -p \/var\/lib\/basalt\/backups/);
+    expect(beforeUser).toMatch(/chown node:node \/var\/lib\/basalt\/backups/);
   });
 });

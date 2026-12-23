@@ -1,0 +1,17 @@
+# Test-only override for the full-stack e2e run (e2e/m3.spec.ts): a local S3-compatible store for the
+# "Other S3" storage path. Never use it on a VPS. Run with:
+#   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.e2e.yml up -d --build
+# The tag must equal MINIO_IMAGE in server/test/helpers/images.ts (server/test/compose.test.ts checks).
+services:
+  minio:
+    image: bitnamilegacy/minio:2025.7.23-debian-12-r5
+    # The Bitnami entrypoint runs the given command; it runs as a non-root user, so the data folder is under /tmp.
+    command: ["minio", "server", "--console-address", ":9001", "/tmp/data"]
+    environment:
+      # Dev credentials, for this throwaway store only.
+      MINIO_ROOT_USER: basalt-e2e
+      MINIO_ROOT_PASSWORD: basalt-e2e-secret-0123456789
+    ports:
+      - "127.0.0.1:9000:9000"
+    networks:
+      edge: {}

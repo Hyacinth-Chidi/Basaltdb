@@ -137,9 +137,13 @@ services:
       BASALT_HBA_DIR: /basalt/hba
       BASALT_NET_SUBNET: ${BASALT_NET_SUBNET:?run init.sh first}
       BASALT_NET_GATEWAY: ${BASALT_NET_GATEWAY:?run init.sh first}
+      # Nightly backups run at 03:00 in this zone (and the dashboard shows times in it).
+      TZ: ${TZ:-UTC}
     volumes:
       # Read-only view of the primary's volume so the disk card shows the Postgres volume's filesystem.
       - pg${BASALT_PG_PRIMARY_VERSION}_data:/pgdata-probe:ro
+      # Backups kept on this VPS (the default until cloud storage is set up in Settings → Backups).
+      - backups:/var/lib/basalt/backups
       # Each server's pg_hba directory; the dashboard writes only basalt/internet.conf in it.
       - pg17_hba:/basalt/hba/17
       - pg18_hba:/basalt/hba/18
@@ -186,3 +190,4 @@ volumes:
   pg19_hba:
   caddy_data:
   caddy_config:
+  backups:

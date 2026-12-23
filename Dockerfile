@@ -26,7 +26,11 @@ COPY --from=build /app/shared ./shared
 COPY --from=build /app/web/dist ./web/dist
 ENV BASALT_STATIC_DIR=/app/web/dist
 RUN printf '#!/bin/sh\nexec node /app/server/dist/cli/index.js "$@"\n' > /usr/local/bin/basalt \
- && chmod +x /usr/local/bin/basalt
+ && chmod +x /usr/local/bin/basalt \
+ && mkdir -p /var/lib/basalt/backups \
+ && chown node:node /var/lib/basalt/backups \
+ && chmod 700 /var/lib/basalt/backups
+# A new `backups` volume copies this folder's owner and mode, so it starts writable by the app and by no one else.
 USER node
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

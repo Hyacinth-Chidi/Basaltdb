@@ -1,6 +1,6 @@
 # Installing Basalt
 
-Basalt is a self-hosted Postgres dashboard. This guide covers milestones M1 and M2: the dashboard, one Postgres container per enabled major version, Caddy for HTTPS, and projects (a database and user per app) with their access rules and an audit log.
+Basalt is a self-hosted Postgres dashboard. This guide covers milestones M1 to M3: the dashboard, one Postgres container per enabled major version, Caddy for HTTPS, projects (a database and user per app) with their access rules and an audit log, and backups with restore and disaster recovery.
 
 ## What you need
 
@@ -19,7 +19,21 @@ Basalt is a self-hosted Postgres dashboard. This guide covers milestones M1 and 
 5. Open `https://<your domain>`. Enter the setup token, then create the admin account (a password of at least 12 characters) and enrol 2FA by scanning the QR code with an authenticator app.
 6. Save the **recovery kit** (next section), tick "I saved it", and finish setup.
 
-Later milestones add backup storage and connecting existing Postgres servers.
+A later milestone adds connecting existing Postgres servers.
+
+## First install on your VPS (checklist)
+
+Work through this once, in order. Live apps move onto Basalt only at the end, after a backup has left the VPS.
+
+1. Clone the repo on the VPS: `git clone <your repo URL> /opt/basalt`, then `cd /opt/basalt/deploy`.
+2. Point the dashboard's domain at the VPS with a DNS **A record only** (no AAAA).
+3. Make sure nothing else uses ports 80 and 443. If a reverse proxy (nginx, Traefik, another Caddy) already holds them, stop it or move it first: Basalt's Caddy needs both ports to get its certificate.
+4. In `deploy/.env`, set `BASALT_PG_VERSIONS`, `BASALT_PG_PRIMARY_VERSION` and `COMPOSE_PROFILES` (see "Choose Postgres versions"), and `TZ`. Each enabled version uses roughly 100–150 MB of RAM at rest, so match the list to your VPS's memory.
+5. Run `bash init.sh`, then `docker compose up -d --build`.
+6. Open `https://<your domain>` and finish first-run setup. Save the recovery kit and the recovery codes.
+7. In **Settings → Backups**, set up **Cloudflare R2** (see "Backups" below): **Test connection**, then **Save**.
+8. Create a throwaway project, put a row in it, click **Back up now**, then **Restore as new** from that backup and check the row is there. Delete both projects afterwards.
+9. Only now move live apps onto Basalt, once you've seen a backup reach cloud storage.
 
 ## Save the recovery kit
 
@@ -62,8 +76,9 @@ Each version has its own volume (`pg<major>_data`). Removing a version from `COM
 | Key | What it is for |
 | --- | --- |
 | `BASALT_PG_PORT_17`, `_18`, `_19` | The host port each Postgres server is published on (default 5417, 5418, 5419), IPv4 only. This is how apps hosted elsewhere reach a project. |
-| `BASALT_INTERNAL_SUBNET`, `BASALT_APP_INTERNAL_IP` | The private network between the dashboard and the Postgres containers, and the dashboard's fixed address in it. Only `basalt_admin` may log in from that address. Change them only if Compose says "Pool overlaps" (see below). |
+| `BASALT_INTERNAL_SUBNET`, `BASALT_APP_INTERNAL_IP` | The private network between the dashboard and the Postgres containers, and the dashboard's fixed address in it. `basalt_admin` may log in only from that address; a project's own user may log in from it only into its own database (or a temporary `basalt_restore_<id>` copy during a restore). Change them only if Compose says "Pool overlaps" (see below). |
 | `BASALT_NET_SUBNET`, `BASALT_NET_GATEWAY` | The subnet and gateway of `basalt_net`. `init.sh` reads them from Docker; don't edit them by hand. |
+| `TZ` | Your VPS time zone, for example `Europe/Berlin` (M3). Nightly backups run at this zone's 03:00. |
 
 ## Ports and the firewall
 
@@ -108,6 +123,90 @@ The Node, Drizzle and Prisma snippets in the dashboard already include it.
 
 Turning internet access off takes effect at once: Postgres drops that project's open connections from the internet and refuses new ones.
 
+## Backups
+
+Every project is backed up every night (03:00 in your `TZ`), and you can click **Back up now** at any time. Basalt also backs a project up on its own before it deletes it and before it replaces it from a backup. Each project keeps its backups for its retention period (Settings → Backups sets the default), and Basalt always keeps the newest 3 good ones.
+
+**Out of the box, backups stay on the VPS**, in the `backups` Docker volume. That protects you against mistakes (a bad migration, a wrong `DELETE`), **not against losing the VPS**. Backups to the VPS stop while free disk would drop below 15%, because your live databases share that disk.
+
+**Set up Cloudflare R2 in Settings → Backups:**
+
+1. In Cloudflare, create a bucket.
+2. Go to R2 → **Manage API tokens** and create a token with **Object Read & Write**, applied to that bucket only.
+3. Copy the **Account ID**, **Access Key ID** and **Secret Access Key** into the page.
+4. Click **Test connection**, then **Save**.
+
+- The keys are typed only on that page, never into `.env`. Basalt keeps them encrypted in its own database and never shows the secret again.
+- **Also save them in your password manager, next to the recovery kit.** If the VPS is lost, `restore-from-storage` asks for them, because the copy in Basalt's database is gone with the VPS.
+- Other S3-compatible services go under **Other S3**:
+  - Backblaze B2: `https://s3.<region>.backblazeb2.com`, with the region as B2 shows it.
+  - AWS S3.
+  - Wasabi.
+  - R2 buckets in the EU jurisdiction: `https://<account>.eu.r2.cloudflarestorage.com`.
+- Don't add bucket lifecycle rules that delete objects sooner than your retention. Basalt deletes expired backups itself.
+- The storage key can read every dump, so keep it scoped to this one bucket.
+- Switching storage changes only where **new** backups go. Backups already on the VPS stay listed and restorable until they expire.
+
+**Restoring.** On a project's Backups page, each backup offers two restores:
+
+- **Restore as new** creates a separate project from it. Your apps aren't touched.
+- **Replace the current database** works in four steps, and if any of them fails, the live database is left as it was:
+  1. Basalt loads the backup into a fresh copy and checks it while your app keeps running.
+  2. It **pauses your app's connections** while it takes a "Before restore" backup of the database as it is at that moment. That backup is the undo copy, and it misses no write. The pause lasts as long as that backup takes: seconds for small databases, minutes for large ones.
+  3. It swaps the fresh copy in.
+  4. Apps reconnect.
+
+Restores log in as the project's own user, so nothing inside a backup can act with more rights than the app had.
+
+## Time zone and schedule
+
+`TZ` in `deploy/.env` sets the zone for the nightly run (for example `TZ=Europe/Berlin`) and is applied with `docker compose up -d`. You can change the time, switch nightly backups off for the whole server, or turn them off for one project (its Backups page). "Off" stops only the nightly run: **Back up now** and the automatic backups before a delete or a replace still happen. If Basalt was down at the scheduled time, it catches up when it starts.
+
+## If the VPS is lost
+
+Disaster recovery needs **cloud storage**: backups that were only on the VPS are lost with it. You need the recovery kit (`BASALT_SECRET_KEY`) and your R2 or S3 keys.
+
+On a new VPS:
+
+1. Install Basalt as in "Install". Before you run `init.sh`, create `deploy/.env` from `.env.example` and put the recovery-kit value in `BASALT_SECRET_KEY` (`init.sh` keeps a key that is already set). Set the same `BASALT_PG_VERSIONS`, `BASALT_PG_PRIMARY_VERSION`, `COMPOSE_PROFILES` and `TZ` as before.
+2. Run `bash init.sh`, then `docker compose up -d --build`.
+3. **Don't open the setup page.** Recovery brings back your old admin account.
+4. Type the storage secret without it showing on screen or landing in your shell history:
+
+   ```
+   read -rs S3_SECRET
+   ```
+
+5. Run the recovery. For Cloudflare R2:
+
+   ```
+   printf '%s\n' "$S3_SECRET" | docker compose exec -T basalt-app basalt restore-from-storage \
+     --account-id <account id> --bucket <bucket> --access-key-id <access key id>
+   ```
+
+   For other S3 services, use `--endpoint <https://…>` and `--region <region>` instead of `--account-id`. Add `--prefix <folder/>` if you set a folder.
+6. `docker compose restart basalt-app`.
+7. Sign in with your old password and authenticator.
+8. Point your apps (or their DNS) at the new VPS. Projects keep their names, users and passwords, so only the host changes.
+
+What to expect:
+
+- The command refuses to run on an install that already has an account or projects, and it never overwrites a project database or user it finds already on a server.
+- If a project's Postgres version isn't turned on, it stops before changing anything and tells you which version to add.
+- If it stops partway (for example your SSH session drops), run the same command again. It continues where it stopped and keeps the projects it already finished.
+
+**Lost the recovery kit too?** Add `--without-key`:
+
+- The recovery list's signature can't be checked then, so use it only with a bucket you control.
+- Projects get **new passwords**: copy each new URL from the dashboard into its app.
+- There is no admin account afterwards: open the setup page with the setup token from `deploy/.env` and set one up.
+
+**By hand, without Basalt.** Each backup is a standard `pg_dump` custom-format file. Download one from the dashboard (or the bucket) and restore it into an empty database as that database's own user:
+
+```
+pg_restore --no-owner --no-acl --single-transaction --exit-on-error -d "<connection URL>" <file>.dump
+```
+
 ## If `basalt_net` is recreated
 
 Postgres's access rules are built from `basalt_net`'s real subnet and gateway. If you ever delete and recreate the network, run `bash init.sh` again (it records the new values), then `docker compose up -d`.
@@ -125,6 +224,18 @@ docker compose exec basalt-app basalt reset-admin
 ```
 
 Locked out by too many wrong attempts? The login throttle lives in memory, so `docker compose restart basalt-app` clears it.
+
+## Upgrading from M2
+
+Run these in `deploy/`:
+
+```
+git pull
+bash init.sh
+docker compose up -d --build
+```
+
+`init.sh` creates no new secrets. `up -d --build` also creates the new `backups` volume. Nothing else changes: no `down` is needed. Then add `TZ=<your zone>` to `.env` (without it, nightly backups run at 03:00 UTC) and run `docker compose up -d` again, and set up backup storage (see "Backups").
 
 ## Upgrading from M1
 

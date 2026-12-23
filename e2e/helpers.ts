@@ -1,4 +1,6 @@
-import { expect, test as base, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
+import { expect, test as base, type APIRequestContext, type Page } from '@playwright/test';
 import { generate } from 'otplib';
 
 /** The setup token the dev server is started with (see playwright.config.ts). */
@@ -142,4 +144,57 @@ export async function openSettingsPage(page: Page, label: string): Promise<void>
   if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
   await server.getByRole('link', { name: label, exact: true }).click();
   await expect(page.getByRole('heading', { name: label, level: 1 })).toBeVisible();
+}
+
+/** The Postgres image the throwaway psql containers use (the same tag Compose runs for 18). */
+export const PSQL_IMAGE = 'postgres:18.7';
+
+/** Runs psql in a throwaway container on basalt_net. Resolves the output, or rejects with psql's stderr. No shell: the URL holds a password. */
+export function psqlOnNet(url: string, sql: string): string {
+  try {
+    return execFileSync('docker', ['run', '--rm', '--network', 'basalt_net', PSQL_IMAGE, 'psql', url, '-tAc', sql], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  } catch (e) {
+    throw new Error(String((e as { stderr?: unknown }).stderr ?? e));
+  }
+}
+
+/** Shows the password through the page's Show button and returns the one in the URL. */
+export async function revealedPassword(p: Page): Promise<string> {
+  const code = p.locator('code').filter({ hasText: 'postgresql://' }).first();
+  await p.getByRole('button', { name: 'Show', exact: true }).first().click();
+  await expect(code).not.toContainText('••••');
+  const text = (await code.innerText()).trim();
+  const match = /^postgresql:\/\/[^:]+:([^@]+)@/.exec(text);
+  expect(match, 'the URL has a password').not.toBeNull();
+  return decodeURIComponent(match![1]!);
+}
+
+/** `docker compose` for the e2e stack (the main file plus the e2e override), run from the repo root. No shell. */
+export function compose(args: string[]): string {
+  const root = path.resolve(__dirname, '..');
+  return execFileSync(
+    'docker',
+    ['compose', '--project-directory', 'deploy', '-f', 'deploy/docker-compose.yml', '-f', 'deploy/docker-compose.e2e.yml', ...args],
+    { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+  ).trim();
+}
+
+/** The signed-in session's CSRF token, for API calls the tests make outside the UI (cleanup). */
+export async function csrfToken(request: APIRequestContext): Promise<string | null> {
+  const session = await request.get('/api/auth/session');
+  return ((await session.json()) as { csrfToken: string | null }).csrfToken;
+}
+
+/** Deletes every project whose name starts with `prefix`, without the pre-delete backup (test cleanup only). */
+export async function deleteProjects(request: APIRequestContext, prefix: string): Promise<void> {
+  const token = await csrfToken(request);
+  if (!token) return;
+  const list = await request.get('/api/projects');
+  const projects = (await list.json()) as Array<{ name: string }>;
+  for (const p of projects.filter((x) => x.name.startsWith(prefix))) {
+    await request.delete(`/api/projects/${p.name}`, { headers: { 'x-csrf-token': token }, data: { confirmName: p.name, skipBackup: true } });
+  }
 }

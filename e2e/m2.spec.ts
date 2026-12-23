@@ -1,12 +1,11 @@
-import { execFileSync, execSync } from 'node:child_process';
+import { execSync } from 'node:child_process';
 import path from 'node:path';
 import { expect, type BrowserContext, type Page } from '@playwright/test';
 import { Client } from 'pg';
-import { openSettingsPage, setUpAndSignIn, test, watchConsole, type ConsoleWatch } from './helpers';
+import { deleteProjects, openSettingsPage, psqlOnNet, revealedPassword, setUpAndSignIn, test, watchConsole, type ConsoleWatch } from './helpers';
 
 // The Compose-only tests need the real stack: Docker, the published Postgres ports and basalt_net.
 const COMPOSE = process.env.E2E_COMPOSE === '1';
-const PG_IMAGE = 'postgres:18.7';
 const PG_PORT = 5418;
 const USERNAME = 'owner';
 const PW = 'correct horse battery staple';
@@ -30,18 +29,6 @@ let fatal: Error | null = null;
 const urlFor = (pw: string, host: string, tail = ''): string => `postgresql://${ROLE}:${encodeURIComponent(pw)}@${host}/${DB}${tail}`;
 const nodeUrl = (pw: string): string => urlFor(pw, `127.0.0.1:${PG_PORT}`, '?sslmode=require&uselibpqcompat=true');
 
-/** Runs psql in a throwaway container on basalt_net. Resolves the output, or rejects with psql's stderr. No shell: the URL holds a password. */
-function psqlOnNet(url: string, sql: string): string {
-  try {
-    return execFileSync('docker', ['run', '--rm', '--network', 'basalt_net', PG_IMAGE, 'psql', url, '-tAc', sql], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    }).trim();
-  } catch (e) {
-    throw new Error(String((e as { stderr?: unknown }).stderr ?? e));
-  }
-}
-
 /** The SQLSTATE a connection attempt fails with. */
 async function connectError(url: string): Promise<string | undefined> {
   const client = new Client({ connectionString: url });
@@ -53,17 +40,6 @@ async function connectError(url: string): Promise<string | undefined> {
   } finally {
     await client.end().catch(() => undefined);
   }
-}
-
-/** Shows the password through the page's Show button and returns the one in the URL. */
-async function revealedPassword(p: Page): Promise<string> {
-  const code = p.locator('code').filter({ hasText: 'postgresql://' }).first();
-  await p.getByRole('button', { name: 'Show', exact: true }).first().click();
-  await expect(code).not.toContainText('••••');
-  const text = (await code.innerText()).trim();
-  const match = /^postgresql:\/\/[^:]+:([^@]+)@/.exec(text);
-  expect(match, 'the URL has a password').not.toBeNull();
-  return decodeURIComponent(match![1]!);
 }
 
 /** Opens a project page through the sidebar (Overview or Settings). */
@@ -92,15 +68,7 @@ test.describe.serial('M2: projects, access rules and audit', () => {
     await open?.end().catch(() => undefined);
     // Delete whatever this run created, even when a step failed halfway.
     try {
-      const session = await context.request.get('/api/auth/session');
-      const { csrfToken } = (await session.json()) as { csrfToken: string | null };
-      if (csrfToken) {
-        const list = await context.request.get('/api/projects');
-        const projects = (await list.json()) as Array<{ name: string }>;
-        for (const p of projects.filter((x) => x.name.startsWith('e2e-'))) {
-          await context.request.delete(`/api/projects/${p.name}`, { headers: { 'x-csrf-token': csrfToken }, data: { confirmName: p.name } });
-        }
-      }
+      await deleteProjects(context.request, 'e2e-');
     } finally {
       await context.close();
     }
@@ -233,7 +201,8 @@ test.describe.serial('M2: projects, access rules and audit', () => {
     await openProjectPage(page, 'Settings');
     await page.getByRole('button', { name: 'Delete project' }).click();
     const dialog = page.getByRole('dialog');
-    const confirm = dialog.getByRole('button', { name: 'Delete', exact: true });
+    // Since M3 the project is backed up first, so the button says so.
+    const confirm = dialog.getByRole('button', { name: 'Back up and delete', exact: true });
     await expect(confirm).toBeDisabled();
     await dialog.getByLabel(`Type ${NAME} to confirm`).fill(NAME);
     await confirm.click();
