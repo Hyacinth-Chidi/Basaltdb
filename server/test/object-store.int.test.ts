@@ -92,8 +92,9 @@ describe('ObjectStore', () => {
 
   it('delete and get against a missing bucket fail, and not as not_found', async () => {
     const gone = new ObjectStore({ ...minio.remote, bucket: 'no-such-bucket' });
-    for (const attempt of [gone.delete('projects/shop/x.dump'), gone.get('projects/shop/x.dump')]) {
-      const err = await attempt.then(() => null, (e: unknown) => e);
+    // Start each call only when it is awaited, so a rejection is never left unhandled.
+    for (const attempt of [() => gone.delete('projects/shop/x.dump'), () => gone.get('projects/shop/x.dump')]) {
+      const err = await attempt().then(() => null, (e: unknown) => e);
       expect(err).toBeInstanceOf(StorageError);
       expect((err as StorageError).kind).toBe('other');
       expect((err as StorageError).message).toContain("bucket no-such-bucket doesn't exist");
