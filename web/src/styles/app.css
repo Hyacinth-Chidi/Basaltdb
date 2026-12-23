@@ -37,6 +37,14 @@
   --color-modal-border: #262a33;
   --color-modal-foot: #0f1115;
 
+  /* The SQL editor (mockup 05). */
+  --color-gutter: #3f4654;
+  --color-syntax-keyword: #a78bfa;
+  --color-syntax-function: #60a5fa;
+  --color-syntax-string: #fbbf24;
+  --color-syntax-number: #f472b6;
+  --color-syntax-comment: #5d6676;
+
   --font-sans: "Inter Variable", "Segoe UI", system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", Consolas, monospace;
 

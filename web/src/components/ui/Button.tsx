@@ -2,7 +2,7 @@ import { LoaderCircle } from 'lucide-react';
 import { forwardRef, type ButtonHTMLAttributes } from 'react';
 import { cx } from './cx';
 
-export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'danger-soft';
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant: ButtonVariant;
@@ -16,6 +16,8 @@ const VARIANTS: Record<ButtonVariant, string> = {
   secondary: 'border-border bg-panel text-text enabled:hover:border-input-border enabled:hover:bg-raise',
   ghost: 'border-input-border bg-transparent text-text enabled:hover:bg-white/[0.04] enabled:hover:text-strong',
   danger: 'border-transparent bg-danger text-white enabled:hover:brightness-110',
+  /** Stops something, without the alarm of a destructive action. */
+  'danger-soft': 'border-danger-soft/30 bg-danger/10 text-danger-soft enabled:hover:bg-danger/20',
 };
 
 const SIZES = {
