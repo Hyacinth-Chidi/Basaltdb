@@ -21,6 +21,7 @@ import { AppError } from '../errors.js';
 import type { ProjectService } from '../projects/service.js';
 import type { ProjectStats } from '../projects/stats.js';
 import type { SettingsRepo } from '../settings/settings-repo.js';
+import type { SqlService } from '../sql/service.js';
 import { registerAccountRoutes } from './account-routes.js';
 import { registerAuthRoutes } from './auth-routes.js';
 import { registerBackupRoutes } from './backup-routes.js';
@@ -29,6 +30,7 @@ import { SESSION_COOKIE, isSameOrigin } from './security.js';
 import { registerServerRoutes } from './server-routes.js';
 import { registerSettingsRoutes } from './settings-routes.js';
 import { registerSetupRoutes } from './setup-routes.js';
+import { registerSqlRoutes } from './sql-routes.js';
 
 export interface ServerSource {
   probeAll(): Promise<ServerView[]>;
@@ -45,6 +47,7 @@ export interface AppDeps {
   backups: { service: BackupService; repo: BackupRepo; queue: JobQueue; local: LocalStore };
   restores: { service: RestoreService; jobs: RestoreJobRepo };
   scheduler: BackupScheduler; backupSettings: BackupSettings;
+  sql: SqlService;
   /** Epoch milliseconds; routes use Math.floor(clock() / 1000) for TOTP. Defaults to Date.now. */
   clock?: () => number;
   logger?: FastifyServerOptions['logger'];
@@ -118,6 +121,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   registerBackupRoutes(app, routeDeps);
   registerSettingsRoutes(app, routeDeps);
   registerAccountRoutes(app, routeDeps);
+  registerSqlRoutes(app, routeDeps);
 
   if (config.staticDir) {
     await app.register(fastifyStatic, { root: config.staticDir });
@@ -134,7 +138,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (err instanceof AppError) {
       // Never the request body: it can hold passwords.
       if (err.status >= 500) req.log.error({ code: err.code, message: err.message, method: req.method, url: req.url }, 'request failed');
-      return reply.code(err.status).send({ error: err.code, message: err.message });
+      return reply.code(err.status).send({ ...err.extra, error: err.code, message: err.message });
     }
     if (err instanceof ZodError) {
       return reply.code(400).send({ error: 'invalid_input', message: err.issues[0]?.message ?? 'Invalid input' });

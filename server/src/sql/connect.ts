@@ -9,6 +9,10 @@ const CONNECT_TIMEOUT_MS = 5000;
 /** Basalt's own reads (schema panel, guard estimates, Explain, export) wait at most this long for a lock. */
 const READ_LOCK_TIMEOUT_MS = 1000;
 
+const openFailures = new WeakSet<object>();
+/** True for the error of a session that never opened (a refused login, a server that is down), not of a query in one. */
+export const isOpenFailure = (e: unknown): boolean => typeof e === 'object' && e !== null && openFailures.has(e);
+
 /** How the editor logs in: as the project's own role, never as basalt_admin. */
 export interface ProjectLogin { major: number; database: string; user: string; password: string }
 export interface SessionOptions { applicationName: string; statementTimeoutMs: number; lockTimeoutMs: number }
@@ -31,6 +35,7 @@ export async function connectAsProject(config: Config, login: ProjectLogin, o: S
     await client.connect();
   } catch (e) {
     await client.end().catch(() => {});
+    if (typeof e === 'object' && e !== null) openFailures.add(e);
     throw e;
   }
   return client;

@@ -25,7 +25,10 @@ export async function exportQuery(
     applicationName: 'basalt-sql-export', statementTimeoutMs: o.timeoutMs, lockTimeoutMs: READ_LOCK_TIMEOUT_MS,
   });
   let cursor: Cursor<Row> | null = null;
+  let closed = false;
   const cleanup = async () => {
+    if (closed) return;
+    closed = true;
     if (cursor) await cursor.close().catch(() => {});
     await client.query('rollback').catch(() => {});
     await client.end().catch(() => {});
@@ -69,5 +72,8 @@ export async function exportQuery(
       await cleanup();
     }
   }
-  return { stream: Readable.from(body()), columns };
+  const stream = Readable.from(body());
+  // Given up before the first read, the generator never starts, so its `finally` never runs.
+  stream.on('close', () => { void cleanup(); });
+  return { stream, columns };
 }

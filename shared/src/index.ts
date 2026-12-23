@@ -113,6 +113,7 @@ export interface SqlError { kind: SqlErrorKind; message: string; detail: string 
 export type SqlRunStatus = 'ok' | 'error' | 'cancelled' | 'timeout';
 export interface SqlRunResult {
   status: SqlRunStatus; statements: SqlStatementResult[]; rows: SqlRowSet | null; error: SqlError | null;
+  statementCount: number;   // in the text sent; `statements` holds only the ones that finished
   durationMs: number; notices: string[];
   /** Read & write only: changes this run made were undone (a failed all-or-nothing batch, or an unclosed BEGIN). */
   rolledBack: boolean;

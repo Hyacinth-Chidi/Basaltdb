@@ -151,7 +151,7 @@ export class SqlRunner {
   private async runRegistered(target: RunTarget, input: RunInput, stmts: Stmt[], run: ActiveRun): Promise<SqlRunResult> {
     const started = this.now();
     const exportable = input.analysis.ok && input.analysis.statements.length === 1 && input.analysis.statements[0]!.plainRead;
-    const base = { statements: [] as SqlStatementResult[], rows: null, notices: [] as string[], rolledBack: false, exportable };
+    const base = { statements: [] as SqlStatementResult[], statementCount: stmts.length, rows: null, notices: [] as string[], rolledBack: false, exportable };
 
     let client: pg.Client;
     try {
@@ -185,7 +185,7 @@ export class SqlRunner {
       if (out.unclosed && !out.error) notices.push(UNCLOSED_BEGIN);
       const status = out.error?.kind === 'cancelled' ? 'cancelled' : out.error?.kind === 'timeout' ? 'timeout' : out.error ? 'error' : 'ok';
       return {
-        status, statements: out.statements, rows, error: out.error,
+        status, statements: out.statements, statementCount: stmts.length, rows, error: out.error,
         durationMs: this.now() - started, notices, rolledBack: out.rolledBack, exportable,
       };
     } finally {

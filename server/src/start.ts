@@ -25,6 +25,9 @@ import { ProjectStats } from './projects/stats.js';
 import { AdminPools } from './servers/admin-pools.js';
 import { ServerRegistry } from './servers/registry.js';
 import { SettingsRepo } from './settings/settings-repo.js';
+import { QueryHistoryRepo, SavedQueryRepo } from './sql/repo.js';
+import { SqlRunner } from './sql/runner.js';
+import { SqlService } from './sql/service.js';
 import { checkNoRecoveryInProgress, checkPrimaryVersion, checkRemovedVersions, checkSecretKey, RecoveryInProgress } from './startup/guards.js';
 
 const MIGRATIONS_DIR = fileURLToPath(new URL('./db/migrations', import.meta.url));
@@ -84,6 +87,7 @@ export async function startServer(
   let vps: VpsSampler | undefined;
   let app: FastifyInstance | undefined;
   let projects: ProjectService | undefined;
+  let runner: SqlRunner | undefined;
   const pools = new AdminPools(config);
   // Stopped at shutdown: a running pg_dump or pg_restore is killed and no job starts after it.
   const tools = new StoppablePgTools(opts.tools ?? new LocalPgTools(config));
@@ -146,13 +150,19 @@ export async function startServer(
       backups, repo: backupRepo, runs: new NightlyRunRepo(meta), projects: repo, settings: backupSettings,
       restores: restoreJobs, logger: stderrLogger,
     });
+    const sqlRunner = new SqlRunner({ config, pools });
+    runner = sqlRunner;
+    const sql = new SqlService({
+      config, meta, projects, projectRepo: repo, runner: sqlRunner, backups: backupRepo, restores: restoreJobs,
+      saved: new SavedQueryRepo(meta), history: new QueryHistoryRepo(meta),
+    });
     app = await buildApp({
       config, meta, admins: new AdminRepo(meta, config.secretKey), sessions: new SessionStore(meta),
       throttle: new LoginThrottle(), servers: registry, vps,
       projects, settings, stats: new ProjectStats({ pools, registry, vps, backups: { repo: backupRepo, settings: backupSettings } }),
       backups: { service: backups, repo: backupRepo, queue, local },
       restores: { service: restores, jobs: restoreJobs },
-      scheduler, backupSettings,
+      scheduler, backupSettings, sql,
       ...(opts.logger === undefined ? {} : { logger: opts.logger }),
     });
     await app.listen({ host: '0.0.0.0', port: config.httpPort });
@@ -176,12 +186,14 @@ export async function startServer(
         await schedulerStopped;
         sampler.stop();
         svc.close();
+        await sqlRunner.stop();   // editor queries are cancelled, not left running against a closing pool
         await server.close();
         await pools.closeAll();
         await meta.end();
       },
     };
   } catch (err) {
+    await runner?.stop().catch(() => {});
     tools.stop();
     await queue.shutdown().catch(() => {});
     vps?.stop();

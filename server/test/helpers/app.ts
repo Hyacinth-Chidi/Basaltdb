@@ -27,6 +27,9 @@ import { ProjectStats } from '../../src/projects/stats.js';
 import { AdminPools } from '../../src/servers/admin-pools.js';
 import { ServerRegistry } from '../../src/servers/registry.js';
 import { SettingsRepo } from '../../src/settings/settings-repo.js';
+import { QueryHistoryRepo, SavedQueryRepo } from '../../src/sql/repo.js';
+import { SqlRunner } from '../../src/sql/runner.js';
+import { SqlService } from '../../src/sql/service.js';
 import { DockerPgTools } from './docker-pg-tools.js';
 import { startPg, type TestPg } from './pg.js';
 
@@ -127,6 +130,11 @@ export async function makeTestApp(
       backups: backupService, repo: backupRepo, runs: new NightlyRunRepo(pool), projects: repo, settings: backupSettings,
       restores: restoreJobs, logger: quiet,
     });
+    const runner = new SqlRunner({ config, pools });
+    const sql = new SqlService({
+      config, meta: pool, projects, projectRepo: repo, runner, backups: backupRepo, restores: restoreJobs,
+      saved: new SavedQueryRepo(pool), history: new QueryHistoryRepo(pool),
+    });
     const deps: AppDeps = {
       config, meta: pool, admins: new AdminRepo(pool, config.secretKey), sessions,
       throttle: new LoginThrottle(),
@@ -134,7 +142,7 @@ export async function makeTestApp(
       stats: new ProjectStats({ pools, registry, vps, backups: { repo: backupRepo, settings: backupSettings } }),
       backups: { service: backupService, repo: backupRepo, queue, local },
       restores: { service: restoreService, jobs: restoreJobs },
-      scheduler, backupSettings,
+      scheduler, backupSettings, sql,
       clock: () => clock.now(),
       logger: false,
     };
@@ -156,6 +164,7 @@ export async function makeTestApp(
         await queue.shutdown();
         await schedulerStopped;
         projects.close();
+        await runner.stop();
         await app.close();
         await pools.closeAll();
         await p.end();
