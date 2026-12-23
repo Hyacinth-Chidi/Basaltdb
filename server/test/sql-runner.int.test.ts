@@ -187,6 +187,19 @@ describe('huge results', () => {
     expect(left.rows[0]!.n).toBe('0');
   });
 
+  it('the row count is the whole result, however many reads it took', async () => {
+    // Postgres reports each read of a cursor on its own; 20 and 220 rows end exactly on a read, so its last count is 0.
+    for (const n of [0, 19, 20, 21, 220, 730, GRID_ROWS]) {
+      const r = await run(`select g from generate_series(1, ${n}) g`);
+      expect([n, r.rows!.rows.length, r.statements[0]!.rowCount, r.rows!.truncated]).toEqual([n, n, n, false]);
+    }
+    const inserted = await run('insert into t select generate_series(1, 300) returning a');
+    expect([inserted.rows!.rows.length, inserted.statements[0]!.rowCount]).toEqual([300, 300]);
+    // No rows to count: these still say what they did, not how many.
+    const shown = await run('show work_mem');
+    expect([shown.rows!.rows.length, shown.statements[0]!.rowCount]).toEqual([1, null]);
+  });
+
   it('a 50 MB value is cut to 10,000 characters', async () => {
     const r = await run("select repeat('x', 50000000) as big");
     expect(r.rows!.rows[0]![0]!.length).toBe(CELL_CHARS);

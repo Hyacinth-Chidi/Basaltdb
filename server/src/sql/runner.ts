@@ -265,10 +265,12 @@ export class SqlRunner {
     let cellsCut = false;
     let done = false;
     let batch = FIRST_BATCH;
+    let total = 0;
     for (;;) {
       const want = Math.min(batch, GRID_ROWS + 1 - rows.length);
       const got = await read(want);
       if (got.result) result = got.result;
+      total += got.rows.length;
       for (const raw of got.rows) {
         if (rows.length >= GRID_ROWS) { truncated = true; break; }
         let rawLen = 0;
@@ -291,9 +293,12 @@ export class SqlRunner {
       batch = Math.max(1, Math.min(FETCH_BATCH, Math.floor(RAW_BATCH_CHARS / maxRaw)));
     }
     if (!done) await new Promise<void>((resolve) => cursor.close(() => resolve()));
+    const fields = (result?.fields ?? []).map((f) => ({ name: f.name, dataTypeID: f.dataTypeID }));
+    // Postgres counts each read of a cursor on its own, so for rows the count is what was read in all.
+    const counted = result?.rowCount ?? null;
     return {
-      fields: (result?.fields ?? []).map((f) => ({ name: f.name, dataTypeID: f.dataTypeID })),
-      rows, command: result?.command ?? null, rowCount: done ? (result?.rowCount ?? null) : null, truncated, cellsCut,
+      fields, rows, command: result?.command ?? null,
+      rowCount: !done || counted === null ? null : fields.length > 0 ? total : counted, truncated, cellsCut,
     };
   }
 
