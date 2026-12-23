@@ -159,15 +159,16 @@ describe('restoreSteps', () => {
   const states = (mode: 'new' | 'replace', step: Parameters<typeof restoreSteps>[1], status: Parameters<typeof restoreSteps>[2]) =>
     restoreSteps(mode, step, status).map((s) => s.state);
 
-  it('replace has three steps: back up, load, swap', () => {
+  it('replace has three steps: load, back up (apps paused), swap', () => {
     expect(restoreSteps('replace', 'starting', 'running').map((s) => s.label)).toEqual([
-      'Back up the project as it is now', 'Load the backup into a fresh copy', 'Swap it in',
+      'Load the backup into a fresh copy', 'Back up the project as it is now', 'Swap it in',
     ]);
   });
   it('marks done, running and pending along the way', () => {
-    expect(states('replace', 'pre-backup', 'running')).toEqual(['running', 'pending', 'pending']);
-    expect(states('replace', 'loading', 'running')).toEqual(['done', 'running', 'pending']);
-    expect(states('replace', 'checking', 'running')).toEqual(['done', 'running', 'pending']);
+    expect(states('replace', 'creating', 'running')).toEqual(['running', 'pending', 'pending']);
+    expect(states('replace', 'loading', 'running')).toEqual(['running', 'pending', 'pending']);
+    expect(states('replace', 'checking', 'running')).toEqual(['running', 'pending', 'pending']);
+    expect(states('replace', 'pre-backup', 'running')).toEqual(['done', 'running', 'pending']);
     expect(states('replace', 'swapping', 'running')).toEqual(['done', 'done', 'running']);
   });
   it('is all done on success', () => {
@@ -175,7 +176,8 @@ describe('restoreSteps', () => {
     expect(states('new', 'done', 'succeeded')).toEqual(['done', 'done']);
   });
   it('marks the step that failed', () => {
-    expect(states('replace', 'loading', 'failed')).toEqual(['done', 'failed', 'pending']);
+    expect(states('replace', 'loading', 'failed')).toEqual(['failed', 'pending', 'pending']);
+    expect(states('replace', 'pre-backup', 'failed')).toEqual(['done', 'failed', 'pending']);
     expect(states('replace', 'swapping', 'failed')).toEqual(['done', 'done', 'failed']);
   });
   it('new has two steps: create and load', () => {

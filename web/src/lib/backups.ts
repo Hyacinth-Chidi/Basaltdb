@@ -123,16 +123,19 @@ export function restoreChoices(backup: BackupView, servers: ServerView[]): { maj
 
 export type StepState = 'done' | 'running' | 'pending' | 'failed';
 
-/** The restore job's steps as the progress list shows them. Replace: back up, load, swap. New: create, load. */
+/**
+ * The restore job's steps as the progress list shows them. Replace: load, back up, swap — the "Before restore"
+ * backup is taken last, with the app's connections paused, so it holds every write up to the swap. New: create, load.
+ */
 export function restoreSteps(mode: 'new' | 'replace', step: RestoreStep, status: BackupStatus): Array<{ label: string; state: StepState }> {
   const labels =
     mode === 'replace'
-      ? ['Back up the project as it is now', 'Load the backup into a fresh copy', 'Swap it in']
+      ? ['Load the backup into a fresh copy', 'Back up the project as it is now', 'Swap it in']
       : ['Create the new database', 'Load the backup'];
   // Which list position each job step is working on.
   const at: Record<RestoreStep, number> =
     mode === 'replace'
-      ? { starting: 0, 'pre-backup': 0, creating: 1, loading: 1, checking: 1, swapping: 2, done: 3 }
+      ? { starting: 0, creating: 0, loading: 0, checking: 0, 'pre-backup': 1, swapping: 2, done: 3 }
       : { starting: 0, 'pre-backup': 0, creating: 0, loading: 1, checking: 1, swapping: 1, done: 2 };
   const current = status === 'succeeded' ? labels.length : at[step];
   return labels.map((label, i) => ({

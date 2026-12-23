@@ -223,9 +223,9 @@ function RestoreForm({ backup, job, onStarted, onClose, retentionDays, preBackup
             <div className="rounded-[9px] border border-warn/28 bg-warn/10 px-3 py-2.5 text-sm text-[#f5d68a]">
               <ol className="flex flex-col gap-2">
                 {[
-                  [`Back up ${projectName} as it is now`, retentionDays ? `Kept ${retentionDays} days, so you can undo this.` : 'Kept, so you can undo this.'],
                   ['Load the backup into a fresh copy', `${projectName} keeps running meanwhile. Needs about ${formatBytes(backup.sizeBytes)} free disk.`],
-                  ['Swap it in', 'Apps see errors for a few seconds and reconnect.'],
+                  [`Back up ${projectName} as it is now`, `Apps can’t connect while this runs, so no write is missed. ${retentionDays ? `Kept ${retentionDays} days` : 'Kept'}, so you can undo this.`],
+                  ['Swap it in', 'Apps reconnect within seconds.'],
                 ].map(([t, sub], i) => (
                   <li key={t} className="flex items-start gap-2.5">
                     <span aria-hidden="true" className="grid size-[18px] shrink-0 place-items-center rounded-full bg-track text-[10.5px] font-bold text-muted">
