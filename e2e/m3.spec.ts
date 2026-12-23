@@ -44,13 +44,15 @@ async function openProjectPage(p: Page, name: string, link: 'Overview' | 'Backup
   }
 }
 
-/** Clicks Back up now and waits for a new "Done" row; returns how many Done rows the table then has. */
-async function backUpNow(p: Page): Promise<number> {
-  const done = p.getByRole('row').filter({ hasText: '✓ Done' });
-  const before = await done.count();
+/**
+ * Clicks Back up now and waits until the table shows `done` finished backups. It first waits for the `done - 1`
+ * already there, so a table still loading can't be mistaken for the new backup having finished.
+ */
+async function backUpNow(p: Page, done: number): Promise<void> {
+  const rows = p.getByRole('row').filter({ hasText: '✓ Done' });
+  await expect(rows).toHaveCount(done - 1);
   await p.getByRole('button', { name: 'Back up now' }).click();
-  await expect(done).toHaveCount(before + 1, { timeout: 120_000 });
-  return before + 1;
+  await expect(rows).toHaveCount(done, { timeout: 120_000 });
 }
 
 test.describe.serial('M3: backups, storage and restore', () => {
@@ -82,7 +84,9 @@ test.describe.serial('M3: backups, storage and restore', () => {
     execSync(process.env.E2E_RESET_CMD ?? 'npm run cli -w server -- reset-admin', { cwd: path.resolve(__dirname, '..'), stdio: 'inherit' });
     await setUpAndSignIn(page, { username: USERNAME, password: PW });
 
-    await expect(page.locator('header nav')).toHaveCount(0);
+    // No top menu: the bar above the page holds only the breadcrumb, with no other menu and no buttons.
+    await expect(page.locator('header nav:not([aria-label="Breadcrumb"])')).toHaveCount(0);
+    await expect(page.locator('header').getByRole('button')).toHaveCount(0);
     await openSettingsPage(page, 'Backups');
     await expect(page.getByRole('radio', { name: 'This VPS' })).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByText('This VPS only').first()).toBeVisible();
@@ -107,7 +111,7 @@ test.describe.serial('M3: backups, storage and restore', () => {
   test('Back up now finishes, and the dump is in the backups volume', async () => {
     test.setTimeout(180_000);
     await openProjectPage(page, NAME, 'Backups');
-    await backUpNow(page);
+    await backUpNow(page, 1);
     const files = compose(['exec', '-T', 'basalt-app', 'ls', `/var/lib/basalt/backups/projects/${NAME}`]).split('\n').filter(Boolean);
     expect(files).toHaveLength(1);
     expect(files[0]).toMatch(/\.dump$/);
@@ -125,8 +129,10 @@ test.describe.serial('M3: backups, storage and restore', () => {
     await page.getByRole('button', { name: /^Restore…/ }).first().click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('radio', { name: /Into a new database/ })).toBeChecked();
-    restoredName = await dialog.getByLabel('New project').inputValue();
-    expect(restoredName).toMatch(new RegExp(`^${NAME.slice(0, 18)}-restore-\\d{8}-\\d{4}$`));
+    // The new project's name is shown, not typed: the base name (cut to 18) and the backup's time in the server's TZ.
+    const shownName = dialog.getByText(new RegExp(`^${NAME.slice(0, 18)}-restore-\\d{8}-\\d{4}$`));
+    await expect(shownName).toBeVisible();
+    restoredName = (await shownName.textContent()) ?? '';
     await dialog.getByRole('button', { name: 'Restore into new database' }).click();
     await expect(dialog.getByText(/Restored into/)).toBeVisible({ timeout: 150_000 });
     await dialog.getByRole('button', { name: 'Open new project' }).click();
@@ -157,6 +163,8 @@ test.describe.serial('M3: backups, storage and restore', () => {
     client.destroy();
 
     await openSettingsPage(page, 'Backups');
+    // The schedule card has a Save button too: use the storage card's.
+    const storage = page.locator('#where-backups-go');
     await page.getByRole('radio', { name: 'Other S3' }).click();
     await page.getByLabel('Endpoint').fill(MINIO.appUrl);
     await page.getByLabel('Region').fill('us-east-1');
@@ -164,14 +172,14 @@ test.describe.serial('M3: backups, storage and restore', () => {
     await page.getByLabel('Access key ID').fill(MINIO.user);
     await page.getByLabel('Secret access key').fill('wrong-secret');
     watch.expectStatus(502);
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(page.getByText(/couldn’t|could not|denied|signature|invalid/i).first()).toBeVisible({ timeout: 30_000 });
+    await storage.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(storage.getByRole('alert')).toContainText('nothing was saved', { timeout: 30_000 });
     await expect(page.getByText('This VPS only').first()).toBeVisible();
 
     await page.getByLabel('Secret access key').fill(MINIO.secret);
     await page.getByRole('button', { name: 'Test connection' }).click();
     await expect(page.getByText(/^✓ /).first()).toBeVisible({ timeout: 30_000 });
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await storage.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.getByText('Saved', { exact: true }).first()).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText('This VPS only')).toHaveCount(0);
   });
@@ -182,7 +190,7 @@ test.describe.serial('M3: backups, storage and restore', () => {
     expect(rows()).toBe('5');
 
     await openProjectPage(page, NAME, 'Backups');
-    await backUpNow(page);
+    await backUpNow(page, 2);
     const client = s3();
     const listed = await client.send(new ListObjectsV2Command({ Bucket: BUCKET, Prefix: `projects/${NAME}/` }));
     client.destroy();
@@ -197,7 +205,8 @@ test.describe.serial('M3: backups, storage and restore', () => {
     await dialog.getByLabel(new RegExp(`Type ${NAME} to replace it`)).fill(NAME);
     await go.click();
     await expect(dialog.getByText(/Restored/)).toBeVisible({ timeout: 240_000 });
-    await dialog.getByRole('button', { name: 'Close' }).click();
+    // The footer's Close (the header's ✕ is labelled Close too).
+    await dialog.getByRole('button', { name: 'Close' }).last().click();
 
     expect(rows()).toBe('3');
     await expect(page.getByRole('row').filter({ hasText: 'Before restore' }).first()).toBeVisible();

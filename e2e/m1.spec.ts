@@ -112,7 +112,8 @@ test.describe.serial('M1: first-run setup and login', () => {
       await loginWithTotp(page, { username: USERNAME, password: PW, secret });
       await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible();
       await expect(page.getByText('Create your first project')).toBeVisible();
-      await expect(page.getByText('Postgres servers', { exact: true })).toBeVisible();
+      // Since M3 the Projects strip's fourth card is last night's backups (Server health keeps the servers card).
+      await expect(page.getByText('Last night’s backups', { exact: true })).toBeVisible();
       await expect(page.getByText('2 Postgres servers · 2 online')).toBeVisible();
       await shot(page, 'projects');
     });
