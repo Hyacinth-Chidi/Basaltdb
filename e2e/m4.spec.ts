@@ -58,4 +58,9 @@ test.describe.serial('M4: the SQL editor', () => {
   test.fixme('run shows rows and types', async () => {});
   test.fixme('a failing statement is underlined and explained', async () => {});
   test.fixme('cancel stops pg_sleep', async () => {});
+  test.fixme('DELETE without WHERE asks first; Cancel keeps the rows; typing the name deletes them', async () => {});
+  test.fixme('a read-only tab refuses an UPDATE', async () => {});
+  test.fixme('save a query, reload, it is still there', async () => {});
+  test.fixme('history lists the runs and reopens one', async () => {});
+  test.fixme('export CSV downloads the rows', async () => {});
 });

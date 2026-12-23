@@ -1,6 +1,6 @@
 import type { SavedQuery } from '@basalt/shared';
 import { describe, expect, it } from 'vitest';
-import { closeTab, isModified, loadTabs, MAX_TABS, newTab, openSaved, saveTabs, updateTab, type TabsState } from './sql-tabs';
+import { closeTab, forgetSaved, isModified, loadTabs, MAX_TABS, newTab, openSaved, renameSaved, saveTabs, tabSaved, updateTab, type TabsState } from './sql-tabs';
 
 function memoryStorage(): Storage {
   const m = new Map<string, string>();
@@ -88,5 +88,25 @@ describe('sql tabs', () => {
     expect(storage.getItem('basalt.sqlTabs.v1.shop')).not.toBeNull();
     expect(loadTabs('shop', storage)).toEqual(s);
     expect(loadTabs('blog', storage).tabs).toEqual([{ id: expect.any(String), ...fresh }]);
+  });
+
+  it('a saved tab follows its saved query, and later typing counts as a change', () => {
+    let s = newTab(loadTabs('shop', memoryStorage()), { sql: 'select 1' });
+    const id = s.activeId;
+    // The text moved on while the save was on its way: what was saved is what the server says.
+    s = updateTab(s, id, { sql: 'select 12' });
+    s = tabSaved(s, id, saved(7, 'One', 'select 1'));
+    const tab = s.tabs.find((t) => t.id === id)!;
+    expect(tab).toMatchObject({ title: 'One', sql: 'select 12', savedQueryId: 7, savedSql: 'select 1' });
+    expect(isModified(tab)).toBe(true);
+    s = renameSaved(s, saved(7, 'Uno', 'select 1'));
+    expect(s.tabs.map((t) => t.title)).toEqual(['Untitled 1', 'Uno']);
+  });
+
+  it('deleting a saved query keeps the open text, as unsaved work', () => {
+    let s = openSaved(loadTabs('shop', memoryStorage()), saved(7, 'One', 'select 1'));
+    s = forgetSaved(s, 7);
+    expect(s.tabs[1]).toMatchObject({ title: 'One', sql: 'select 1', savedQueryId: null, savedSql: null });
+    expect(isModified(s.tabs[1]!)).toBe(true);
   });
 });

@@ -90,6 +90,21 @@ export function openSaved(s: TabsState, q: SavedQuery): TabsState {
   return newTab(s, { title: q.name, sql: q.sql, savedQueryId: q.id, savedSql: q.sql });
 }
 
+/** This tab now shows a saved query. Its text stays as typed; `savedSql` is what was really saved. */
+export function tabSaved(s: TabsState, id: string, q: SavedQuery): TabsState {
+  return updateTab(s, id, { title: q.name, savedQueryId: q.id, savedSql: q.sql });
+}
+
+/** A saved query got a new name: so does the tab showing it. */
+export function renameSaved(s: TabsState, q: SavedQuery): TabsState {
+  return { ...s, tabs: s.tabs.map((t) => (t.savedQueryId === q.id ? { ...t, title: q.name } : t)) };
+}
+
+/** A saved query is gone: a tab showing it keeps its text, as unsaved work. */
+export function forgetSaved(s: TabsState, savedQueryId: number): TabsState {
+  return { ...s, tabs: s.tabs.map((t) => (t.savedQueryId === savedQueryId ? { ...t, savedQueryId: null, savedSql: null } : t)) };
+}
+
 /** A saved query's tab differs from what was saved; any other tab has something in it. */
 export function isModified(t: SqlTab): boolean {
   return t.savedSql !== null ? t.sql !== t.savedSql : t.sql.trim() !== '';

@@ -1,4 +1,4 @@
-import type { GuardHit, SqlColumn, SqlError, SqlRunResult, SqlSchemaTable, SqlStatementResult } from '@basalt/shared';
+import type { GuardHit, SqlColumn, SqlError, SqlHistoryEntry, SqlRunResult, SqlSchemaTable, SqlStatementResult } from '@basalt/shared';
 
 /** What Run sends: the selection when there is one, else the whole editor. `base` is where it starts in the editor. */
 export function runText(doc: string, sel: { from: number; to: number }): { text: string; base: number } {
@@ -67,6 +67,16 @@ export function guardTitle(h: GuardHit): string {
   }
 }
 
+export function guardHeadline(hits: GuardHit[]): string {
+  return hits.length === 1 ? guardTitle(hits[0]!) : `This query could remove data in ${hits.length} places`;
+}
+
+/** A guard's row estimate in full: "1,204,332", "100,000+" at the cap, "—" when unknown. */
+export function estimateLabel(n: number | null): string {
+  if (n === null) return '—';
+  return n === COUNT_CAP ? '100,000+' : n.toLocaleString('en-US');
+}
+
 export function guardReason(h: GuardHit): string {
   switch (h.kind) {
     case 'delete_all': return "It's a DELETE with no WHERE, so nothing limits what it removes.";
@@ -133,7 +143,8 @@ const RESERVED = new Set((
   + 'notnull null offset on only or order outer overlaps placing primary references returning right select session_user similar '
   + 'some symmetric system_user table tablesample then to trailing true union unique user using variadic verbose when where window with'
 ).split(' '));
-const quoteIdent = (name: string) => (/^[a-z_][a-z0-9_$]*$/.test(name) && !RESERVED.has(name) ? name : `"${name.replace(/"/g, '""')}"`);
+/** A name as Postgres reads it back: quoted only where it has to be. */
+export const quoteIdent = (name: string): string => (/^[a-z_][a-z0-9_$]*$/.test(name) && !RESERVED.has(name) ? name : `"${name.replace(/"/g, '""')}"`);
 
 /** The same table as valid SQL, quoted only where Postgres needs it. */
 export function sqlName(t: TableRef): string {
@@ -164,6 +175,35 @@ export function resultMeta(r: SqlRunResult): string {
   if (r.rows) return `${r.rows.truncated ? `First ${count(r.rows.rows.length, 'row')}` : count(r.rows.rows.length, 'row')} · ${took}`;
   const changed = r.statements[r.statements.length - 1]?.rowCount ?? null;
   return `${changed === null ? 'Done' : `${count(changed, 'row')} affected`} · ${took}`;
+}
+
+/**
+ * Where Copy and Export take the rows from: the grid when it holds all of them whole, else the query read again on the
+ * server, which only works for a single SELECT. `note` says when what comes out isn't simply what the grid shows.
+ */
+export function exportPlan(r: SqlRunResult): { from: 'grid' | 'server'; note: string | null } {
+  if (!r.rows || (!r.rows.truncated && !r.rows.cellsCut)) return { from: 'grid', note: null };
+  if (r.exportable) return { from: 'server', note: r.rows.truncated ? 'Exports up to 100,000 rows.' : null };
+  if (r.rows.truncated) {
+    return { from: 'grid', note: `Exports the first ${count(r.rows.rows.length, 'row')}. Run the SELECT on its own to export more.` };
+  }
+  return { from: 'grid', note: 'Exports long values cut at 10,000 characters. Run the SELECT on its own to export them whole.' };
+}
+
+/** A past run's result column and its mark (mockup 05 §3); `outcome` is the mark in words. */
+export function historyCell(e: SqlHistoryEntry): { text: string; mark: '✓' | '✕' | '■'; outcome: string } {
+  const took = durationLabel(e.durationMs);
+  switch (e.status) {
+    case 'ok': return { text: e.rowCount === null ? took : `${count(e.rowCount, 'row')} · ${took}`, mark: '✓', outcome: 'Succeeded' };
+    case 'error': return { text: took, mark: '✕', outcome: 'Failed' };
+    case 'cancelled': return { text: 'Cancelled', mark: '■', outcome: 'Cancelled' };
+    case 'timeout': return { text: 'Stopped (time limit)', mark: '■', outcome: 'Stopped' };
+  }
+}
+
+/** The name Save starts with: the tab's own, unless nobody gave it one. */
+export function suggestedName(title: string): string {
+  return /^Untitled \d+$/.test(title) ? '' : title;
 }
 
 const TRANSACTION_TAGS = new Set(['BEGIN', 'START', 'COMMIT', 'ROLLBACK', 'SAVEPOINT', 'RELEASE', 'PREPARE']);

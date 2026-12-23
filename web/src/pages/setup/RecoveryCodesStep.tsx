@@ -2,15 +2,9 @@ import { Download } from 'lucide-react';
 import { useState } from 'react';
 import { AuthCardBody, AuthCardFooter, AuthCardHeader } from '../../components/shell/AuthLayout';
 import { Button, Checkbox, CopyButton } from '../../components/ui';
+import { downloadBlob } from '../../lib/download';
 
-function downloadText(filename: string, text: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
-}
+const downloadText = (filename: string, text: string) => downloadBlob(filename, new Blob([text], { type: 'text/plain' }));
 
 export function RecoveryCodesStep({ codes, onDone }: { codes: string[]; onDone: () => void }) {
   const [saved, setSaved] = useState(false);

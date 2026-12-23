@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import type { GuardHit, SqlRunResult } from '@basalt/shared';
+import type { GuardHit, SqlHistoryEntry, SqlRunResult } from '@basalt/shared';
 import { describe, expect, it } from 'vitest';
 import {
-  compactCount, durationLabel, errorText, firstLine, guardActionLabel, guardReason, guardTitle, isNumericType, lineCol, resultMeta, runNote, runText,
-  sqlName, statementLabel, tableLabel, toCsv, toJson,
+  compactCount, durationLabel, errorText, estimateLabel, exportPlan, firstLine, guardActionLabel, guardHeadline, guardReason, guardTitle, historyCell,
+  isNumericType, lineCol, resultMeta, runNote, runText, sqlName, statementLabel, suggestedName, tableLabel, toCsv, toJson,
 } from './sql-text';
 
 const cases = JSON.parse(readFileSync(fileURLToPath(new URL('../../../shared/fixtures/csv-cases.json', import.meta.url)), 'utf8')) as Array<{
@@ -72,6 +72,49 @@ describe('sql text helpers', () => {
     expect(guardActionLabel([col])).toBe('Drop column');
     expect(guardActionLabel([unreadable])).toBe('Run anyway');
     expect(guardActionLabel([hit({}), hit({ kind: 'truncate' })])).toBe('Run anyway');
+  });
+
+  it('one guarded statement is named in the headline; several are counted', () => {
+    expect(guardHeadline([hit({})])).toBe('This query deletes every row in orders');
+    expect(guardHeadline([hit({}), hit({ kind: 'truncate' })])).toBe('This query could remove data in 2 places');
+  });
+
+  it('estimateLabel says when the number is unknown or past the cap', () => {
+    expect([estimateLabel(null), estimateLabel(0), estimateLabel(1_204_332), estimateLabel(100_001)]).toEqual(['—', '0', '1,204,332', '100,000+']);
+  });
+
+  it('exportPlan reads everything again only when the grid is missing something', () => {
+    const result = (over: { truncated?: boolean; cellsCut?: boolean; exportable?: boolean }): SqlRunResult => ({
+      status: 'ok', statements: [], statementCount: 1, error: null, durationMs: 1, notices: [], rolledBack: false, exportable: over.exportable ?? true,
+      rows: { statementIndex: 0, columns: [{ name: 'a', type: 'text' }], rows: [['1'], ['2']], truncated: over.truncated ?? false, cellsCut: over.cellsCut ?? false },
+    });
+    expect(exportPlan(result({}))).toEqual({ from: 'grid', note: null });
+    expect(exportPlan(result({ exportable: false }))).toEqual({ from: 'grid', note: null });
+    expect(exportPlan(result({ truncated: true }))).toEqual({ from: 'server', note: 'Exports up to 100,000 rows.' });
+    // A value cut for the grid is whole in the server's export.
+    expect(exportPlan(result({ cellsCut: true }))).toEqual({ from: 'server', note: null });
+    expect(exportPlan(result({ truncated: true, exportable: false }))).toEqual({
+      from: 'grid', note: 'Exports the first 2 rows. Run the SELECT on its own to export more.',
+    });
+    expect(exportPlan(result({ cellsCut: true, exportable: false }))).toEqual({
+      from: 'grid', note: 'Exports long values cut at 10,000 characters. Run the SELECT on its own to export them whole.',
+    });
+  });
+
+  it('historyCell shows rows and time, or how the run ended', () => {
+    const entry = (over: Partial<SqlHistoryEntry>): SqlHistoryEntry => ({
+      id: 1, sql: 'select 1', sqlTruncated: false, readOnly: false, status: 'ok', rowCount: 7, durationMs: 38, error: null, ranAt: '2026-12-23T10:42:00Z', ...over,
+    });
+    expect(historyCell(entry({}))).toEqual({ text: '7 rows · 38 ms', mark: '✓', outcome: 'Succeeded' });
+    expect(historyCell(entry({ rowCount: 1, durationMs: 400 }))).toEqual({ text: '1 row · 0.4 s', mark: '✓', outcome: 'Succeeded' });
+    expect(historyCell(entry({ rowCount: null }))).toEqual({ text: '38 ms', mark: '✓', outcome: 'Succeeded' });
+    expect(historyCell(entry({ status: 'error', durationMs: 12 }))).toEqual({ text: '12 ms', mark: '✕', outcome: 'Failed' });
+    expect(historyCell(entry({ status: 'cancelled' }))).toEqual({ text: 'Cancelled', mark: '■', outcome: 'Cancelled' });
+    expect(historyCell(entry({ status: 'timeout' }))).toEqual({ text: 'Stopped (time limit)', mark: '■', outcome: 'Stopped' });
+  });
+
+  it('suggestedName keeps a real title and drops "Untitled 3"', () => {
+    expect([suggestedName('Revenue by day'), suggestedName('Untitled 3'), suggestedName('Untitled orders')]).toEqual(['Revenue by day', '', 'Untitled orders']);
   });
 
   it('durationLabel', () => {

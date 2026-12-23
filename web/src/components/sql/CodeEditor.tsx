@@ -1,3 +1,4 @@
+import { closeCompletion } from '@codemirror/autocomplete';
 import { isolateHistory } from '@codemirror/commands';
 import { sql, type SQLNamespace } from '@codemirror/lang-sql';
 import { Compartment, EditorState, Prec, StateEffect, StateField, type Extension } from '@codemirror/state';
@@ -5,6 +6,7 @@ import { Decoration, EditorView, keymap, type DecorationSet } from '@codemirror/
 import type { SqlSchema } from '@basalt/shared';
 import { basicSetup } from 'codemirror';
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react';
+import { columnCompletion } from './completion';
 import { sqlDialect } from './dialect';
 import { editorTheme } from './editor-theme';
 
@@ -51,8 +53,10 @@ function namespace(schema: SqlSchema | undefined): SQLNamespace {
   return out;
 }
 
-const language = (schema: SqlSchema | undefined): Extension =>
-  sql({ dialect: sqlDialect, schema: namespace(schema), defaultSchema: 'public', upperCaseKeywords: false });
+const language = (schema: SqlSchema | undefined): Extension => [
+  sql({ dialect: sqlDialect, schema: namespace(schema), defaultSchema: 'public', upperCaseKeywords: false }),
+  sqlDialect.language.data.of({ autocomplete: columnCompletion(schema) }),
+];
 
 /** The SQL text (CodeMirror 6). The view is made once; changing `docId` swaps the text, cursor and undo history in. */
 export function CodeEditor({ docId, value, onChange, onRun, schema, ref }: CodeEditorProps) {
@@ -71,7 +75,7 @@ export function CodeEditor({ docId, value, onChange, onRun, schema, ref }: CodeE
     EditorState.create({
       doc,
       extensions: [
-        Prec.highest(keymap.of([{ key: 'Mod-Enter', run: () => { latest.current.onRun(); return true; } }])),
+        Prec.highest(keymap.of([{ key: 'Mod-Enter', run: (v) => { closeCompletion(v); latest.current.onRun(); return true; } }])),
         basicSetup,
         lang.current.of(language(latest.current.schema)),
         editorTheme,

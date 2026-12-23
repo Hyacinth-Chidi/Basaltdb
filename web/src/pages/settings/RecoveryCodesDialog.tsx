@@ -3,18 +3,12 @@ import { Download, TriangleAlert } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
 import { api } from '../../api/client';
 import { Button, Checkbox, CopyButton, Dialog, Field, Input } from '../../components/ui';
+import { downloadBlob } from '../../lib/download';
 import { errorText } from './parts';
 
 const HEADER = 'Basalt recovery codes — each works once';
 
-function downloadText(filename: string, text: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
-}
+const downloadText = (filename: string, text: string) => downloadBlob(filename, new Blob([text], { type: 'text/plain' }));
 
 /** Generate new recovery codes. The codes live in this component's state only; once shown, the dialog can't be dismissed until they're saved. */
 export function RecoveryCodesDialog({ onClose }: { onClose: () => void }) {
