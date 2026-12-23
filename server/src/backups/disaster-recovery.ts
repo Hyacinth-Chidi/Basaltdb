@@ -79,13 +79,14 @@ type Outcome = { kind: 'restored' } | { kind: 'empty' } | { kind: 'skipped'; rea
  * Rebuilds a fresh install from cloud storage alone: Basalt's own database, then each ready project's role (with its
  * password), database and latest dump, as the signed recovery list (manifest.json) names them. With `withoutKey` the
  * list's signature isn't checked, and everything sealed with the lost key is replaced: the admin account goes (setup
- * runs again), project passwords are new, and the storage secret is sealed again with the one given.
+ * runs again) and project passwords are new. Either way the storage secret is sealed again with the one given (R24).
  *
  * Each dump is downloaded into the backup folder and its sha256 checked before pg_restore reads any of it. Basalt's
  * own dump loads as the admin (it belongs to basalt_admin) into basalt_incoming, where it is also migrated and
- * cleaned up; only then does it replace this install's database, so a failure before that leaves the install as it
- * was. Each project dump loads as the project's own login (ruling R20). Holds the job lock throughout, so the
- * dashboard's backups and restores wait.
+ * cleaned up; only then does it replace this install's database, so a failure before that (a ready project on a
+ * Postgres version that isn't turned on, say: R23) leaves the install as it was. Each project dump loads as the
+ * project's own login (R20); a project that can't be restored is removed, its backups kept as a deleted project's.
+ * Holds the job lock throughout, so the dashboard's backups and restores wait.
  */
 export async function restoreFromStorage(o: DrOptions): Promise<DrResult> {
   const secret = o.storage.secretAccessKey;
@@ -241,15 +242,31 @@ async function restoreMeta(c: Ctx, store: BackupStore, dump: Dump): Promise<void
 }
 
 /**
- * In basalt_incoming: migrations; running backups and restores marked failed, and the backups that were on the old
- * VPS forgotten (their files went with it); project rows that weren't ready removed; then the key check, or without
- * the key, everything sealed with the lost key replaced.
+ * Ruling R23: a ready project on a Postgres version this install doesn't run would be left as a row with no role or
+ * database, so the whole run is refused before anything is created.
+ */
+async function refuseVersionsOff(config: Config, projects: ProjectRepo): Promise<void> {
+  const off = (await projects.listReady()).filter((p) => !config.pgVersions.includes(p.majorVersion));
+  if (off.length === 0) return;
+  const majors = [...new Set(off.map((p) => p.majorVersion))].sort((a, b) => a - b);
+  const names = off.map((p) => p.name).sort();
+  throw new DrError(`Turn on Postgres ${majors.join(', ')} in BASALT_PG_VERSIONS (used by ${names.join(', ')}), restart, `
+    + 'and run restore-from-storage again. Nothing was changed.');
+}
+
+/**
+ * In basalt_incoming: migrations; a refusal if a ready project's Postgres version isn't turned on; running backups and
+ * restores marked failed, and the backups that were on the old VPS forgotten (their files went with it); project rows
+ * that weren't ready removed; then the key check, or without the key, everything sealed with the lost key replaced;
+ * and the storage secret sealed again with the one this run was given.
  */
 async function prepareIncoming(c: Ctx): Promise<void> {
   const { config } = c;
   const db = poolOn(config, INCOMING);
   try {
     await runMigrations(db, MIGRATIONS_DIR);
+    const projects = new ProjectRepo(db, config.secretKey);
+    await refuseVersionsOff(config, projects);
     const backups = new BackupRepo(db);
     await backups.markRunningFailed(INTERRUPTED);
     const jobs = new RestoreJobRepo(db);
@@ -257,7 +274,6 @@ async function prepareIncoming(c: Ctx): Promise<void> {
     const forgotten = await backups.deleteInLocation('local');
     if (forgotten > 0) c.log(`Forgot ${forgotten} backup(s) that were stored on the old VPS: their files were lost with it`);
 
-    const projects = new ProjectRepo(db, config.secretKey);
     // Half-made or half-deleted on the old VPS. Their backups stay, as a deleted project's do.
     for (const p of await projects.listInterrupted()) {
       await backups.orphanProject(p.id, new Date(Date.now() + p.retentionDays * DAY_MS));
@@ -271,14 +287,15 @@ async function prepareIncoming(c: Ctx): Promise<void> {
         if (e instanceof StartupError) throw new DrError(OTHER_KEY);
         throw e;
       }
-      return;
+    } else {
+      await new AdminRepo(db, config.secretKey).deleteAll();
+      // With no admin left to open, the check value is sealed afresh for this key.
+      await db.query("delete from setting where key = 'key_check'");
+      await checkSecretKey(db, config.secretKey);
+      for (const p of await projects.listReady()) await projects.setPassword(p.id, generateProjectPassword());
     }
-    await new AdminRepo(db, config.secretKey).deleteAll();
-    // With no admin left to open, the check value is sealed afresh for this key.
-    await db.query("delete from setting where key = 'key_check'");
-    await checkSecretKey(db, config.secretKey);
+    // Ruling R24: the secret given has just read the bucket; the stored one may be stale (a key rotation since).
     await new BackupSettings(db, config.secretKey).resealSecret(c.storage.secretAccessKey);
-    for (const p of await projects.listReady()) await projects.setPassword(p.id, generateProjectPassword());
   } finally {
     await db.end();
   }
@@ -290,6 +307,7 @@ async function restoreProjects(c: Ctx, store: BackupStore, manifest: Manifest): 
   const meta = poolOn(config, config.metaDatabase);
   try {
     const repo = new ProjectRepo(meta, config.secretKey);
+    const backups = new BackupRepo(meta);
     const listed = new Map(manifest.projects.map((p) => [p.name, p.backup]));
     const result: DrResult = {
       restored: [], empty: [], skipped: [], passwords: c.withoutKey ? 'new' : 'original', adminNeedsSetup: false,
@@ -298,7 +316,10 @@ async function restoreProjects(c: Ctx, store: BackupStore, manifest: Manifest): 
       const outcome = await restoreProject(c, store, repo, p, listed.get(p.name) ?? null);
       if (outcome.kind === 'restored') result.restored.push(p.name);
       else if (outcome.kind === 'empty') result.empty.push(p.name);
-      else result.skipped.push({ name: p.name, reason: c.redact(outcome.reason) });
+      else {
+        const note = await removeProject(c, repo, backups, p);
+        result.skipped.push({ name: p.name, reason: c.redact(`${outcome.reason}${note}`) });
+      }
     }
     result.adminNeedsSetup = (await new AdminRepo(meta, config.secretKey).setupState()) !== 'done';
     return result;
@@ -307,9 +328,27 @@ async function restoreProjects(c: Ctx, store: BackupStore, manifest: Manifest): 
   }
 }
 
+/**
+ * A project that couldn't be restored leaves no ready row without its database (ruling R23): what this run made for
+ * it is dropped (only a role carrying its marker, and the database that role owns), its backups expire after its
+ * retention as a deleted project's do (they are listed with the deleted projects', to restore as new), and its row
+ * goes. Returns a note for the reason when the drop failed.
+ */
+async function removeProject(c: Ctx, repo: ProjectRepo, backups: BackupRepo, p: ProjectRow): Promise<string> {
+  let note = '';
+  try {
+    await dropOwnedProject(c.adminPool(p.majorVersion), { db: p.dbName, role: p.roleName, marker: `basalt:project:${p.id}` });
+  } catch (e) {
+    note = ` Its role and database ${p.dbName} on Postgres ${p.majorVersion} couldn't be removed; drop them by hand: ${reason(e)}`;
+  }
+  await backups.orphanProject(p.id, new Date(Date.now() + p.retentionDays * DAY_MS));
+  await repo.delete(p.id);
+  return note;
+}
+
+/** Every major is turned on here (refuseVersionsOff ran before the swap). */
 async function restoreProject(c: Ctx, store: BackupStore, repo: ProjectRepo, p: ProjectRow, backup: Dump | null): Promise<Outcome> {
   const skipped = (why: string): Outcome => ({ kind: 'skipped', reason: why });
-  if (!c.config.pgVersions.includes(p.majorVersion)) return skipped(`Postgres ${p.majorVersion} isn't turned on`);
   c.log(`Restoring ${p.name} on Postgres ${p.majorVersion}`);
   let password: string | null;
   try {
@@ -318,32 +357,24 @@ async function restoreProject(c: Ctx, store: BackupStore, repo: ProjectRepo, p: 
     return skipped("Its stored password doesn't open with this BASALT_SECRET_KEY");
   }
   if (password === null) return skipped('It has no stored password');
-  const pool = c.adminPool(p.majorVersion);
-  const spec = {
-    db: p.dbName, role: p.roleName, verifier: scramVerifier(password), connectionLimit: p.connectionLimit, marker: `basalt:project:${p.id}`,
-  };
   try {
-    await createRoleAndDatabase(pool, spec);
+    await createRoleAndDatabase(c.adminPool(p.majorVersion), {
+      db: p.dbName, role: p.roleName, verifier: scramVerifier(password), connectionLimit: p.connectionLimit, marker: `basalt:project:${p.id}`,
+    });
   } catch (e) {
     return skipped(`Couldn't create its role and database on Postgres ${p.majorVersion}: ${reason(e)}`);
   }
   if (backup === null) return { kind: 'empty' };
   const login = { user: p.roleName, password };
-  let empty = true;
   try {
     await withVerifiedCopy(c, store, backup, async (copy, verified) => {
       // As the project's own login, never the admin with --role (ruling R20): the dump's data is the app's.
       const loaded = await loadArchive(c.tools, copy, { major: p.majorVersion, database: p.dbName, login }, restoreArgs(null));
-      try {
-        checkLoaded(backup.sha256, verified, loaded);
-      } catch (e) {
-        // pg_restore read other bytes than were checked: what they loaded mustn't stay.
-        empty = await dropOwnedProject(pool, spec).then(() => createRoleAndDatabase(pool, spec)).then(() => true, () => false);
-        throw e;
-      }
+      // If pg_restore read other bytes than were checked, removeProject drops what they loaded.
+      checkLoaded(backup.sha256, verified, loaded);
     });
   } catch (e) {
-    return skipped(`${reason(e)} ${empty ? 'Its database was created empty.' : `Drop the database ${p.dbName} on Postgres ${p.majorVersion} by hand.`}`);
+    return skipped(reason(e));
   }
   return { kind: 'restored' };
 }
@@ -354,6 +385,10 @@ function summarize(c: Ctx, r: DrResult): void {
   c.log(n === 0 ? 'No project was restored from a backup' : `Restored ${n} ${n === 1 ? 'project' : 'projects'}: ${r.restored.join(', ')}`);
   if (r.empty.length > 0) c.log(`Created empty, as the recovery list has no backup of them: ${r.empty.join(', ')}`);
   for (const s of r.skipped) c.log(`Skipped ${s.name}: ${s.reason}`);
+  if (r.skipped.length > 0) {
+    c.log(`${r.skipped.length === 1 ? 'The skipped project was' : 'The skipped projects were'} removed: `
+      + "the backups are listed with the deleted projects' in Settings → Backups, to restore as a new project");
+  }
   c.log(r.passwords === 'original'
     ? 'Project passwords are the original ones: apps connect as before once they reach this VPS'
     : "Every project has a new password: copy each one from its project's page in the dashboard into its app");

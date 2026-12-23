@@ -223,6 +223,31 @@ async function expectUntouched(): Promise<void> {
 }
 
 /**
+ * Ruling R23: shop couldn't be restored, so it is gone: no row, role or database; its cloud backups kept as a deleted
+ * project's (no project, expiring after its retention), and the summary says where to find them.
+ */
+async function expectShopRemoved(lines: string[]): Promise<void> {
+  const meta = newMeta();
+  const repo = new ProjectRepo(meta, KEY);
+  expect(await repo.getReady('shop')).toBeNull();
+  expect((await repo.listReady()).map((p) => p.name)).toEqual(['legacy']);
+  const cloudIds = oldBackups.filter((b) => b.projectId === shop.id && b.location !== 'local').map((b) => b.id);
+  expect(cloudIds.length).toBeGreaterThan(0);
+  const kept = (await new BackupRepo(meta).listAll()).filter((r) => cloudIds.includes(r.id));
+  expect(kept.map((r) => r.id)).toEqual(cloudIds);
+  const expiry = Date.now() + shop.retentionDays * 86_400_000;
+  for (const r of kept) {
+    expect(r).toMatchObject({ projectId: null, projectName: 'shop' });
+    expect(Math.abs(r.expiresAt!.getTime() - expiry)).toBeLessThan(10 * 60_000);
+  }
+  expect(await projectRoles(new18)).toEqual([]);
+  expect(await databases(new18)).toEqual(['basalt']);
+  expect(await readdir(newRoot)).toEqual([]);
+  expect(lines.join('\n')).toMatch(/The skipped project was removed: .*Settings → Backups/);
+  expectNoSecrets(lines);
+}
+
+/**
  * A copy of the old recovery list and its dumps under `prefix`, the list edited by `edit` and signed with the
  * recovery kit's key: a bucket whose list is genuine but whose dumps don't match it.
  */
@@ -400,6 +425,14 @@ describe('restoreFromStorage', { timeout: 300_000 }, () => {
     expect(await readdir(newRoot)).toEqual([]);
     expectNoSecrets(lines);
     expect(lines.join('\n')).toContain('Restored 2 projects: legacy, shop');
+
+    // Ruling R24: the storage secret is sealed again with the one the command was given (a fresh seal, not the old
+    // install's bytes), and opens to it.
+    const sealed = "select value->'remote'->>'secretSealed' as s from setting where key = 'backup_storage'";
+    const [now, before] = [(await meta.query<{ s: string }>(sealed)).rows[0]!.s, (await oldMeta.query<{ s: string }>(sealed)).rows[0]!.s];
+    expect(now).toBeTruthy();
+    expect(now).not.toBe(before);
+    expect(await new BackupSettings(meta, KEY).getStorage()).toMatchObject({ mode: 's3', remote: { secretAccessKey: minio.remote.secretAccessKey } });
   });
 
   it("a planted function that escalates inside a --role restore leaves the project's role without superuser (R20)", async () => {
@@ -475,16 +508,18 @@ describe('restoreFromStorage', { timeout: 300_000 }, () => {
     expectNoSecrets(lines);
   });
 
-  it("a project on a version that isn't turned on is skipped with a reason", async () => {
+  it("a project on a version that isn't turned on refuses the run before anything changes (R23)", async () => {
     const config = newConfig({ pgVersions: [18], pgEndpoints: { 18: new18.endpoint }, pgPublishedPorts: { 18: 5418 } });
-    const { lines, done } = recover({ config });
-    expect(await done).toEqual({
-      restored: ['shop'], empty: [], skipped: [{ name: 'legacy', reason: "Postgres 17 isn't turned on" }], passwords: 'original', adminNeedsSetup: false,
-    });
-    expect(lines.join('\n')).toContain("legacy: Postgres 17 isn't turned on");
-    expect(await projectRoles(new17)).toEqual([]);
-    expect(await databases(new17)).toEqual([]);
-    expect(await contents('new', shop)).toEqual(oldShop);
+    const { tools, runs } = recordingTools();
+    await expect(recover({ config, tools }).done).rejects.toThrow(
+      'Turn on Postgres 17 in BASALT_PG_VERSIONS (used by legacy), restart, and run restore-from-storage again. Nothing was changed.');
+    // Only Basalt's own dump was loaded (into basalt_incoming, now dropped); no project's role or database was made.
+    expect(runs.map((r) => r.database)).toEqual(['basalt_incoming']);
+    await expectUntouched();
+
+    // With the version turned on, the same bucket restores.
+    expect(await recover().done).toMatchObject({ restored: ['legacy', 'shop'], skipped: [] });
+    expect(await contents('new', legacy)).toEqual(oldLegacy);
   });
 
   it('a bucket without a recovery list is refused', async () => {
@@ -511,30 +546,26 @@ describe('restoreFromStorage', { timeout: 300_000 }, () => {
     expect(job!.error).not.toBeNull();
   });
 
-  it("a project dump that doesn't match its checksum is skipped before pg_restore reads it", async () => {
+  it("a project dump that doesn't match its checksum is skipped before pg_restore reads it, and the project removed", async () => {
     await signedCopy('bad-project/', (body) => ({
       ...body, projects: body.projects.map((p) => (p.name === 'shop' ? { ...p, backup: { ...p.backup, sha256: OTHER_SHA } } : p)),
     }));
     const { tools, runs } = recordingTools();
-    const result = await recover({ prefix: 'bad-project/', tools }).done;
+    const { lines, done } = recover({ prefix: 'bad-project/', tools });
+    const result = await done;
     expect(result.restored).toEqual(['legacy']);
     expect(result.skipped).toEqual([{ name: 'shop', reason: expect.stringContaining("doesn't match its checksum") }]);
     expect(runs.map((r) => r.database)).toEqual(['basalt_incoming', 'legacy']);
-    // The project is there with its own password and an empty database, for a restore from an older backup.
-    expect(await query(new18, 'shop', "select pg_catalog.count(*)::int as n from pg_catalog.pg_class where relnamespace = 'public'::regnamespace",
-      [], { user: shop.roleName, password: shopPassword })).toEqual([{ n: 0 }]);
-    expect(await readdir(newRoot)).toEqual([]);
+    await expectShopRemoved(lines);
   });
 
-  it('a copy that changes between its check and pg_restore leaves its project empty', async () => {
+  it('a copy that changes between its check and pg_restore removes its project', async () => {
     // pg_restore reads the copies of meta, legacy, then shop: shop's read gets legacy's dump.
-    const result = await recover({ local: new SwappingStore(3) }).done;
+    const { lines, done } = recover({ local: new SwappingStore(3) });
+    const result = await done;
     expect(result.restored).toEqual(['legacy']);
-    expect(result.skipped).toEqual([{ name: 'shop', reason: expect.stringMatching(/doesn't match its checksum.*created empty/) }]);
-    expect(await query(new18, 'shop', "select pg_catalog.count(*)::int as n from pg_catalog.pg_class where relnamespace = 'public'::regnamespace",
-      [], { user: shop.roleName, password: shopPassword })).toEqual([{ n: 0 }]);
-    expect(await projectRoles(new18)).toEqual([{ rolname: 'shop', rolsuper: false }]);
-    expect(await readdir(newRoot)).toEqual([]);
+    expect(result.skipped).toEqual([{ name: 'shop', reason: expect.stringContaining("doesn't match its checksum") }]);
+    await expectShopRemoved(lines);
   });
 
   it("a meta dump that doesn't match its checksum stops the run before anything changes", async () => {
