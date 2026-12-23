@@ -8,7 +8,7 @@ import { AppError } from '../errors.js';
 import { projectLoginMessage } from '../projects/login-errors.js';
 import type { AdminPools } from '../servers/admin-pools.js';
 import { codePointToCharOffset, type Analysis } from './analyze.js';
-import { connectAsProject, type ProjectLogin } from './connect.js';
+import { connectAsProject, RAW_TEXT, type ProjectLogin } from './connect.js';
 import { typeLabel } from './types.js';
 
 export const GRID_ROWS = 1000;
@@ -60,8 +60,6 @@ interface Executed { fields: Array<{ name: string; dataTypeID: number }>; rows: 
 
 const OPENS = new Set(['TRANS_STMT_BEGIN', 'TRANS_STMT_START']);
 const CLOSES = new Set(['TRANS_STMT_COMMIT', 'TRANS_STMT_ROLLBACK', 'TRANS_STMT_PREPARE', 'TRANS_STMT_COMMIT_PREPARED', 'TRANS_STMT_ROLLBACK_PREPARED']);
-/** Every value as Postgres's own text: no number, date or JSON parsing, so nothing loses digits or shape. */
-const RAW_TEXT = { getTypeParser: () => (v: string) => v } as unknown as pg.CustomTypesConfig;
 
 /** Cuts at `max` UTF-16 units without leaving half a surrogate pair. */
 function cutCell(v: string): string {
@@ -329,7 +327,8 @@ function stopError(why: 'cancelled' | 'timeout', target: RunTarget | null, state
 
 interface PgError { message?: string; code?: string; detail?: string; hint?: string; position?: string }
 
-function toSqlError(e: unknown, s: Stmt | null, readOnly: boolean): SqlError {
+/** A pg error as the editor shows it; `s` maps Postgres's position (characters, 1-based) into the run text. */
+export function toSqlError(e: unknown, s: Pick<Stmt, 'index' | 'text' | 'offset'> | null, readOnly: boolean): SqlError {
   const d = (e ?? {}) as PgError;
   const code = typeof d.code === 'string' && /^[0-9A-Z]{5}$/.test(d.code) ? d.code : null;
   const position = s && d.position ? s.offset + codePointToCharOffset(s.text, Number(d.position) - 1) : null;
