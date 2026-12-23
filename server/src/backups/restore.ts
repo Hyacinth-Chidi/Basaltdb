@@ -18,7 +18,7 @@ import type { ServerRegistry } from '../servers/registry.js';
 import type { SettingsRepo } from '../settings/settings-repo.js';
 import { formatBytes, LocalStore } from './local-store.js';
 import { restoreArgs, ToolError, type PgTools, type ToolRun, type ToolTarget } from './pg-tools.js';
-import type { JobQueue } from './queue.js';
+import { QueueStopped, type JobQueue } from './queue.js';
 import type { BackupRepo, BackupRow, RestoreJobRepo, RestoreJobRow, RestoreMode } from './repo.js';
 import { BackupBusy, type BackupService } from './service.js';
 import { hashingCounter, StorageError, type BackupStore, type PutResult } from './store.js';
@@ -30,6 +30,13 @@ const RESTORE_ROOM_FACTOR = 1.2;
 const RESTORE_ROOM_EXTRA = 256 * MiB;
 const DISK_FLOOR = 0.15;
 const DISK_CHECK_MS = 2000;
+/**
+ * A restore that left a project paused, or its database renamed away (Postgres went away mid-way, say), is repaired
+ * while Basalt runs, not only at the next start: tried again after this long, then twice as long each time, up to
+ * REPAIR_MAX_MS (final review I3).
+ */
+const REPAIR_FIRST_MS = 30_000;
+const REPAIR_MAX_MS = 5 * 60_000;
 const CHECKSUM_MISMATCH = "The backup doesn't match its checksum: it changed after it was taken, so it wasn't restored.";
 /**
  * The pause's second pass comes this long after the first: a session that passed the connection-limit check just
@@ -205,6 +212,8 @@ export interface RestoreServiceOptions {
   pgAdmin?: PgAdmin;
   /** How often the disk is checked while pg_restore loads. Default: DISK_CHECK_MS. */
   diskCheckMs?: number;
+  /** The first wait before repairing a restore left for recovery; it doubles up to REPAIR_MAX_MS. Default: REPAIR_FIRST_MS. */
+  repairEveryMs?: number;
 }
 
 /**
@@ -221,6 +230,10 @@ export class RestoreService {
   private readonly local: LocalStore;
   private readonly logger: HbaLogger;
   private readonly admin: PgAdmin;
+  /** Projects (queue keys) with a restore waiting to be repaired (scheduleRepair). */
+  private readonly repairing = new Set<string>();
+  private readonly repairTimers = new Set<NodeJS.Timeout>();
+  private repairsStopped = false;
 
   constructor(private readonly o: RestoreServiceOptions) {
     this.local = o.local ?? new LocalStore(o.config.localBackupDir);
@@ -269,23 +282,71 @@ export class RestoreService {
    */
   async recoverInterrupted(): Promise<void> {
     for (const job of await this.o.jobs.listRunning()) {
-      const detail = { mode: job.mode, backupId: job.backupId, target: job.targetName };
       try {
-        const succeeded = job.mode === 'replace' ? await this.recoverReplace(job) : await this.recoverNew(job);
-        await this.local.delete(stagingKey(job.id));
-        if (succeeded) {
-          await this.finish(job.id);
-          await audit(this.o.meta, { action: 'restore.succeeded', target: job.targetName, detail });
-          this.logger.info(`Restore ${job.id} of ${job.targetName} had gone through before a restart; it is now marked succeeded`);
-        } else {
-          await this.o.jobs.fail(job.id, 'Interrupted by a restart');
-          await audit(this.o.meta, { action: 'restore.failed', target: job.targetName, detail });
-          this.logger.warn(`Restore ${job.id} of ${job.targetName} was interrupted by a restart and is now marked failed`);
-        }
+        await this.settleLeftover(job, 'Interrupted by a restart', 'before a restart');
       } catch (e) {
         this.logger.error(`Could not clean up interrupted restore ${job.id} of ${job.targetName}; it stays running until the next start: ${reason(e)}`);
       }
     }
+  }
+
+  private refuseWhileRepairing(key: string): void {
+    if (this.repairing.has(key)) {
+      throw new AppError(409, 'busy', `${key} is being put right after a restore that stopped partway. Try again in a few minutes.`);
+    }
+  }
+
+  /** For shutdown: no repair (scheduleRepair) starts from now on. */
+  stopRepairs(): void {
+    this.repairsStopped = true;
+    for (const t of this.repairTimers) clearTimeout(t);
+    this.repairTimers.clear();
+  }
+
+  /**
+   * Finishes a running job whose own run couldn't: as succeeded if the restore had gone through, else as failed with
+   * `failMessage`, once the live database is back and the pause lifted. Throws when that cleanup fails.
+   */
+  private async settleLeftover(job: RestoreJobRow, failMessage: string, when: string): Promise<void> {
+    const detail = { mode: job.mode, backupId: job.backupId, target: job.targetName };
+    const succeeded = job.mode === 'replace' ? await this.recoverReplace(job) : await this.recoverNew(job);
+    await this.local.delete(stagingKey(job.id));
+    if (succeeded) {
+      await this.finish(job.id);
+      await audit(this.o.meta, { action: 'restore.succeeded', target: job.targetName, detail });
+      this.logger.info(`Restore ${job.id} of ${job.targetName} had gone through ${when}; it is now marked succeeded`);
+    } else {
+      await this.o.jobs.fail(job.id, failMessage);
+      await audit(this.o.meta, { action: 'restore.failed', target: job.targetName, detail });
+      this.logger.warn(`Restore ${job.id} of ${job.targetName} didn't go through (${failMessage}) and is now marked failed`);
+    }
+  }
+
+  /**
+   * After LeftForRecovery: the job is repaired as startup recovery would (settleLeftover), in its project's queue turn,
+   * after `delayMs` and again, ever less often, until that works. Meanwhile no restore starts on the project.
+   */
+  private scheduleRepair(jobId: number, key: string, delayMs: number): void {
+    if (this.repairsStopped) return;
+    this.repairing.add(key);
+    const timer = setTimeout(() => {
+      this.repairTimers.delete(timer);
+      const again = (): void => this.scheduleRepair(jobId, key, Math.min(delayMs * 2, REPAIR_MAX_MS));
+      this.o.queue.run(key, async () => {
+        const job = await this.o.jobs.get(jobId);
+        if (job && job.status === 'running') {
+          await this.settleLeftover(job, 'The restore stopped partway; the project was put back as it was', 'after all');
+        }
+      }).then(() => {
+        this.repairing.delete(key);
+      }, (e: unknown) => {
+        if (e instanceof QueueStopped) return;
+        this.logger.error(`Restore ${jobId} of ${key} still needs repairing; trying again in ${Math.round(Math.min(delayMs * 2, REPAIR_MAX_MS) / 1000)} s: ${reason(e)}`);
+        again();
+      });
+    }, delayMs);
+    timer.unref();
+    this.repairTimers.add(timer);
   }
 
   private async plan(backupId: number, req: z.infer<typeof requestSchema>): Promise<Plan> {
@@ -311,6 +372,7 @@ export class RestoreService {
     // Being deleted (or still being created): its database is about to change under the restore.
     if (project.status !== 'ready') throw new AppError(409, 'busy', `${project.name} is being changed right now. Try again when that has finished.`);
     if (this.o.queue.busy(project.name)) throw new BackupBusy(project.name);
+    this.refuseWhileRepairing(project.name);
     const pool = await this.online(project.majorVersion);
     // The live database may have shrunk since the backup (a mass DELETE, say): the load needs room for what it holds.
     const live = await this.admin.databaseSize(pool, project.dbName);
@@ -323,6 +385,7 @@ export class RestoreService {
     // The backup's project, while it exists, is busy for as long as this restore is queued or running.
     const key = backup.projectId === null ? null : backup.projectName;
     if (key !== null && this.o.queue.busy(key)) throw new BackupBusy(key);
+    if (key !== null) this.refuseWhileRepairing(key);
     const targetMajor = await this.targetMajor(backup.majorVersion, requested);
     const targetName = restoreProjectName(backup.projectName, backup.startedAt);
     const checked = validateProjectName(targetName);
@@ -403,7 +466,11 @@ export class RestoreService {
       if (plan.mode === 'replace') await this.replace(job, plan);
       else await this.intoNew(job, plan);
     } catch (e) {
-      if (e instanceof LeftForRecovery) return this.logger.error(e.message);
+      if (e instanceof LeftForRecovery) {
+        this.logger.error(e.message);
+        if (plan.key !== null) this.scheduleRepair(job.id, plan.key, this.o.repairEveryMs ?? REPAIR_FIRST_MS);
+        return;
+      }
       return this.failed(job, plan, ctx, jobError(e));
     }
     try {

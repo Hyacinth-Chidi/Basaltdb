@@ -141,6 +141,7 @@ export async function startServer(
         // The scheduler stops arming runs; the queue drains, its running pg_dump or pg_restore killed; once the run
         // under way has wound down (its last steps use the pools), the rest closes.
         const schedulerStopped = scheduler.stop();
+        restores.stopRepairs();
         tools.stop();
         await queue.shutdown();
         await schedulerStopped;

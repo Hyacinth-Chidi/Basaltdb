@@ -634,12 +634,40 @@ describe('RestoreService', { timeout: 300_000 }, () => {
     expect(await svc.get(view.id)).toMatchObject({ status: 'running', step: 'swapping' });
     expect(await databaseExists(pools.get(18), 'shop')).toBe(false);
 
+    svc.stopRepairs(); // this test is about startup recovery: the repair it would run meanwhile is the next test's
     await restores.recoverInterrupted();
     expect(await svc.get(view.id)).toMatchObject({ status: 'failed', error: 'Interrupted by a restart' });
     expect(await dbInfo(18, 'shop')).toEqual(infoBefore);
     expect(await contents(18, 'shop')).toEqual(atStart);
     expect(await tempDatabases(18)).toEqual([]);
     expect(await asShop('select 1 as ok')).toEqual([{ ok: 1 }]);
+  });
+
+  it("a pause that can't be lifted is lifted by the repair once Postgres answers again, without a restart (final review I3)", async () => {
+    const backup = await backups.backupProject(shop, 'manual');
+    let broken = true;
+    // Lifting the pause fails (Postgres went away, say) until `broken` is cleared; pausing (limit 0) still works.
+    const LIFT = /^ALTER ROLE "shop" CONNECTION LIMIT (?!0$)/;
+    const svc = restoreService({ pools: faultyPools((sql) => broken && LIFT.test(sql)), repairEveryMs: 1500 });
+    try {
+      const view = await svc.start(backup.id, REPLACE_SHOP, ctx);
+      expect(await idle('shop')).toBe(true);
+      // The swap went through, but the app can't connect yet: the job isn't over.
+      expect(await svc.get(view.id)).toMatchObject({ status: 'running', step: 'done' });
+      expect((await roleInfo(18, 'shop'))!.rolconnlimit).toBe(0);
+      // While it waits to be repaired, nothing else may start on shop.
+      await expect(svc.start(backup.id, REPLACE_SHOP, ctx)).rejects.toMatchObject({ status: 409, code: 'busy' });
+
+      broken = false;
+      const done = await settle(view.id, svc);
+      expect(done).toMatchObject({ status: 'succeeded', step: 'done' });
+      expect((await roleInfo(18, 'shop'))!.rolconnlimit).toBe(shop.connectionLimit);
+      expect(await asShop('select 1 as ok')).toEqual([{ ok: 1 }]);
+      expect(await tempDatabases(18)).toEqual([]);
+    } finally {
+      broken = false;
+      svc.stopRepairs();
+    }
   });
 
   it('replace with a checksum mismatch drops the temporary database and leaves live untouched', async () => {
