@@ -84,7 +84,7 @@ export function guardReason(h: GuardHit): string {
     case 'truncate': return 'TRUNCATE removes every row at once.';
     case 'drop': return 'Dropping it removes it and everything in it.';
     case 'drop_column': return 'Every value in that column is lost.';
-    case 'unreadable': return "Its checker doesn't know this Postgres 19 syntax yet, so it can't tell whether the query removes data.";
+    case 'unreadable': return "Its checker couldn't read it: the syntax may be too new, or the query too deeply nested. So it can't tell whether the query removes data.";
   }
 }
 
@@ -210,7 +210,7 @@ const TRANSACTION_TAGS = new Set(['BEGIN', 'START', 'COMMIT', 'ROLLBACK', 'SAVEP
 
 /** Where a run stopped and what became of its changes. Someone decides from this whether to run it again. */
 export function runNote(r: SqlRunResult, readOnly: boolean): string | null {
-  if (!r.error) return r.rolledBack ? 'Changes in this run were rolled back.' : null;
+  if (!r.error) return r.rolledBack ? 'The transaction still open at the end was rolled back.' : null;
   if (r.error.statementIndex === null || r.statementCount < 2) return null;
   const where = `Statement ${r.error.statementIndex + 1} of ${r.statementCount}`;
   if (readOnly) return where;

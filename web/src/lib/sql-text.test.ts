@@ -60,7 +60,7 @@ describe('sql text helpers', () => {
     const unreadable = hit({ kind: 'unreadable', statementIndex: null, target: null });
     expect([guardTitle(unreadable), guardReason(unreadable)]).toEqual([
       "Basalt can't check this query",
-      "Its checker doesn't know this Postgres 19 syntax yet, so it can't tell whether the query removes data."]);
+      "Its checker couldn't read it: the syntax may be too new, or the query too deeply nested. So it can't tell whether the query removes data."]);
 
     expect(guardActionLabel([hit({ estimate: 48_213 })])).toBe('Delete 48k rows');
     expect(guardActionLabel([hit({ estimate: 1 })])).toBe('Delete 1 row');
@@ -189,7 +189,7 @@ describe('sql text helpers', () => {
       .toBe('Statement 2 of 3 · statements before it may have been kept');
     // A read-only run has nothing to keep.
     expect(runNote(result({ status: 'error', error: { ...failed, statementIndex: 1 }, statementCount: 3 }), true)).toBe('Statement 2 of 3');
-    expect(runNote(result({ rolledBack: true, statementCount: 2 }), false)).toBe('Changes in this run were rolled back.');
+    expect(runNote(result({ rolledBack: true, statementCount: 2 }), false)).toBe('The transaction still open at the end was rolled back.');
     expect(runNote(result({}), false)).toBeNull();
   });
 

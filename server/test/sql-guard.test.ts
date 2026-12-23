@@ -20,6 +20,12 @@ describe('guardHits', () => {
     ]);
   });
 
+  it('a query the parser gave up on asks on every version', async () => {
+    const text = `delete from orders where a = ${'('.repeat(20_000)}1${')'.repeat(20_000)}`;
+    expect(guardHits(await analyzeSql(text), text, 17, false).map((h) => h.kind)).toEqual(['unreadable']);
+    expect(guardHits(await analyzeSql(text), text, 18, false).map((h) => h.kind)).toEqual(['unreadable']);
+  });
+
   it('hit text is trimmed and cut at 2,048 characters', async () => {
     const text = `select 1;\n  delete from orders where false or ${"'x' = 'x' or ".repeat(300)}true is null and false\n\n; drop table t`;
     // The DELETE has a WHERE, so only the DROP asks; then a long DELETE without WHERE:

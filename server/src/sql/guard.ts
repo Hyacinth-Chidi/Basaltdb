@@ -16,13 +16,14 @@ export interface PendingHit extends Omit<GuardHit, 'estimate'> { relation: Guard
 const cut = (text: string) => Array.from(text.trim()).slice(0, HIT_TEXT_CHARS).join('');
 
 /**
- * What must be confirmed before a Read & write run. Text the parser can't read is sent whole (Postgres reports the
- * error) unless the server is newer than the parser: then it may be new syntax that removes data, so it asks.
+ * What must be confirmed before a Read & write run. Text with a syntax error is sent whole (Postgres reports it),
+ * unless Postgres might well read it: a server newer than the parser may know the syntax, and a parser that gave up
+ * says nothing about the text. Then it asks.
  */
 export function guardHits(analysis: Analysis, text: string, serverMajor: number, readOnly: boolean): PendingHit[] {
   if (readOnly) return [];
   if (!analysis.ok) {
-    return serverMajor > PARSER_MAJOR
+    return analysis.gaveUp || serverMajor > PARSER_MAJOR
       ? [{ statementIndex: null, kind: 'unreadable', text: cut(text), target: null, objectType: null, relation: null }]
       : [];
   }

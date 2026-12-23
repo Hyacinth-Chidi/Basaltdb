@@ -154,7 +154,7 @@ export async function startServer(
     runner = sqlRunner;
     const sql = new SqlService({
       config, meta, projects, projectRepo: repo, runner: sqlRunner, backups: backupRepo, restores: restoreJobs,
-      saved: new SavedQueryRepo(meta), history: new QueryHistoryRepo(meta),
+      saved: new SavedQueryRepo(meta), history: new QueryHistoryRepo(meta), logger: stderrLogger,
     });
     app = await buildApp({
       config, meta, admins: new AdminRepo(meta, config.secretKey), sessions: new SessionStore(meta),

@@ -36,30 +36,81 @@ function isTab(v: unknown): v is SqlTab {
     && (t.savedQueryId === null || typeof t.savedQueryId === 'number') && (t.savedSql === null || typeof t.savedSql === 'string');
 }
 
-/** The project's open tabs from the browser; anything missing, broken or empty gives one empty Read & write tab. */
-export function loadTabs(project: string, storage: Storage): TabsState {
+/** The project's open tabs from the browser, or null when they are missing, broken or empty. */
+function readTabs(project: string, storage: Storage): TabsState | null {
   try {
     const raw = storage.getItem(storageKey(project));
-    if (raw === null) return single();
+    if (raw === null) return null;
     const parsed = JSON.parse(raw) as { tabs?: unknown; activeId?: unknown };
-    if (!Array.isArray(parsed.tabs) || parsed.tabs.length === 0 || !parsed.tabs.every(isTab)) return single();
+    if (!Array.isArray(parsed.tabs) || parsed.tabs.length === 0 || !parsed.tabs.every(isTab)) return null;
     const tabs = parsed.tabs.slice(0, MAX_TABS).map((t) => ({
       id: t.id, title: t.title, sql: t.sql, readOnly: t.readOnly, savedQueryId: t.savedQueryId, savedSql: t.savedSql,
     }));
     const activeId = tabs.some((t) => t.id === parsed.activeId) ? (parsed.activeId as string) : tabs[0]!.id;
     return { tabs, activeId };
   } catch {
-    return single();
+    return null;
   }
 }
 
-/** Keeps the tabs in the browser; a full or blocked storage is ignored (the tabs live on in memory). */
-export function saveTabs(project: string, state: TabsState, storage: Storage): void {
+/** The project's open tabs from the browser; without any, one empty Read & write tab. */
+export function loadTabs(project: string, storage: Storage): TabsState {
+  return readTabs(project, storage) ?? single();
+}
+
+/** Keeps the tabs in the browser. False when its storage is full or blocked: the tabs live on in memory. */
+export function saveTabs(project: string, state: TabsState, storage: Storage): boolean {
   try {
     storage.setItem(storageKey(project), JSON.stringify(state));
+    return true;
   } catch {
-    // Storage full or disabled: nothing to do.
+    return false;
   }
+}
+
+/** Whether a storage event is about this project's tabs. */
+export const isTabsKey = (project: string, key: string | null): boolean => key === storageKey(project);
+
+const sameTab = (a: SqlTab, b: SqlTab): boolean =>
+  a.id === b.id && a.title === b.title && a.sql === b.sql && a.readOnly === b.readOnly
+  && a.savedQueryId === b.savedQueryId && a.savedSql === b.savedSql;
+const sameTabs = (a: SqlTab[], b: SqlTab[]): boolean => a.length === b.length && a.every((t, i) => sameTab(t, b[i]!));
+
+/** This window's changes since `base` (opened, edited, closed), made to the tabs as another window left them. */
+function mergeTabs(base: TabsState, mine: TabsState, theirs: TabsState): TabsState {
+  const known = new Map(base.tabs.map((t) => [t.id, t]));
+  const here = new Map(mine.tabs.map((t) => [t.id, t]));
+  const there = new Set(theirs.tabs.map((t) => t.id));
+  const changed = (t: SqlTab) => { const was = known.get(t.id); return !was || !sameTab(was, t); };
+  const tabs = [
+    ...theirs.tabs.flatMap((t) => {
+      const own = here.get(t.id);
+      if (!own) return known.has(t.id) ? [] : [t];           // closed here, or opened there
+      return [changed(own) ? own : t];
+    }),
+    ...mine.tabs.filter((t) => !there.has(t.id) && changed(t)),   // opened here, or closed there but edited here since
+  ];
+  if (tabs.length === 0) return theirs;
+  if (tabs.some((t) => t.id === mine.activeId)) return { tabs, activeId: mine.activeId };
+  // The active tab was closed in the other window: the one that took its place.
+  const at = mine.tabs.findIndex((t) => t.id === mine.activeId);
+  return { tabs, activeId: tabs[Math.min(Math.max(at, 0), tabs.length - 1)]!.id };
+}
+
+/**
+ * Brings this window's tabs and the browser's copy together, so two windows on one project don't undo each other's
+ * work. `base` is what this window last knew the copy to hold: pass the returned one next time. `state` is `mine`
+ * itself when nothing changed here. Each window keeps its own active tab; the last one chosen is where a new one opens.
+ */
+export function syncTabs(project: string, base: TabsState, mine: TabsState, storage: Storage): { base: TabsState; state: TabsState } {
+  const stored = readTabs(project, storage);
+  const merged = stored === null ? mine : mergeTabs(base, mine, stored);
+  const state = merged.activeId === mine.activeId && sameTabs(merged.tabs, mine.tabs) ? mine : merged;
+  let kept = stored?.tabs ?? state.tabs;
+  if (stored === null || !sameTabs(state.tabs, stored.tabs) || state.activeId !== base.activeId) {
+    if (saveTabs(project, state, storage)) kept = state.tabs;
+  }
+  return { base: { tabs: kept, activeId: state.activeId }, state };
 }
 
 /** Opens a tab after the others and focuses it. At 20 tabs nothing changes. */

@@ -16,8 +16,8 @@ export interface CodeEditorHandle {
   focus(): void;
   /** Underlines the word at this offset until the next edit; null clears it. */
   markError(at: number | null): void;
-  /** Replaces the whole text as one undoable edit. */
-  replaceAll(text: string): void;
+  /** Replaces the whole text as one undoable edit; `quietly` leaves the focus where it is. */
+  replaceAll(text: string, quietly?: boolean): void;
   /** Types text at the cursor, over any selection. */
   insert(text: string): void;
 }
@@ -137,7 +137,7 @@ export function CodeEditor({ docId, value, onChange, onRun, schema, ref }: CodeE
       const range = to > from ? { from, to } : from > line.from ? { from: from - 1, to: from } : null;
       v.dispatch({ effects: [setError.of(range), EditorView.scrollIntoView(from, { y: 'nearest' })] });
     },
-    replaceAll: (text) => {
+    replaceAll: (text, quietly = false) => {
       const v = view.current;
       if (!v) return;
       v.dispatch({
@@ -146,7 +146,7 @@ export function CodeEditor({ docId, value, onChange, onRun, schema, ref }: CodeE
         // Undo takes back this edit alone, not the typing just before it.
         annotations: isolateHistory.of('full'),
       });
-      v.focus();
+      if (!quietly) v.focus();
     },
     insert: (text) => {
       const v = view.current;

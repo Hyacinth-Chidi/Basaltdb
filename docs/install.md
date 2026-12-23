@@ -134,8 +134,12 @@ Open a project and click **SQL Editor** in the sidebar. Type a query and press *
 
 - **Time:** a run stops after 60 seconds, counted over all its statements. Change it per project in the project's **Settings → Limits** (1–600 seconds).
 - **Locks:** a statement waits at most 10 seconds for a table that's in use, then gives up. Without that, an `ALTER TABLE` waiting behind a long query would make every query your app sends to that table wait too. If it happens, try again at a quiet time.
-- **At once:** at most 3 runs per project. Closing the browser tab cancels what is still running in it.
-- **Rows:** the grid shows the first 1,000. **Export CSV** and **Copy as JSON** go up to 100,000 when the run was one plain `SELECT` (Basalt runs it again, read-only); for anything else they give you the rows on screen, and the page says so.
+- **At once:** at most 3 runs per project. Leaving the editor page, or closing the browser tab, cancels what is still running in it.
+- **Rows:** the grid shows the first 1,000. **Export CSV** and **Copy as JSON** go up to 100,000 when the run was one plain `SELECT` (Basalt runs it again, read-only); for anything else they give you the rows on screen, and the page says so. A query stops once the grid is full, so a `SELECT` that calls a function on every row (say, one that sends or deletes something) runs it only for about the rows you see. The page says so when that happens.
+- **Exports:** the time limit counts how long Postgres works on the export, not how long you take to download it. One download may take up to 10 minutes.
+- **Size:** one row or value over 64 MB can't be shown or exported. Choose fewer columns, or part of one with `left(column, 1000)`.
+
+`COPY … TO STDOUT` and `COPY … FROM STDIN` don't work here. Use **Export CSV**, or `psql` for loading files.
 
 **Several statements** run all-or-nothing: if one fails, the ones before it are undone. If you write `BEGIN` and `COMMIT` yourself, the text runs exactly as you wrote it.
 
@@ -152,15 +156,16 @@ The dialog shows about how many rows it affects and the newest backup you could 
 - a `WHERE` that matches everything (`where true`)
 - deletes inside a function or a `DO` block
 - rows removed by `ON DELETE CASCADE`
+- `MERGE … THEN DELETE`
 
 Before a risky change, click **Back up now** on the project's Backups page.
 
-**Postgres 19 projects.** The check reads Postgres 18's syntax. If it can't read a query on a Postgres 19 project, it asks for the project name to be safe, even if the query is harmless.
+**Postgres 19 projects.** The check reads Postgres 18's syntax. If it can't read a query on a Postgres 19 project, it asks for the project name to be safe, even if the query is harmless. Run such a statement on its own: Basalt can't split text it can't read, and Postgres refuses several statements sent as one. The same goes, on any version, for a query too deeply nested to check.
 
 **What is kept, and where:**
 
 - **Saved queries** (up to 200 per project) and **History** (the last 500 runs per project, with each query's first 20,000 characters) are in Basalt's own database, so its nightly backup includes them. Deleting the project deletes them.
-- **Open tabs** stay in your browser, on that computer only.
+- **Open tabs** stay in your browser, on that computer only. Two windows on the same project share them: what you type, open or close in one shows in the other.
 - **The Activity log** (Settings → Activity log) records every Read & write run as `sql.run` and every confirmed safety check as `sql.guard_override`, with the start of the query. If you type a password into a query, it ends up in History and in the log.
 
 ## Backups

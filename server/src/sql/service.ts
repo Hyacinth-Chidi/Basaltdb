@@ -6,6 +6,7 @@ import type { BackupRepo, RestoreJobRepo } from '../backups/repo.js';
 import type { Config } from '../config.js';
 import { AppError } from '../errors.js';
 import { projectLoginMessage } from '../projects/login-errors.js';
+import type { HbaLogger } from '../hba/manager.js';
 import type { ProjectRepo, ProjectRow } from '../projects/repo.js';
 import type { ProjectService } from '../projects/service.js';
 import { analyzeSql, type Analysis } from './analyze.js';
@@ -14,7 +15,8 @@ import { explain } from './explain.js';
 import { exportQuery } from './export.js';
 import { estimateHits, guardHits } from './guard.js';
 import type { QueryHistoryRepo, SavedQueryRepo } from './repo.js';
-import { TRANSACTION_CONTROL_MESSAGE, toSqlError, type SqlRunner } from './runner.js';
+import { refusal, toSqlError, type SqlRunner } from './runner.js';
+import { ResultTooLargeError } from './rows-query.js';
 import { readSchema } from './schema.js';
 import { cutUtf8 } from './types.js';
 
@@ -25,8 +27,11 @@ export interface SqlServiceDeps {
   config: Config; meta: pg.Pool;
   projects: Pick<ProjectService, 'getReady'>; projectRepo: Pick<ProjectRepo, 'getPassword'>;
   runner: SqlRunner; backups: Pick<BackupRepo, 'latestSucceeded'>; restores: Pick<RestoreJobRepo, 'listRunning'>;
-  saved: SavedQueryRepo; history: QueryHistoryRepo;
+  saved: SavedQueryRepo; history: QueryHistoryRepo; logger: HbaLogger;
 }
+
+/** Postgres refused the query, or its result was too large: something to tell the owner, not a fault in Basalt. */
+const isQueryFailure = (e: unknown): boolean => e instanceof ResultTooLargeError || typeof (e as { code?: unknown }).code === 'string';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 /** `<project>-<local yyyymmdd-hhmm>`, the server's time zone. */
@@ -69,9 +74,8 @@ export class SqlService {
     const project = await this.o.projects.getReady(name);
     const analysis = await analyzeSql(req.sql);
     if (analysis.ok && analysis.statements.length === 0) throw new AppError(400, 'empty', "There's nothing to run.");
-    if (req.readOnly && analysis.ok && analysis.statements.some((s) => s.transactionKind)) {
-      throw new AppError(400, 'transaction_control', TRANSACTION_CONTROL_MESSAGE);
-    }
+    const refused = refusal(analysis, req.readOnly);
+    if (refused) throw refused;
     if (!req.readOnly) {
       const restoring = (await this.o.restores.listRunning()).some((j) => j.mode === 'replace' && j.targetProjectId === project.id);
       if (restoring) {
@@ -110,10 +114,11 @@ export class SqlService {
       { runId: req.runId, text: req.sql, readOnly: req.readOnly, analysis },
     );
     const last = result.statements[result.statements.length - 1];
+    // The run is over and may have changed data: a failure here must not read as a failed run, which invites another go.
     await this.o.history.add(project.id, {
       sql: req.sql, readOnly: req.readOnly, status: result.status, durationMs: result.durationMs,
       rowCount: last?.rowCount ?? result.rows?.rows.length ?? null, error: result.error?.message ?? null,
-    });
+    }).catch((e: unknown) => this.o.logger.error(`Could not add a run to ${project.name}'s query history: ${(e as Error).message}`));
     return result;
   }
 
@@ -135,7 +140,7 @@ export class SqlService {
     try {
       return await this.reading(project, (login) => readSchema(this.o.config, login));
     } catch (e) {
-      if (e instanceof AppError || typeof (e as { code?: unknown }).code !== 'string') throw e;
+      if (e instanceof AppError || !isQueryFailure(e)) throw e;
       throw new AppError(502, 'schema_failed', `Couldn't read the tables: ${(e as Error).message}`);
     }
   }
@@ -153,7 +158,7 @@ export class SqlService {
         contentType: format === 'csv' ? 'text/csv; charset=utf-8' : 'application/json; charset=utf-8',
       };
     } catch (e) {
-      if (e instanceof AppError || typeof (e as { code?: unknown }).code !== 'string') throw e;
+      if (e instanceof AppError || !isQueryFailure(e)) throw e;
       const sqlError = toSqlError(e, statement, true);
       throw new AppError(422, 'query_failed', sqlError.message, { sqlError });
     }

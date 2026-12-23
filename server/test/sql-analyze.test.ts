@@ -87,3 +87,28 @@ it('byteToCharOffset counts characters, not bytes', () => {
   expect(byteToCharOffset('éa', 2)).toBe(1);
   expect(byteToCharOffset('a😀b', 5)).toBe(3);
 });
+
+describe('what a run needs to know', () => {
+  it('COPY through the client is told apart from COPY to a file', async () => {
+    const s = await statements("copy t to stdout; copy t from stdin; copy (select 1) to stdout; copy t to '/tmp/x'; select 'copy t to stdout'");
+    expect(s.map((x) => x.clientCopy)).toEqual([true, true, true, false, false]);
+  });
+
+  it('a function call is found anywhere in the statement', async () => {
+    const s = await statements('select 1; select note(g) from t; select * from t where a = (select max(a) from t); select a + 1 from t');
+    expect(s.map((x) => x.callsFunction)).toEqual([false, true, true, false]);
+  });
+
+  it('a very long expression is read, not overflowed on', async () => {
+    const [s] = await statements(`delete from t where a = ${'1+'.repeat(5000)}note(1)`);
+    expect(s).toMatchObject({ type: 'DeleteStmt', callsFunction: true, guard: [] });
+  });
+
+  it('a parser that ran into its own limit is told apart from a syntax error', async () => {
+    const deep = `select ${'('.repeat(20_000)}1${')'.repeat(20_000)}`;
+    const long = `select ${'1+'.repeat(60_000)}1`;
+    expect(await analyzeSql('selec 1')).toMatchObject({ ok: false, gaveUp: false });
+    expect(await analyzeSql(deep)).toMatchObject({ ok: false, gaveUp: true });
+    expect(await analyzeSql(long)).toMatchObject({ ok: false, gaveUp: true });
+  });
+});

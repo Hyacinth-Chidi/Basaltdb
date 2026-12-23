@@ -49,7 +49,7 @@ export async function readSchema(config: Config, login: ProjectLogin): Promise<S
       return table;
     });
     if (tables.length) {
-      const cols = await extendedQuery(c, COLUMNS, [[...byOid.keys()]], 200_000);
+      const cols = await extendedQuery(c, COLUMNS, [`{${[...byOid.keys()].join(',')}}`], 200_000);
       for (const [oid, name, type, notNull, pk] of cols) {
         const col: SqlSchemaColumn = { name: name!, type: typeLabel(type!), nullable: notNull !== 'true', primaryKey: pk === 'true' };
         byOid.get(oid!)?.columns.push(col);

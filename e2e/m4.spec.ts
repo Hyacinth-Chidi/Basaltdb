@@ -24,6 +24,7 @@ let watch: ConsoleWatch;
 let password = '';
 
 const sqlEditor = (p: Page) => p.getByRole('textbox', { name: 'SQL', exact: true });
+const openTabs = (p: Page) => p.getByRole('tablist', { name: 'Open queries' }).getByRole('tab');
 const results = (p: Page) => p.getByRole('region', { name: 'Results' });
 
 /** Replaces the active tab's text and runs it with Ctrl + Enter. */
@@ -196,5 +197,40 @@ test.describe.serial('M4: the SQL editor', () => {
     await expect(row('sql.run', 'delete from doomed')).toHaveCount(1);
     // A read-only run changes nothing, so it isn't logged.
     await expect(row('sql.run', 'update items set label')).toHaveCount(0);
+  });
+
+  test('COPY through the browser is refused with a way out, and the dashboard stays up', async () => {
+    await page.goto(`/projects/${NAME}/sql`);
+    await freshTab(page);
+    await runSql(page, 'copy items to stdout');
+    await expect(results(page)).toContainText('Use Export CSV, or psql');
+    await runSql(page, 'select count(*) from items');
+    await expect(results(page).getByRole('status')).toHaveText(/^1 row ·/);
+  });
+
+  test('two windows on one project share their tabs', async () => {
+    await freshTab(page);
+    await sqlEditor(page).fill('select 1 as from_the_first');
+    const other = await context.newPage();
+    const otherWatch = watchConsole(other);
+    try {
+      await other.goto(page.url());
+      await expect(sqlEditor(other)).toHaveText('select 1 as from_the_first');
+      const tabsBefore = await openTabs(page).count();
+      await freshTab(other);
+      await sqlEditor(other).fill('select 2 as from_the_second');
+      await expect(openTabs(page)).toHaveCount(tabsBefore + 1);
+      // The same tab, changed in the other window, shows the change here too; and the other way round.
+      await sqlEditor(page).fill('select 3 as changed_here');
+      await openTabs(other).nth(tabsBefore - 1).click();
+      await expect(sqlEditor(other)).toHaveText('select 3 as changed_here');
+      await sqlEditor(other).fill('select 4 as changed_there');
+      await expect(sqlEditor(page)).toHaveText('select 4 as changed_there');
+      otherWatch.assertClean();
+    } finally {
+      await other.close();
+    }
+    await page.reload();
+    await expect(sqlEditor(page)).toHaveText('select 4 as changed_there');
   });
 });

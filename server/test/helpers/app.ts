@@ -133,7 +133,7 @@ export async function makeTestApp(
     const runner = new SqlRunner({ config, pools });
     const sql = new SqlService({
       config, meta: pool, projects, projectRepo: repo, runner, backups: backupRepo, restores: restoreJobs,
-      saved: new SavedQueryRepo(pool), history: new QueryHistoryRepo(pool),
+      saved: new SavedQueryRepo(pool), history: new QueryHistoryRepo(pool), logger: quiet,
     });
     const deps: AppDeps = {
       config, meta: pool, admins: new AdminRepo(pool, config.secretKey), sessions,

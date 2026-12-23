@@ -11,7 +11,7 @@ import { EditorTabs } from '../../components/sql/EditorTabs';
 import { EditorToolbar } from '../../components/sql/EditorToolbar';
 import { GuardDialog } from '../../components/sql/GuardDialog';
 import { HistoryList } from '../../components/sql/HistoryList';
-import { messageOf } from '../../components/sql/message';
+import { messageOf, runFailure } from '../../components/sql/message';
 import { ResultActions } from '../../components/sql/ResultActions';
 import { ResultsPanel, type ResultsView, type TabRun } from '../../components/sql/ResultsPanel';
 import { SavedQueries } from '../../components/sql/SavedQueries';
@@ -19,7 +19,7 @@ import { SaveQueryDialog } from '../../components/sql/SaveQueryDialog';
 import { SchemaPanel } from '../../components/sql/SchemaPanel';
 import { Button, toast } from '../../components/ui';
 import {
-  closeTab, forgetSaved, loadTabs, makeId, MAX_TABS, newTab, openSaved, renameSaved, saveTabs, tabSaved, updateTab, type TabsState,
+  closeTab, forgetSaved, isTabsKey, loadTabs, makeId, MAX_TABS, newTab, openSaved, renameSaved, syncTabs, tabSaved, updateTab, type TabsState,
 } from '../../lib/sql-tabs';
 import { lineCol, runText, suggestedName } from '../../lib/sql-text';
 
@@ -63,7 +63,37 @@ function SqlEditor({ name }: { name: string }) {
   const namingTab = tabs.tabs.find((t) => t.id === naming);
   const running = new Set(Object.entries(runs).filter(([, r]) => r.kind === 'running').map(([id]) => id));
 
-  useEffect(() => saveTabs(name, tabs, localStorage), [name, tabs]);
+  // Keeps the tabs in the browser, and in step with another window open on this project.
+  const latestTabs = useRef(tabs);
+  latestTabs.current = tabs;
+  const keptTabs = useRef(tabs);
+  const sync = useCallback(() => {
+    const mine = latestTabs.current;
+    const { base, state } = syncTabs(name, keptTabs.current, mine, localStorage);
+    keptTabs.current = base;
+    if (state === mine) return;
+    setTabs(state);
+    // The editor takes a new text only with a new tab, so one changed elsewhere is put in (undo brings the old one back).
+    const showing = state.tabs.find((t) => t.id === mine.activeId);
+    if (showing && editor.current && showing.sql !== editor.current.doc()) editor.current.replaceAll(showing.sql, true);
+  }, [name]);
+  useEffect(sync, [sync, tabs]);
+  useEffect(() => {
+    const changed = (e: StorageEvent) => { if (isTabsKey(name, e.key)) sync(); };
+    window.addEventListener('storage', changed);
+    return () => window.removeEventListener('storage', changed);
+  }, [name, sync]);
+
+  // A closed tab, here or in another window, takes its query and its question with it.
+  useEffect(() => {
+    const isOpen = (id: string) => tabs.tabs.some((t) => t.id === id);
+    for (const [id, { abort }] of pending.current) {
+      if (isOpen(id)) continue;
+      abort.abort();
+      pending.current.delete(id);
+    }
+    setGuarded((all) => (all.every((g) => isOpen(g.job.tabId)) ? all : all.filter((g) => isOpen(g.job.tabId))));
+  }, [tabs]);
 
   // Leaving the editor ends its queries: their results have nowhere to go, and no page left could cancel them.
   useEffect(() => {
@@ -118,7 +148,7 @@ function SqlEditor({ name }: { name: string }) {
         }
         return;
       }
-      setRun(job.tabId, { kind: 'refused', message: messageOf(e) });
+      setRun(job.tabId, { kind: 'refused', message: runFailure(e, job.readOnly) });
     } finally {
       if (pending.current.get(job.tabId)?.runId === job.runId) pending.current.delete(job.tabId);
     }
@@ -221,8 +251,6 @@ function SqlEditor({ name }: { name: string }) {
   }
 
   function close(id: string): void {
-    pending.current.get(id)?.abort.abort();
-    pending.current.delete(id);
     setRuns(({ [id]: _closed, ...rest }) => rest);
     setTabs((s) => closeTab(s, id));
   }

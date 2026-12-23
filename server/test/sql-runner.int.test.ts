@@ -93,7 +93,7 @@ describe('results', () => {
     const r = await run('begin; insert into t values (10)');
     expect(r.status).toBe('ok');
     expect(r.rolledBack).toBe(true);
-    expect(r.notices).toContain('The run ended inside BEGIN with no COMMIT, so it was rolled back.');
+    expect(r.notices).toContain('The run ended inside a transaction with no COMMIT, so what ran in that transaction was rolled back.');
     expect(await count('t')).toBe(3);
   });
 
@@ -131,14 +131,14 @@ describe('read-only', () => {
 });
 
 describe('errors', () => {
-  it('a statement the server reads as two is refused, not run', async () => {
+  it('text the server would read as two statements is not run', async () => {
     const text = "SET standard_conforming_strings = off; SELECT 'x\\''; DELETE FROM t; --'";
     const a = await analyzeSql(text);
     expect(a.ok && a.statements.length).toBe(2);
     expect(a.ok && a.statements.flatMap((s) => s.guard)).toEqual([]);
     const r = await run(text);
     expect(r.status).toBe('error');
-    expect(r.error!.code).toBe('42601');
+    expect(r.error!.message).toMatch(/can’t check/);
     expect(r.rolledBack).toBe(true);
     expect(await count('t')).toBe(3);
   });

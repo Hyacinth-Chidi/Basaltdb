@@ -5,7 +5,7 @@ import type { ProjectRow } from '../src/projects/repo.js';
 import { AdminPools } from '../src/servers/admin-pools.js';
 import { analyzeSql } from '../src/sql/analyze.js';
 import type { ProjectLogin } from '../src/sql/connect.js';
-import { MAX_RUNS_PER_PROJECT, signalCancel, SqlRunner, type RunTarget } from '../src/sql/runner.js';
+import { MAX_RUNS_PER_PROJECT, signalSession, SqlRunner, type RunTarget } from '../src/sql/runner.js';
 import { makeTestApp, type TestApp } from './helpers/app.js';
 
 let t: TestApp;
@@ -97,16 +97,18 @@ describe('cancel', () => {
     } finally { await other.end(); }
   });
 
-  it('cancel matches pid, application_name and role', async () => {
+  it('cancel matches pid, start time and role', async () => {
     const other = await otherSession();
     try {
       const pid = (other as unknown as { processID: number }).processID;
       const sleeping = other.query('select pg_sleep(2)');
       await until(async () => (await runningSleeps()) === 1);
       // The pid is right but the session isn't the run's: a reused pid must not be cancelled.
-      expect(await signalCancel(pools.get(18), { pid, appName: 'basalt-sql-gone-run', role: login.user })).toBe(false);
-      expect(await signalCancel(pools.get(18), { pid, appName: 'the-app', role: 'someone_else' })).toBe(false);
+      const { rows: [me] } = await pools.get(18).query<{ s: string }>("select extract(epoch from backend_start)::text s from pg_stat_activity where pid = $1", [pid]);
+      expect(await signalSession(pools.get(18), { pid, startedAt: '1700000000.123456', role: login.user }, 'cancel')).toBe(false);
+      expect(await signalSession(pools.get(18), { pid, startedAt: me!.s, role: 'someone_else' }, 'terminate')).toBe(false);
       await expect(sleeping).resolves.toBeDefined();
+      expect(await signalSession(pools.get(18), { pid, startedAt: me!.s, role: login.user }, 'cancel')).toBe(true);
     } finally { await other.end(); }
   });
 });

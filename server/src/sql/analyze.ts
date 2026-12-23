@@ -25,12 +25,17 @@ export interface AnalyzedStatement {
   transactionKind: string | null;
   /** A SelectStmt with no INTO, no FOR UPDATE/SHARE and no INSERT/UPDATE/DELETE/MERGE anywhere inside. */
   plainRead: boolean;
+  /** COPY … TO STDOUT or FROM STDIN: its data would go through the client. */
+  clientCopy: boolean;
+  /** Calls a function somewhere, so running it can do more than read. */
+  callsFunction: boolean;
   guard: GuardFinding[];
 }
 
 export type Analysis =
   | { ok: true; statements: AnalyzedStatement[] }
-  | { ok: false; message: string; position: number | null };
+  /** `gaveUp`: not a syntax error, the parser ran into a limit of its own, so the text may be fine for Postgres. */
+  | { ok: false; message: string; position: number | null; gaveUp: boolean };
 
 type Node = Record<string, unknown>;
 interface RawStmt { stmt: Node; stmt_location?: number; stmt_len?: number }
@@ -65,6 +70,7 @@ export async function analyzeSql(sql: string): Promise<Analysis> {
       ok: false,
       message: err.message ?? String(e),
       position: typeof at === 'number' && at >= 0 ? codePointToCharOffset(sql, at) : null,
+      gaveUp: err.sqlDetails === undefined || /^(memory exhausted|stack depth|out of memory)/.test(err.message ?? ''),
     };
   }
   const buf = Buffer.from(sql, 'utf8');
@@ -78,6 +84,8 @@ export async function analyzeSql(sql: string): Promise<Analysis> {
       index, text, offset, length: text.length, type,
       transactionKind: type === 'TransactionStmt' ? String((body as Node).kind ?? '') || null : null,
       plainRead: type === 'SelectStmt' && !writesOrLocks(raw.stmt),
+      clientCopy: type === 'CopyStmt' && (body as Node).filename === undefined,
+      callsFunction: contains(raw.stmt, 'FuncCall'),
       guard: findings(type, body as Node, raw.stmt),
     };
   });
@@ -182,16 +190,28 @@ function explainRuns(e: Node): boolean {
 }
 
 /** Visits every parse node (`{ Type: body }`) under `n`, skipping what an EXPLAIN without ANALYZE never runs. */
-function walk(n: unknown, visit: (type: string, body: Node) => void): void {
-  if (Array.isArray(n)) { for (const x of n) walk(x, visit); return; }
-  if (!n || typeof n !== 'object') return;
-  for (const [k, v] of Object.entries(n as Node)) {
-    if (/^[A-Z]/.test(k) && v && typeof v === 'object' && !Array.isArray(v)) {
-      if (k === 'ExplainStmt' && !explainRuns(v as Node)) continue;
-      visit(k, v as Node);
+function walk(root: unknown, visit: (type: string, body: Node) => void): void {
+  // Its own stack, not recursion: thousands of chained operators nest as deep as they are many.
+  const todo: unknown[] = [root];
+  while (todo.length > 0) {
+    const n = todo.pop();
+    if (!n || typeof n !== 'object') continue;
+    const inside: unknown[] = [];
+    for (const [k, v] of Object.entries(n)) {
+      if (/^[A-Z]/.test(k) && v && typeof v === 'object' && !Array.isArray(v)) {
+        if (k === 'ExplainStmt' && !explainRuns(v as Node)) continue;
+        visit(k, v as Node);
+      }
+      inside.push(v);
     }
-    walk(v, visit);
+    for (let i = inside.length - 1; i >= 0; i--) todo.push(inside[i]);   // so what is written first is visited first
   }
+}
+
+function contains(root: Node, type: string): boolean {
+  let found = false;
+  walk(root, (t) => { if (t === type) found = true; });
+  return found;
 }
 
 function writesOrLocks(root: Node): boolean {
