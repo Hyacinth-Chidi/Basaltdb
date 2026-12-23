@@ -114,12 +114,16 @@ describe('export', () => {
   });
 
   it('an export given up before its first byte is read closes its session', async () => {
-    const { stream } = await exportQuery(t.deps.config, login, await statement('select g from generate_series(1, 5000) g'), { format: 'csv', timeoutMs: 60_000 });
     const open = async () => Number((await as('admin', "select count(*) n from pg_stat_activity where application_name = 'basalt-sql-export'", 'postgres')).rows[0].n);
+    const allClosed = async () => {
+      for (let i = 0; i < 100 && (await open()) > 0; i++) await new Promise((r) => setTimeout(r, 50));
+      expect(await open()).toBe(0);
+    };
+    await allClosed();      // the exports before this one, read to their end
+    const { stream } = await exportQuery(t.deps.config, login, await statement('select g from generate_series(1, 5000) g'), { format: 'csv', timeoutMs: 60_000 });
     expect(await open()).toBe(1);
     stream.destroy();
-    for (let i = 0; i < 40 && (await open()) > 0; i++) await new Promise((r) => setTimeout(r, 50));
-    expect(await open()).toBe(0);
+    await allClosed();
   });
 
   it('export runs in a read-only session', async () => {

@@ -202,6 +202,7 @@ test.describe.serial('M4: the SQL editor', () => {
   test('COPY through the browser is refused with a way out, and the dashboard stays up', async () => {
     await page.goto(`/projects/${NAME}/sql`);
     await freshTab(page);
+    expectStatus(page, 400);
     await runSql(page, 'copy items to stdout');
     await expect(results(page)).toContainText('Use Export CSV, or psql');
     await runSql(page, 'select count(*) from items');
