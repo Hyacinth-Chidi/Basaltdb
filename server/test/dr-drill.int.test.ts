@@ -22,7 +22,7 @@ import { BackupRepo, NightlyRunRepo, RestoreJobRepo, type BackupRow } from '../s
 import { BackupScheduler } from '../src/backups/scheduler.js';
 import { BackupService } from '../src/backups/service.js';
 import { BackupSettings, type RemoteConfig } from '../src/backups/settings.js';
-import { readAll } from '../src/backups/store.js';
+import { readAll, StorageError, type PutResult } from '../src/backups/store.js';
 import type { Config } from '../src/config.js';
 import { createPool, ensureMetaDatabase, quoteIdent, runMigrations } from '../src/db/meta.js';
 import { HbaManager } from '../src/hba/manager.js';
@@ -703,6 +703,38 @@ describe('restoreFromStorage', { timeout: 300_000 }, () => {
     expect(resumed.lines.join('\n')).toContain('Continuing the recovery that stopped partway');
     await checkNoRecoveryInProgress(meta);
     expect(await databases(new18)).toEqual(['basalt', 'shop']);
+    expect(await readdir(newRoot)).toEqual([]);
+    expectNoSecrets([...stopped.lines, ...resumed.lines]);
+  });
+
+  it('a storage error while downloading a project dump stops the run partway, and a re-run restores it with its name and password (final review I2)', async () => {
+    // The 3rd and 4th staged copies fail as a dropped connection would: Basalt's own data, legacy, then shop and its retry.
+    let staged = 0;
+    const flaky = new (class extends LocalStore {
+      override async put(rel: string, body: Readable, opts: { signal?: AbortSignal } = {}): Promise<PutResult> {
+        if (rel.startsWith('.restore-dr-')) {
+          staged++;
+          if (staged === 3 || staged === 4) {
+            body.destroy();
+            throw new StorageError('other', 'read ECONNRESET');
+          }
+        }
+        return super.put(rel, body, opts);
+      }
+    })(newRoot, { statfs: plentyOfDisk });
+    const stopped = recover({ local: flaky });
+    await expect(stopped.done).rejects.toThrow(PARTWAY);
+    await expect(stopped.done).rejects.toThrow(/read ECONNRESET/);
+    expect(stopped.lines.filter((l) => l.startsWith('Downloading the backup of shop failed'))).toHaveLength(1);
+    expect(stopped.lines.join('\n')).not.toContain("Couldn't restore shop");
+
+    const resumed = recover();
+    expect(await resumed.done).toEqual({
+      restored: ['legacy', 'shop'], empty: [], skipped: [], passwords: 'original', adminNeedsSetup: false,
+    });
+    expect(await contents('new', shop)).toEqual(oldShop);
+    expect(await query(new18, shop.dbName, 'select current_user as me', [], { user: shop.roleName, password: shopPassword })).toEqual([{ me: 'shop' }]);
+    await checkNoRecoveryInProgress(newMeta());
     expect(await readdir(newRoot)).toEqual([]);
     expectNoSecrets([...stopped.lines, ...resumed.lines]);
   });

@@ -17,7 +17,7 @@ import { ObjectStore } from './object-store.js';
 import { restoreArgs, type PgTools } from './pg-tools.js';
 import { JOB_LOCK, primaryClient } from './queue.js';
 import { BackupRepo, RestoreJobRepo } from './repo.js';
-import { checkLoaded, loadArchive, stageVerified } from './restore.js';
+import { checkLoaded, loadArchive, StageFailed, stageVerified } from './restore.js';
 import { BackupSettings, type RemoteConfig } from './settings.js';
 import { normalizePrefix, StorageError, type BackupStore, type PutResult } from './store.js';
 
@@ -562,6 +562,10 @@ async function restoreProject(c: Ctx, store: BackupStore, repo: ProjectRepo, p: 
       checkLoaded(backup.sha256, verified, loaded);
     }, p.name);
   } catch (e) {
+    // A download that failed twice for a passing reason (the connection, the storage, a full disk) stops the run
+    // partway: removing the project would lose its name and password for good, and a re-run tries it again
+    // (final review I2). A missing or mismatching dump, or a pg_restore that fails, won't do better on a re-run.
+    if (e instanceof StageFailed && !e.lasting) throw e;
     return skipped(reason(e), true);
   }
   return { kind: 'restored' };

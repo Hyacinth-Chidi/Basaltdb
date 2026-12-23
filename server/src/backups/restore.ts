@@ -60,6 +60,16 @@ const toView = (j: RestoreJobRow): RestoreJobView => ({
 /** A step failed; the message is the job's error, for the owner. */
 class RestoreFailed extends Error {}
 
+/**
+ * Staging a backup's copy failed. `lasting`: trying again won't help (the object is missing, or isn't the backup it
+ * should be); otherwise the storage or the disk may well work on another try.
+ */
+export class StageFailed extends RestoreFailed {
+  constructor(message: string, readonly lasting: boolean) {
+    super(message);
+  }
+}
+
 /** Something only startup recovery can finish (put the live database back, lift a pause): the job stays running. */
 class LeftForRecovery extends Error {}
 
@@ -89,10 +99,10 @@ export async function stageVerified(
     await local.ensureRoom(expected.sizeBytes ?? 0);
     verified = await local.put(staging, await from.store.get(from.key));
   } catch (e) {
-    if (e instanceof StorageError && e.kind === 'disk_full') throw new RestoreFailed(e.message);
-    throw new RestoreFailed(`Couldn't read the backup: ${reason(e)}`);
+    if (e instanceof StorageError && e.kind === 'disk_full') throw new StageFailed(e.message, false);
+    throw new StageFailed(`Couldn't read the backup: ${reason(e)}`, e instanceof StorageError && e.kind === 'not_found');
   }
-  if (verified.sha256 !== expected.sha256) throw new RestoreFailed(CHECKSUM_MISMATCH);
+  if (verified.sha256 !== expected.sha256) throw new StageFailed(CHECKSUM_MISMATCH, true);
   return verified;
 }
 
