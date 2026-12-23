@@ -179,6 +179,25 @@ describe('delete with a pre-delete backup', () => {
     expect(files).toContain(row.storage_key);
   });
 
+  it('startup recovery of a project stuck in deleting keeps its backups until its retention', async () => {
+    const p = await newProject();
+    await backups.backupProject(p, 'manual');
+    // A crash after the delete began: the row is left in deleting.
+    await projectRepo.setStatus(p.id, 'deleting');
+    const before = Date.now();
+    await projects.recoverInterrupted();
+    const after = Date.now();
+
+    expect(await dbExists(p.dbName)).toBe(false);
+    const rows = (await meta.query<{ project_id: number | null; expires_at: Date | null }>(
+      'select project_id, expires_at from backup where project_name = $1', [p.name])).rows;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.project_id).toBeNull();
+    const expires = rows[0]!.expires_at!.getTime();
+    expect(expires).toBeGreaterThanOrEqual(before + p.retentionDays * DAY - 1000);
+    expect(expires).toBeLessThanOrEqual(after + p.retentionDays * DAY + 1000);
+  });
+
   it('delete while a backup of the project runs is busy', async () => {
     const p = await newProject();
     let release!: () => void;

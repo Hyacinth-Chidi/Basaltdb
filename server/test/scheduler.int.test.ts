@@ -109,6 +109,8 @@ interface Recorder {
 /** A BackupService stand-in that records the order of the nightly steps. */
 function recordingBackups(o: {
   fail?: (name: string, attempt: number) => Error | null; metaFails?: boolean; manifestFails?: boolean; watch?: number;
+  /** Each project backup waits for it, once recorded. */
+  hold?: Promise<void>;
 } = {}): Recorder {
   const calls: string[] = [];
   const watchedAt: boolean[] = [];
@@ -120,6 +122,7 @@ function recordingBackups(o: {
     async backupProject(p: ProjectRow, kind: BackupKind, opts: { attempt?: number } = {}): Promise<BackupRow> {
       const attempt = opts.attempt ?? 1;
       await step(`${p.name}:${kind}:${attempt}`);
+      await o.hold;
       const e = o.fail?.(p.name, attempt);
       if (e) throw e;
       return {} as BackupRow;
@@ -439,6 +442,28 @@ describe('BackupScheduler.start', () => {
     expect(armed()).toEqual([]);
   });
 
+  it('stop() disarms at once and resolves when the run under way has wound down', async () => {
+    let release!: () => void;
+    const r = recordingBackups({ hold: new Promise<void>((resolve) => { release = resolve; }) });
+    const s = scheduler(r.backups);
+    const starting = s.start(); // catches up today's slot, and waits in its first backup
+    for (let i = 0; r.calls.length === 0 && i < 100; i++) await sleep(20);
+    expect(r.calls).toEqual(['blog:scheduled:1']);
+
+    let stopped = false;
+    const stopping = s.stop().then(() => { stopped = true; });
+    expect(armed()).toEqual([]);
+    await sleep(50);
+    expect(stopped).toBe(false);
+    release();
+    await stopping;
+    // The night was finished and recorded before stop() resolved, and it armed nothing more.
+    expect(r.calls).toEqual(['blog:scheduled:1', 'shop:scheduled:1', 'meta', 'manifest']);
+    expect(await nightlyRuns()).toEqual([{ slot: SLOT, projects_total: 2, projects_ok: 2, meta_ok: true, manifest_ok: true }]);
+    await starting;
+    expect(armed()).toEqual([]);
+  });
+
   it('start() runs with the default local storage', async () => {
     // Nothing saved: backups go to this VPS's folder.
     now = new Date();
@@ -617,12 +642,6 @@ describe('project summaries with backups', () => {
     // The server's nightly backups off: no next run, and no 48-hour warning.
     await settings.setSchedule({ enabled: false, time: '03:00', defaultRetentionDays: 14 });
     expect((await stats().summaries([blog])).get(blog.id)).toMatchObject({ health: 'healthy', nextBackupAt: null });
-  });
-
-  it('without the backups wired in, summaries carry no backup fields', async () => {
-    await seed({ project: shop, status: 'failed', daysAgo: 0.3 });
-    const plain = new ProjectStats({ pools, registry, vps });
-    expect((await plain.summaries([shop])).get(shop.id)).toMatchObject({ health: 'healthy', lastBackup: null, nextBackupAt: null });
   });
 
   it('an unreachable server still shows the latest backup', async () => {

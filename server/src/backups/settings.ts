@@ -50,13 +50,19 @@ export class BackupSettings {
   async getStorage(): Promise<StorageConfig> {
     const s = await this.stored();
     if (s.mode === 'local' || !s.remote) return { mode: 'local' };
-    const r = s.remote;
+    return { mode: s.mode, accountId: s.remote.accountId, remote: this.opened(s.remote) };
+  }
+
+  /** The saved cloud settings with their secret, kept while the mode is local; null if none (or no secret) was saved. */
+  async savedRemote(): Promise<{ accountId: string | null; remote: RemoteConfig } | null> {
+    const r = (await this.stored()).remote;
+    return r && r.secretSealed !== '' ? { accountId: r.accountId, remote: this.opened(r) } : null;
+  }
+
+  private opened(r: NonNullable<StoredStorage['remote']>): RemoteConfig {
     return {
-      mode: s.mode, accountId: r.accountId,
-      remote: {
-        endpoint: r.endpoint, region: r.region, bucket: r.bucket, prefix: r.prefix, accessKeyId: r.accessKeyId,
-        secretAccessKey: open(this.key, Buffer.from(r.secretSealed, 'base64')), forcePathStyle: r.forcePathStyle,
-      },
+      endpoint: r.endpoint, region: r.region, bucket: r.bucket, prefix: r.prefix, accessKeyId: r.accessKeyId,
+      secretAccessKey: open(this.key, Buffer.from(r.secretSealed, 'base64')), forcePathStyle: r.forcePathStyle,
     };
   }
 

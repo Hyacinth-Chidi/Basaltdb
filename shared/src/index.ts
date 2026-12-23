@@ -48,6 +48,7 @@ export interface TableSize { schema: string; name: string; totalBytes: number; r
 export interface ProjectOverview {
   health: ProjectHealth; sizeBytes: number | null; connections: number | null; connectionLimit: number;
   tableCount: number | null; largestTables: TableSize[]; slowestQuery: { maxMs: number; since: string | null } | null;
+  backups: BackupView[];   // the latest 3, newest first
 }
 export interface SettingsView { publicHost: string; publicHostIsDefault: boolean; defaults: ProjectDefaults }
 export interface PublicHostRequest { publicHost: string | null }   // null = back to the dashboard's hostname
@@ -71,6 +72,7 @@ export interface ProjectBackupInfo {
   storage: 'vps' | 'cloud'; backupsEnabled: boolean; nightlyEnabled: boolean;   // the project's switch and the server's
   last: { at: string; status: BackupStatus; sizeBytes: number | null } | null;
   nextAt: string | null; storedCount: number; storedBytes: number;
+  activeRestore: RestoreJobView | null;   // this project's running restore (as source of a replace or a restore into new), if any
 }
 export interface ProjectBackups { info: ProjectBackupInfo; entries: BackupView[] }
 export type StorageMode = 'local' | 'r2' | 's3';

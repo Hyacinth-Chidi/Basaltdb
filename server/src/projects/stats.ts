@@ -87,8 +87,8 @@ const UNREACHABLE = { sizeBytes: null, connections: null, health: 'unreachable' 
 
 export interface ProjectStatsOptions {
   pools: AdminPools; registry: ServerRegistry; vps: { latest(): VpsStats };
-  /** Without them, summaries carry no backup fields and health ignores backups. */
-  backups?: { repo: BackupRepo; settings: BackupSettings };
+  /** Each project's latest backup and next nightly run, for the summaries and health. */
+  backups: { repo: BackupRepo; settings: BackupSettings };
   clock?: () => Date;
 }
 
@@ -118,7 +118,8 @@ export class ProjectStats {
     return out;
   }
 
-  async overview(row: ProjectRow): Promise<ProjectOverview> {
+  /** Everything but its backups (the route adds those). */
+  async overview(row: ProjectRow): Promise<Omit<ProjectOverview, 'backups'>> {
     const backups = (await this.backupFacts([row])).get(row.id) ?? NO_BACKUP_FACTS;
     const { figures, status } = await this.serverFigures(row.majorVersion, [row.dbName]);
     const f = figures.get(row.dbName);
@@ -141,7 +142,7 @@ export class ProjectStats {
   /** Each project's latest attempt (never meta), the next nightly run while its and the server's are on, and health input. */
   private async backupFacts(rows: ProjectRow[]): Promise<Map<number, BackupFacts>> {
     const out = new Map<number, BackupFacts>();
-    if (!this.o.backups || rows.length === 0) return out;
+    if (rows.length === 0) return out;
     const [schedule, latest] = await Promise.all([
       this.o.backups.settings.getSchedule(), this.o.backups.repo.latestByProject(rows.map((r) => r.id)),
     ]);

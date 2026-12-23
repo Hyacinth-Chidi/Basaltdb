@@ -47,6 +47,7 @@ const updateSchema = z.object({
 const viaSchema = z.enum(['show', 'copy']);
 
 const reason = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+const DAY_MS = 86_400_000;
 
 export class ProjectService {
   private readonly o: ProjectServiceOptions;
@@ -223,7 +224,7 @@ export class ProjectService {
     }
     try {
       // Before the row goes (the FK then detaches the backups): they keep a valid expiry.
-      await backups?.repo.orphanProject(project.id, new Date(Date.now() + project.retentionDays * 86_400_000));
+      await backups?.repo.orphanProject(project.id, new Date(Date.now() + project.retentionDays * DAY_MS));
       await audit(meta, { action: 'project.deleted', target: name, ip: ctx.ip, ...(detail && { detail }) });
       if (project.internetAccess) await hba.sync(project.majorVersion);
       await repo.delete(project.id);
@@ -397,6 +398,10 @@ export class ProjectService {
           this.logger.warn(`Left “${p.dbName}” untouched on Postgres ${p.majorVersion}: Basalt didn’t create it`);
         }
         if (p.internetAccess) await hba.sync(p.majorVersion);
+        // As remove() does before the row goes: a deleted project's backups expire after its retention.
+        if (p.status === 'deleting') {
+          await this.o.backups?.repo.orphanProject(p.id, new Date(Date.now() + p.retentionDays * DAY_MS));
+        }
         await repo.delete(p.id);
         this.logger.warn(`Removed interrupted project “${p.name}” (was ${p.status}) from Postgres ${p.majorVersion}`);
       } catch (e) {

@@ -196,6 +196,38 @@ export function spawnTool(tool: PgTool, command: string, args: string[], env: No
   return { stdin: child.stdin, stdout: child.stdout, done, kill: () => void child.kill() };
 }
 
+const SHUTTING_DOWN = 'Basalt is shutting down';
+
+/**
+ * Wraps the tools (LocalPgTools in the app) so that shutdown can stop them: stop() kills every run still going, whose
+ * failure then says it was stopped for the shutdown, and from then on run() refuses to start a tool.
+ */
+export class StoppablePgTools implements PgTools {
+  private readonly live = new Set<ToolRun>();
+  private stopped = false;
+
+  constructor(private readonly inner: PgTools) {}
+
+  run(tool: PgTool, target: ToolTarget, args: string[]): ToolRun {
+    if (this.stopped) throw new Error(SHUTTING_DOWN);
+    const run = this.inner.run(tool, target, args);
+    this.live.add(run);
+    const forget = (): void => void this.live.delete(run);
+    run.done.then(forget, forget);
+    const done = run.done.catch((e: unknown) => {
+      if (this.stopped) throw new ToolError(`${tool} was stopped because ${SHUTTING_DOWN}`, null, '');
+      throw e;
+    });
+    done.catch(() => {}); // as spawnTool's: the caller handles it
+    return { ...run, done };
+  }
+
+  stop(): void {
+    this.stopped = true;
+    for (const run of this.live) run.kill();
+  }
+}
+
 /** Runs the tools installed in this container (postgresql-client-<newest>) against config.pgEndpoints[major]. */
 export class LocalPgTools implements PgTools {
   constructor(private readonly config: Config) {}
