@@ -106,6 +106,26 @@ export class BackupSettings {
     await this.put(STORAGE_KEY, { mode: req.mode, remote } satisfies StoredStorage);
   }
 
+  /**
+   * Disaster recovery (ruling R26): the cloud storage restore-from-storage was given, which has just read the bucket,
+   * becomes the whole storage setting, its secret sealed with this key; `accountId` set means Cloudflare R2. Returns
+   * the location saved before (none when there was no cloud storage), so a move can be reported.
+   */
+  async replaceRemote(
+    accountId: string | null, r: RemoteConfig,
+  ): Promise<{ accountId: string | null; endpoint: string; bucket: string; prefix: string } | null> {
+    const before = (await this.stored()).remote;
+    const kind = accountId === null ? 's3' : 'r2';
+    await this.put(STORAGE_KEY, {
+      mode: kind,
+      remote: {
+        kind, accountId, endpoint: r.endpoint.replace(/\/+$/, ''), region: r.region, bucket: r.bucket, prefix: r.prefix,
+        accessKeyId: r.accessKeyId, secretSealed: seal(this.key, r.secretAccessKey).toString('base64'), forcePathStyle: r.forcePathStyle,
+      },
+    } satisfies StoredStorage);
+    return before ? { accountId: before.accountId, endpoint: before.endpoint, bucket: before.bucket, prefix: before.prefix } : null;
+  }
+
   async getSchedule(): Promise<ScheduleSettings> {
     const v = await this.get(SCHEDULE_KEY);
     return { ...DEFAULT_SCHEDULE, ...(v as Partial<ScheduleSettings> | undefined) };

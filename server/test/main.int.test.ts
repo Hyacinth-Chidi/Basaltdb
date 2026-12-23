@@ -96,6 +96,21 @@ describe('startServer', () => {
     }
   });
 
+  it('refuses to start while a disaster recovery is still in progress (R25)', async () => {
+    const config = cfg();
+    await (await startServer({ ...config, httpPort: 0 }, { logger: false })).close();
+    const meta = createPool(pgc.endpoint, pgc.user, pgc.password, config.metaDatabase, 1);
+    try {
+      await meta.query("insert into setting (key, value) values ('dr_in_progress', '{}'::jsonb) on conflict (key) do nothing");
+      const p = startServer({ ...config, httpPort: 0 }, { logger: false });
+      await expect(p).rejects.toBeInstanceOf(StartupError);
+      await expect(p).rejects.toThrow('A disaster recovery is still in progress: run restore-from-storage again to finish.');
+    } finally {
+      await meta.query("delete from setting where key = 'dr_in_progress'");
+      await meta.end();
+    }
+  });
+
   it('cleans up and rethrows when listen fails', async () => {
     const first = await startServer({ ...cfg(), httpPort: 0 }, { logger: false });
     try {

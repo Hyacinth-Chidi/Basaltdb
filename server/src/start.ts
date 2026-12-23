@@ -24,7 +24,7 @@ import { ProjectStats } from './projects/stats.js';
 import { AdminPools } from './servers/admin-pools.js';
 import { ServerRegistry } from './servers/registry.js';
 import { SettingsRepo } from './settings/settings-repo.js';
-import { checkPrimaryVersion, checkRemovedVersions, checkSecretKey } from './startup/guards.js';
+import { checkNoRecoveryInProgress, checkPrimaryVersion, checkRemovedVersions, checkSecretKey } from './startup/guards.js';
 
 const MIGRATIONS_DIR = fileURLToPath(new URL('./db/migrations', import.meta.url));
 
@@ -62,6 +62,8 @@ export async function startServer(
   try {
     await runMigrations(meta, MIGRATIONS_DIR);
     await checkSecretKey(meta, config.secretKey);
+    // A recovery stopped partway may have left projects without a role or database: restore-from-storage finishes it.
+    await checkNoRecoveryInProgress(meta);
     await checkRemovedVersions(meta, config);
     const repo = new ProjectRepo(meta, config.secretKey);
     const hba = new HbaManager({
