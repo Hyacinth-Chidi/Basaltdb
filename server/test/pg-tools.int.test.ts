@@ -72,9 +72,13 @@ async function dump(database: string): Promise<Buffer> {
   return bytes;
 }
 
-/** Feeds `bytes` to pg_restore; resolves or rejects with the tool's own outcome. */
+/**
+ * Feeds `bytes` to pg_restore, logged in as the project `role` (as a project restore runs) or, for null, as basalt_admin;
+ * resolves or rejects with the tool's own outcome.
+ */
 async function restore(bytes: Buffer, database: string, role: string | null): Promise<void> {
-  const run = tools.run('pg_restore', { major: 18, database }, restoreArgs(role));
+  const login = role === null ? undefined : { user: role, password: passwords.get(role)! };
+  const run = tools.run('pg_restore', { major: 18, database, login }, restoreArgs(null));
   // A tool that fails stops reading; its ToolError (from done) is the error that matters, not the broken pipe.
   const fed = pipeline(Readable.from([bytes]), run.stdin).catch(() => {});
   run.stdout.resume();
@@ -191,6 +195,20 @@ describe('pg_dump and pg_restore', () => {
     expect(await contents('shop_copy')).toEqual(await contents('shop'));
     // The restored function works for the new project's own user.
     expect(await asRole<{ n: string }>('shop_copy', 'select public.next_order() as n')).toEqual([{ n: '1002' }]);
+  });
+
+  it('with a login, a tool connects as that user instead of basalt_admin', async () => {
+    await createProject('outsider');
+    const login = { user: 'outsider', password: passwords.get('outsider')! };
+    const run = (database: string) => {
+      const r = tools.run('pg_dump', { major: 18, database, login }, [...DUMP_ARGS]);
+      r.stdin.end();
+      r.stdout.resume();
+      return r.done;
+    };
+    // Its own database, yes; shop's, no (CONNECT is revoked from PUBLIC), as for any other session of that role.
+    await run('outsider');
+    await expect(run('shop')).rejects.toThrow(/permission denied for database "shop"/);
   });
 
   it('restored objects are owned by the project role', async () => {

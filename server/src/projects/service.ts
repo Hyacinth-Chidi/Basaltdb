@@ -48,6 +48,9 @@ const viaSchema = z.enum(['show', 'copy']);
 
 const reason = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
+/** The comment on a project's role that tells recovery the role (and the database it owns) is Basalt's. */
+const projectMarker = (id: number): string => `basalt:project:${id}`;
+
 export class ProjectService {
   private readonly o: ProjectServiceOptions;
   private readonly admin: PgAdmin;
@@ -88,20 +91,22 @@ export class ProjectService {
   /**
    * The project a restore into new loads into (RestoreService): create's checks, role, marker, row and default limits,
    * with internet access off and backups on, and no audit row (the restore's own rows record it). `rollback` is
-   * create's undo: the role and database carrying the project's marker are dropped, then the row.
+   * dropRestored.
    */
   async createForRestore(p: { name: string; majorVersion: number }): Promise<{ project: ProjectRow; password: string; rollback(): Promise<void> }> {
     const made = await this.make({ name: p.name, majorVersion: p.majorVersion, internetAccess: false, backupsEnabled: true });
-    const { project } = made;
-    return {
-      ...made,
-      rollback: async () => {
-        await this.admin.dropOwnedProject(this.o.pools.get(project.majorVersion), {
-          db: project.dbName, role: project.roleName, marker: `basalt:project:${project.id}`,
-        });
-        await this.o.repo.delete(project.id);
-      },
-    };
+    return { ...made, rollback: () => this.dropRestored(made.project) };
+  }
+
+  /**
+   * create's undo, for a project a restore into new made (its rollback, and startup recovery's): the role and database
+   * carrying the project's marker are dropped, then the row.
+   */
+  async dropRestored(project: ProjectRow): Promise<void> {
+    await this.admin.dropOwnedProject(this.o.pools.get(project.majorVersion), {
+      db: project.dbName, role: project.roleName, marker: projectMarker(project.id),
+    });
+    await this.o.repo.delete(project.id);
   }
 
   /** Checks, reserves the name, creates the role and database, and marks the row ready; a failure undoes itself. */
@@ -149,7 +154,7 @@ export class ProjectService {
     }
 
     const password = generateProjectPassword();
-    const marker = `basalt:project:${row.id}`;
+    const marker = projectMarker(row.id);
     try {
       await this.admin.createRoleAndDatabase(pool, {
         db: dbName, role: dbName, verifier: scramVerifier(password), connectionLimit: defaults.connectionLimit, marker,
@@ -392,7 +397,7 @@ export class ProjectService {
     for (const p of await repo.listInterrupted()) {
       try {
         const pool = pools.get(p.majorVersion);
-        const done = await this.admin.dropOwnedProject(pool, { db: p.dbName, role: p.roleName, marker: `basalt:project:${p.id}` });
+        const done = await this.admin.dropOwnedProject(pool, { db: p.dbName, role: p.roleName, marker: projectMarker(p.id) });
         if (!done.droppedRole && !done.droppedDb && await this.admin.dbOrRoleExists(pool, p.dbName, p.roleName)) {
           this.logger.warn(`Left “${p.dbName}” untouched on Postgres ${p.majorVersion}: Basalt didn’t create it`);
         }
