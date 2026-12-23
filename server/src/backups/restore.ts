@@ -30,6 +30,8 @@ const RESTORE_ROOM_FACTOR = 1.2;
 const RESTORE_ROOM_EXTRA = 256 * MiB;
 const DISK_FLOOR = 0.15;
 const DISK_CHECK_MS = 2000;
+/** How Postgres refuses a login its pg_hba rules don't admit. */
+const HBA_REFUSED = /pg_hba\.conf rejects connection|no pg_hba\.conf entry/;
 /**
  * A restore that left a project paused, or its database renamed away (Postgres went away mid-way, say), is repaired
  * while Basalt runs, not only at the next start: tried again after this long, then twice as long each time, up to
@@ -682,7 +684,18 @@ export class RestoreService {
     target: { major: number; database: string; login: { user: string; password: string } },
   ): Promise<PutResult> {
     const watch = { every: this.o.diskCheckMs ?? DISK_CHECK_MS, stopIf: () => this.diskLow() };
-    return loadArchive(this.o.tools, from, target, restoreArgs(null), watch);
+    try {
+      return await loadArchive(this.o.tools, from, target, restoreArgs(null), watch);
+    } catch (e) {
+      // A Postgres started before M3 lacks the rule that lets a project role log in from Basalt's address: it picks
+      // the rules up when it restarts (final review I4).
+      if (e instanceof ToolError && HBA_REFUSED.test(e.message)) {
+        throw new RestoreFailed(`Postgres ${target.major} refused the restore's login: its access rules are older than this `
+          + `version of Basalt. Run \`docker compose restart basalt-pg${target.major}\` once, at a quiet time (that version's `
+          + 'apps reconnect within seconds), then restore again.');
+      }
+      throw e;
+    }
   }
 
   /**

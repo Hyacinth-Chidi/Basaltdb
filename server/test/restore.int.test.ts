@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createReadStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
+import { PassThrough } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
@@ -14,7 +15,7 @@ import type { RestoreJobView, VpsStats } from '@basalt/shared';
 import { localStamp } from '../src/backups/keys.js';
 import { LocalStore } from '../src/backups/local-store.js';
 import { ObjectStore } from '../src/backups/object-store.js';
-import { restoreArgs, type PgTool, type PgTools, type ToolRun, type ToolTarget } from '../src/backups/pg-tools.js';
+import { restoreArgs, ToolError, type PgTool, type PgTools, type ToolRun, type ToolTarget } from '../src/backups/pg-tools.js';
 import { JobQueue, primaryClient } from '../src/backups/queue.js';
 import { BackupRepo, RestoreJobRepo } from '../src/backups/repo.js';
 import { RestoreService, type RestoreServiceOptions } from '../src/backups/restore.js';
@@ -667,6 +668,34 @@ describe('RestoreService', { timeout: 300_000 }, () => {
     } finally {
       broken = false;
       svc.stopRepairs();
+    }
+  });
+
+  it("a Postgres whose access rules predate M3 refuses the restore's login: the error names the restart that fixes it (final review I4)", async () => {
+    const backup = await backups.backupProject(shop, 'manual');
+    const atStart = await contents(18, 'shop');
+    // pg_restore as Postgres answers a project role logging in from the app's address under M2's rules.
+    const refused: PgTools = {
+      run: (tool, target, args): ToolRun => {
+        if (tool !== 'pg_restore') return tools.run(tool, target, args);
+        const stderr = `pg_restore: error: connection to server at "pg18" (172.18.0.3), port 5432 failed: FATAL:  pg_hba.conf rejects `
+          + `connection for host "10.213.47.10", user "${target.login?.user}", database "${target.database}", no encryption`;
+        const stdin = new PassThrough();
+        stdin.resume();
+        const done = Promise.reject(new ToolError(`pg_restore failed: ${stderr}`, 1, stderr));
+        done.catch(() => {});
+        return { stdin, stdout: new PassThrough(), done, kill: () => {} };
+      },
+    };
+    const svc = restoreService({ tools: refused });
+    for (const req of [REPLACE_SHOP, { mode: 'new' } as const]) {
+      const done = await settle((await svc.start(backup.id, req, ctx)).id, svc);
+      expect(done, req.mode).toMatchObject({ status: 'failed', step: 'loading' });
+      expect(done.error, req.mode).toBe(
+        "Postgres 18 refused the restore's login: its access rules are older than this version of Basalt. Run "
+        + '`docker compose restart basalt-pg18` once, at a quiet time (that version\'s apps reconnect within seconds), then restore again.');
+      expect(await tempDatabases(18), req.mode).toEqual([]);
+      expect(await contents(18, 'shop'), req.mode).toEqual(atStart);
     }
   });
 
