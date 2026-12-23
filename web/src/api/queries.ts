@@ -14,9 +14,15 @@ import type {
   ProjectSummary,
   RestoreJobView,
   RestoreRequest,
+  SavedQuery,
   ServerView,
   SessionInfo,
   SettingsView,
+  SqlExplainResult,
+  SqlHistoryPage,
+  SqlRunRequest,
+  SqlRunResult,
+  SqlSchema,
   StorageTestResult,
   VpsStats,
 } from '@basalt/shared';
@@ -32,7 +38,7 @@ import {
   type UseMutationResult,
   type UseQueryResult,
 } from '@tanstack/react-query';
-import { api, setCsrfToken, setUnauthenticatedArmed } from './client';
+import { api, apiDownload, setCsrfToken, setUnauthenticatedArmed } from './client';
 
 /**
  * The current session. Fetching it also stores the CSRF token for later writes.
@@ -221,5 +227,81 @@ export function useRestoreBackup(projectName: string | null): UseMutationResult<
     mutationFn: ({ id, request }) => api<RestoreJobView>(`/api/backups/${id}/restore`, { method: 'POST', body: request }),
     // The pre-restore backup shows up at once; the job's end refreshes again (see useRestoreJob).
     onSettled: () => refreshAfterRestore(qc, projectName),
+  });
+}
+
+// ---- SQL Editor ----------------------------------------------------------------------------------------------
+
+const sqlPath = (name: string, rest: string) => `/api/projects/${encodeURIComponent(name)}/sql/${rest}`;
+const sqlKey = (name: string, part: 'schema' | 'saved' | 'history') => ['project', name, 'sql', part] as const;
+
+/** The project's tables, views and columns. Read once per visit and on Refresh: it opens a session in the database. */
+export function useSqlSchema(name: string): UseQueryResult<SqlSchema> {
+  return useQuery({
+    queryKey: sqlKey(name, 'schema'),
+    queryFn: ({ signal }) => api<SqlSchema>(sqlPath(name, 'schema'), { signal }),
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
+export function useSavedQueries(name: string): UseQueryResult<SavedQuery[]> {
+  return useQuery({ queryKey: sqlKey(name, 'saved'), queryFn: ({ signal }) => api<SavedQuery[]>(sqlPath(name, 'saved'), { signal }) });
+}
+
+/** Past runs, newest first; each next page continues before `nextBefore`. */
+export function useSqlHistory(name: string): UseInfiniteQueryResult<InfiniteData<SqlHistoryPage, number | null>> {
+  return useInfiniteQuery({
+    queryKey: sqlKey(name, 'history'),
+    initialPageParam: null as number | null,
+    queryFn: ({ pageParam, signal }) => api<SqlHistoryPage>(sqlPath(name, pageParam === null ? 'history' : `history?before=${pageParam}`), { signal }),
+    getNextPageParam: (last) => last.nextBefore,
+  });
+}
+
+/** After a run: its history row, and the tables it may have changed. */
+export function refreshAfterSqlRun(qc: QueryClient, name: string, changed: boolean): void {
+  void qc.invalidateQueries({ queryKey: sqlKey(name, 'history') });
+  if (changed) void qc.invalidateQueries({ queryKey: sqlKey(name, 'schema') });
+}
+
+/** Runs a query. A guarded one rejects with 409 `needs_confirmation`, whose `body.guard` says what it would remove. */
+export function runSql(name: string, request: SqlRunRequest, signal?: AbortSignal): Promise<SqlRunResult> {
+  return api<SqlRunResult>(sqlPath(name, 'run'), { method: 'POST', body: request, signal });
+}
+
+export function cancelSql(name: string, runId: string): Promise<void> {
+  return api<void>(sqlPath(name, 'cancel'), { method: 'POST', body: { runId } });
+}
+
+export function explainSql(name: string, sql: string): Promise<SqlExplainResult> {
+  return api<SqlExplainResult>(sqlPath(name, 'explain'), { method: 'POST', body: { sql } });
+}
+
+export function exportSql(name: string, sql: string, format: 'csv' | 'json'): Promise<{ blob: Blob; filename: string }> {
+  return apiDownload(sqlPath(name, 'export'), { sql, format });
+}
+
+export function useCreateSavedQuery(name: string): UseMutationResult<SavedQuery, Error, { name: string; sql: string }> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body) => api<SavedQuery>(sqlPath(name, 'saved'), { method: 'POST', body }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: sqlKey(name, 'saved') }),
+  });
+}
+
+export function useUpdateSavedQuery(name: string): UseMutationResult<SavedQuery, Error, { id: number; name?: string; sql?: string }> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...patch }) => api<SavedQuery>(sqlPath(name, `saved/${id}`), { method: 'PATCH', body: patch }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: sqlKey(name, 'saved') }),
+  });
+}
+
+export function useDeleteSavedQuery(name: string): UseMutationResult<void, Error, number> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id) => api<void>(sqlPath(name, `saved/${id}`), { method: 'DELETE' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: sqlKey(name, 'saved') }),
   });
 }

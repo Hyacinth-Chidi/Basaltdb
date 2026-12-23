@@ -27,10 +27,7 @@ const ITEM =
 const ACTIVE_ITEM = `${ITEM} aria-[current=page]:bg-accent/12 aria-[current=page]:font-[550] aria-[current=page]:text-ok hover:text-strong`;
 const SUB_ITEM =
   'rounded-[6px] px-2.5 py-[5px] text-[12.5px] text-muted transition-colors duration-150 hover:text-strong focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent aria-[current=page]:bg-accent/12 aria-[current=page]:font-[550] aria-[current=page]:text-ok';
-const LATER_BEFORE_BACKUPS: ReadonlyArray<{ label: string; icon: LucideIcon }> = [
-  { label: 'SQL Editor', icon: SquareTerminal },
-  { label: 'Tables', icon: Table2 },
-];
+const LATER_BEFORE_BACKUPS: ReadonlyArray<{ label: string; icon: LucideIcon }> = [{ label: 'Tables', icon: Table2 }];
 const LATER_AFTER_BACKUPS: ReadonlyArray<{ label: string; icon: LucideIcon }> = [{ label: 'Monitoring', icon: Activity }];
 
 function NavLabel({ children }: { children: string }) {
@@ -139,6 +136,10 @@ export function AppSidebar() {
             <Link to="/projects/$name" params={{ name: projectName }} activeOptions={{ exact: true }} className={ACTIVE_ITEM}>
               <LayoutGrid className="size-4" aria-hidden="true" />
               Overview
+            </Link>
+            <Link to="/projects/$name/sql" params={{ name: projectName }} className={ACTIVE_ITEM}>
+              <SquareTerminal className="size-4" aria-hidden="true" />
+              SQL Editor
             </Link>
             {LATER_BEFORE_BACKUPS.map((item) => (
               <LaterItem key={item.label} {...item} />

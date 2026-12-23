@@ -23,6 +23,14 @@ const SIZES = {
   md: 'px-3 py-[7px] text-md',
 };
 
+const BASE =
+  'inline-flex cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-control border font-[550] select-none '
+  + 'transition-[background-color,border-color,color,filter] duration-150 '
+  + 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent';
+
+/** A link that looks like the secondary button: for going to a page, where a button would be the wrong element. */
+export const LINK_BUTTON = cx(BASE, SIZES.md, 'border-border bg-panel text-text hover:border-input-border hover:bg-raise');
+
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   { variant, size = 'md', loading = false, disabled, type = 'button', className, children, ...rest },
   ref,
@@ -34,9 +42,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       disabled={disabled || loading}
       aria-busy={loading || undefined}
       className={cx(
-        'inline-flex cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-control border font-[550] select-none',
-        'transition-[background-color,border-color,color,filter] duration-150',
-        'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
+        BASE,
         'disabled:cursor-not-allowed disabled:opacity-55',
         VARIANTS[variant],
         SIZES[size],

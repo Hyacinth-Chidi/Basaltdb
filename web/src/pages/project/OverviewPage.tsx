@@ -4,7 +4,7 @@ import { SquareTerminal } from 'lucide-react';
 import { useProject, useProjectOverview } from '../../api/queries';
 import { ConnectionPanel } from '../../components/projects/ConnectionPanel';
 import { HealthPill } from '../../components/projects/HealthPill';
-import { Button, PageHeader, Panel, StatCard } from '../../components/ui';
+import { LINK_BUTTON, PageHeader, Panel, StatCard } from '../../components/ui';
 import { formatWhen, kindLabel } from '../../lib/backups';
 import { NO_VALUE, formatBytes, formatDate, plural, usageRatio } from '../../lib/format';
 import { formatProjectConnections } from '../../lib/health';
@@ -61,10 +61,10 @@ export function OverviewPage() {
           </span>
         }
         actions={
-          <Button variant="secondary" disabled title="Arrives in a later update">
+          <Link to="/projects/$name/sql" params={{ name: project.name }} className={LINK_BUTTON}>
             <SquareTerminal aria-hidden="true" />
             Open SQL Editor
-          </Button>
+          </Link>
         }
       />
 

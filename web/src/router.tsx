@@ -5,6 +5,7 @@ import {
   createRootRouteWithContext,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   redirect,
   useRouter,
   type ErrorComponentProps,
@@ -155,6 +156,13 @@ const projectRoute = createRoute({
   component: ProjectLayout,
 });
 const projectOverviewRoute = createRoute({ getParentRoute: () => projectRoute, path: '/', component: OverviewPage });
+// Its own chunk: the code editor is heavy and only this page needs it.
+const projectSqlRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: 'sql',
+  staticData: { fullBleed: true },
+  component: lazyRouteComponent(() => import('./pages/project/SqlEditorPage'), 'SqlEditorPage'),
+});
 const projectBackupsRoute = createRoute({ getParentRoute: () => projectRoute, path: 'backups', component: ProjectBackupsPage });
 const projectSettingsRoute = createRoute({ getParentRoute: () => projectRoute, path: 'settings', component: ProjectSettingsPage });
 
@@ -174,7 +182,7 @@ const routeTree = rootRoute.addChildren([
       settingsBackupsRoute,
       settingsActivityRoute,
     ]),
-    projectRoute.addChildren([projectOverviewRoute, projectBackupsRoute, projectSettingsRoute]),
+    projectRoute.addChildren([projectOverviewRoute, projectSqlRoute, projectBackupsRoute, projectSettingsRoute]),
   ]),
 ]);
 
@@ -196,6 +204,10 @@ onUnauthenticated(() => {
 });
 
 declare module '@tanstack/react-router' {
+  interface StaticDataRouteOption {
+    /** The page fills the window instead of sitting in the page column. */
+    fullBleed?: boolean;
+  }
   interface Register {
     router: typeof router;
   }

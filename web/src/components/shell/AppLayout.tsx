@@ -1,6 +1,7 @@
-import { Link, Outlet, useLocation } from '@tanstack/react-router';
+import { Link, Outlet, useLocation, useMatches } from '@tanstack/react-router';
 import { crumbsFor } from '../../lib/nav';
 import { NewProjectProvider } from '../projects/NewProjectProvider';
+import { cx } from '../ui/cx';
 import { AppSidebar } from './AppSidebar';
 
 /** The breadcrumb above every page: earlier crumbs link back, the last names the page. Nothing else lives here. */
@@ -32,15 +33,19 @@ function Breadcrumb() {
   );
 }
 
-/** Every signed-in page: the one sidebar, the breadcrumb bar and the page column. */
+/**
+ * Every signed-in page: the one sidebar, the breadcrumb bar and the page column. A route with `staticData.fullBleed`
+ * (the SQL Editor) fills the window instead and scrolls inside its own panes.
+ */
 export function AppLayout() {
+  const fullBleed = useMatches().some((m) => m.staticData.fullBleed === true);
   return (
     <NewProjectProvider>
       <div className="flex min-h-screen">
         <AppSidebar />
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className={cx('flex min-w-0 flex-1 flex-col', fullBleed && 'h-screen')}>
           <Breadcrumb />
-          <main className="flex w-full max-w-[1100px] flex-col gap-4 px-[22px] py-5">
+          <main className={fullBleed ? 'flex min-h-0 flex-1 flex-col' : 'flex w-full max-w-[1100px] flex-col gap-4 px-[22px] py-5'}>
             <Outlet />
           </main>
         </div>

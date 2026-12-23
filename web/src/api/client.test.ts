@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, api, onUnauthenticated, setCsrfToken, setUnauthenticatedArmed } from './client';
+import { ApiError, api, apiDownload, onUnauthenticated, setCsrfToken, setUnauthenticatedArmed } from './client';
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -120,5 +120,40 @@ describe('api', () => {
     await api('/api/servers', { background: true }); await api('/api/servers');
     expect(headersOf(0)['x-basalt-background']).toBe('1');
     expect(headersOf(1)['x-basalt-background']).toBeUndefined();
+  });
+});
+
+describe('ApiError.body', () => {
+  it('carries the whole error body, so a page can read its extra fields', async () => {
+    const body = { error: 'needs_confirmation', message: 'Type the project name.', guard: { hits: [], latestBackupAt: null } };
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(body), { status: 409 }));
+    const err = await api('/api/x', { method: 'POST', body: {} }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).body).toEqual(body);
+  });
+});
+
+describe('apiDownload', () => {
+  it('posts with the CSRF header and returns the file with the name the server gave it', async () => {
+    setCsrfToken('tok');
+    fetchMock.mockResolvedValueOnce(new Response('a\r\n1\r\n', {
+      status: 200, headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="shop-20261223-1000.csv"' },
+    }));
+    const { blob, filename } = await apiDownload('/api/x/export', { sql: 'select 1', format: 'csv' });
+    expect(filename).toBe('shop-20261223-1000.csv');
+    expect(await blob.text()).toBe('a\r\n1\r\n');
+    expect(headersOf(0)['x-csrf-token']).toBe('tok');
+    expect(fetchMock.mock.calls[0]![1]!.method).toBe('POST');
+    expect(fetchMock.mock.calls[0]![1]!.body).toBe('{"sql":"select 1","format":"csv"}');
+  });
+
+  it('throws ApiError with the server code, and reports an ended session like any other request', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'not_exportable', message: 'Export runs one SELECT.' }), { status: 400 }));
+    await expect(apiDownload('/api/x/export', {})).rejects.toMatchObject({ status: 400, code: 'not_exportable', message: 'Export runs one SELECT.' });
+    const handler = vi.fn();
+    onUnauthenticated(handler);
+    fetchMock.mockResolvedValueOnce(unauthenticated());
+    await expect(apiDownload('/api/x/export', {})).rejects.toMatchObject({ status: 401 });
+    expect(handler).toHaveBeenCalledTimes(1);
   });
 });

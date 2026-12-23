@@ -17,6 +17,12 @@ describe('crumbsFor', () => {
     expect(crumbsFor('/settings/postgres')).toEqual([{ label: 'Settings', to: '/settings' }, { label: 'Postgres versions' }]);
   });
 
+  it('names the SQL Editor page', () => {
+    expect(crumbsFor('/projects/shop-api/sql')).toEqual([
+      { label: 'Projects', to: '/projects' }, { label: 'shop-api', to: '/projects/shop-api' }, { label: 'SQL Editor' },
+    ]);
+  });
+
   it('tolerates a trailing slash and returns nothing for an unknown path', () => {
     expect(crumbsFor('/projects/')).toEqual([{ label: 'Projects' }]);
     expect(crumbsFor('/nowhere')).toEqual([]);

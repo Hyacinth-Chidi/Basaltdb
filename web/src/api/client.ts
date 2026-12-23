@@ -1,8 +1,11 @@
 import type { ApiErrorBody } from '@basalt/shared';
 
-/** A non-2xx response. `code` is the server's `error` field, or `http_error` when the body isn't an API error. */
+/**
+ * A non-2xx response. `code` is the server's `error` field, or `http_error` when the body isn't an API error.
+ * `body` is the whole parsed body: some errors carry more than a message (the SQL editor's guard report).
+ */
 export class ApiError extends Error {
-  constructor(public status: number, public code: string, message: string) {
+  constructor(public status: number, public code: string, message: string, public body?: unknown) {
     super(message);
     this.name = 'ApiError';
   }
@@ -47,6 +50,22 @@ export function setUnauthenticatedArmed(armed: boolean): void {
   unauthenticatedArmed = armed;
 }
 
+/** The error a non-2xx response stands for; an ended session is reported to the handler on the way. */
+async function failure(path: string, res: Response): Promise<ApiError> {
+  const data = await readJson(res);
+  const body = isErrorBody(data) ? data : {};
+  if (res.status === 401 && body.error === 'unauthenticated' && !OWN_401.test(path) && unauthenticatedArmed) {
+    unauthenticatedArmed = false;
+    unauthenticatedHandler?.();
+  }
+  return new ApiError(
+    res.status,
+    typeof body.error === 'string' ? body.error : 'http_error',
+    typeof body.message === 'string' ? body.message : res.statusText || `Request failed with status ${res.status}`,
+    data,
+  );
+}
+
 export async function api<T>(
   path: string,
   init: {
@@ -71,18 +90,16 @@ export async function api<T>(
   });
 
   if (res.status === 204) return undefined as T;
-  const data = await readJson(res);
-  if (!res.ok) {
-    const body = isErrorBody(data) ? data : {};
-    if (res.status === 401 && body.error === 'unauthenticated' && !OWN_401.test(path) && unauthenticatedArmed) {
-      unauthenticatedArmed = false;
-      unauthenticatedHandler?.();
-    }
-    throw new ApiError(
-      res.status,
-      typeof body.error === 'string' ? body.error : 'http_error',
-      typeof body.message === 'string' ? body.message : res.statusText || `Request failed with status ${res.status}`,
-    );
-  }
-  return data as T;
+  if (!res.ok) throw await failure(path, res);
+  return (await readJson(res)) as T;
+}
+
+/** POSTs and returns the file the server answers with, under the name it gave it. */
+export async function apiDownload(path: string, body: unknown): Promise<{ blob: Blob; filename: string }> {
+  const headers: Record<string, string> = { accept: '*/*', 'content-type': 'application/json' };
+  if (csrfToken !== null) headers['x-csrf-token'] = csrfToken;
+  const res = await fetch(path, { method: 'POST', credentials: 'same-origin', headers, body: JSON.stringify(body) });
+  if (!res.ok) throw await failure(path, res);
+  const filename = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? 'download';
+  return { blob: await res.blob(), filename };
 }
