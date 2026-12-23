@@ -102,3 +102,32 @@ export interface RestoreJobView {
   id: number; mode: 'new' | 'replace'; status: BackupStatus; step: RestoreStep; targetName: string;
   error: string | null; startedAt: string; finishedAt: string | null; preBackupId: number | null;
 }
+
+// ---- M4: SQL editor ----
+export interface SqlColumn { name: string; type: string }
+export interface SqlRowSet { statementIndex: number; columns: SqlColumn[]; rows: Array<Array<string | null>>; truncated: boolean; cellsCut: boolean }
+export interface SqlStatementResult { index: number; offset: number; length: number; command: string | null; rowCount: number | null; durationMs: number }
+export type SqlErrorKind = 'postgres' | 'read_only' | 'timeout' | 'cancelled' | 'login';
+/** `position`: 0-based UTF-16 offset into the run text, when Postgres reported one. */
+export interface SqlError { kind: SqlErrorKind; message: string; detail: string | null; hint: string | null; code: string | null; statementIndex: number | null; position: number | null }
+export type SqlRunStatus = 'ok' | 'error' | 'cancelled' | 'timeout';
+export interface SqlRunResult {
+  status: SqlRunStatus; statements: SqlStatementResult[]; rows: SqlRowSet | null; error: SqlError | null;
+  durationMs: number; notices: string[];
+  /** Read & write only: changes this run made were undone (a failed all-or-nothing batch, or an unclosed BEGIN). */
+  rolledBack: boolean;
+  /** Exactly one plain SELECT: the server can export up to 100,000 rows of it. */
+  exportable: boolean;
+}
+export interface SqlRunRequest { runId: string; sql: string; readOnly: boolean; confirmName?: string }
+export type GuardKind = 'drop' | 'truncate' | 'delete_all' | 'update_all' | 'drop_column' | 'unreadable';
+/** `statementIndex` is null only for `unreadable`; `estimate` null when unknown, 100,001 meaning "more than 100,000". */
+export interface GuardHit { statementIndex: number | null; kind: GuardKind; text: string; target: string | null; objectType: string | null; estimate: number | null }
+export interface GuardReport { hits: GuardHit[]; latestBackupAt: string | null }
+export interface SqlExplainResult { plan: string[] | null; error: SqlError | null }
+export interface SqlSchemaColumn { name: string; type: string; nullable: boolean; primaryKey: boolean }
+export interface SqlSchemaTable { schema: string; name: string; kind: 'table' | 'partitioned' | 'view' | 'materialized' | 'foreign'; rowEstimate: number | null; columns: SqlSchemaColumn[] }
+export interface SqlSchema { tables: SqlSchemaTable[]; truncated: boolean }
+export interface SavedQuery { id: number; name: string; sql: string; createdAt: string; updatedAt: string }
+export interface SqlHistoryEntry { id: number; sql: string; sqlTruncated: boolean; readOnly: boolean; status: SqlRunStatus; rowCount: number | null; durationMs: number; error: string | null; ranAt: string }
+export interface SqlHistoryPage { entries: SqlHistoryEntry[]; nextBefore: number | null }
