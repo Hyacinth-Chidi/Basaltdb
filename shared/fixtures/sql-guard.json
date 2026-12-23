@@ -1,0 +1,26 @@
+[
+  { "sql": "delete from orders", "findings": [{ "statementIndex": 0, "kind": "delete_all", "target": "orders", "objectType": null }] },
+  { "sql": "delete from orders where id = 1", "findings": [] },
+  { "sql": "with x as (delete from orders returning *) select * from x", "findings": [{ "statementIndex": 0, "kind": "delete_all", "target": "orders", "objectType": null }] },
+  { "sql": "update billing.invoices set paid = true", "findings": [{ "statementIndex": 0, "kind": "update_all", "target": "billing.invoices", "objectType": null }] },
+  { "sql": "update orders set paid = true where id in (select id from orders)", "findings": [] },
+  { "sql": "truncate a, b", "findings": [
+    { "statementIndex": 0, "kind": "truncate", "target": "a", "objectType": null },
+    { "statementIndex": 0, "kind": "truncate", "target": "b", "objectType": null }
+  ] },
+  { "sql": "drop table if exists t cascade", "findings": [{ "statementIndex": 0, "kind": "drop", "target": "t", "objectType": "table" }] },
+  { "sql": "drop schema s", "findings": [{ "statementIndex": 0, "kind": "drop", "target": "s", "objectType": "schema" }] },
+  { "sql": "drop index i", "findings": [{ "statementIndex": 0, "kind": "drop", "target": "i", "objectType": "index" }] },
+  { "sql": "drop materialized view mv", "findings": [{ "statementIndex": 0, "kind": "drop", "target": "mv", "objectType": "materialized view" }] },
+  { "sql": "drop database other_db", "findings": [{ "statementIndex": 0, "kind": "drop", "target": "other_db", "objectType": "database" }] },
+  { "sql": "drop owned by shop_api", "findings": [{ "statementIndex": 0, "kind": "drop", "target": "shop_api", "objectType": "everything owned by" }] },
+  { "sql": "drop role r", "findings": [{ "statementIndex": 0, "kind": "drop", "target": "r", "objectType": "role" }] },
+  { "sql": "alter table t drop column c, add column d int", "findings": [{ "statementIndex": 0, "kind": "drop_column", "target": "t.c", "objectType": null }] },
+  { "sql": "explain delete from t", "findings": [] },
+  { "sql": "explain (analyze false) delete from t", "findings": [] },
+  { "sql": "explain analyze delete from t", "findings": [{ "statementIndex": 0, "kind": "delete_all", "target": "t", "objectType": null }] },
+  { "sql": "select 1", "findings": [] },
+  { "sql": "begin; commit", "findings": [] },
+  { "sql": "do $$ begin delete from t; end $$", "findings": [] },
+  { "sql": "select 1; delete from t", "findings": [{ "statementIndex": 1, "kind": "delete_all", "target": "t", "objectType": null }] }
+]
