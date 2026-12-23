@@ -78,13 +78,10 @@ export function useProject(name: string | null): UseQueryResult<ProjectDetail> {
   });
 }
 
-/** The overview plus the project's latest 3 backups (the server adds `backups`; Task 8 folds it into the shared type). */
-export type ProjectOverviewWithBackups = ProjectOverview & { backups?: BackupView[] };
-
-export function useProjectOverview(name: string): UseQueryResult<ProjectOverviewWithBackups> {
+export function useProjectOverview(name: string): UseQueryResult<ProjectOverview> {
   return useQuery({
     queryKey: ['project', name, 'overview'],
-    queryFn: ({ signal }) => api<ProjectOverviewWithBackups>(`/api/projects/${encodeURIComponent(name)}/overview`, { background: true, signal }),
+    queryFn: ({ signal }) => api<ProjectOverview>(`/api/projects/${encodeURIComponent(name)}/overview`, { background: true, signal }),
     refetchInterval: 30_000,
   });
 }
