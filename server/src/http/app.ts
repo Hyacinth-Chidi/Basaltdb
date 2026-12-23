@@ -113,6 +113,25 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (isApiPath(req.url)) reply.header('cache-control', 'no-store');
   });
 
+  // Before the routes: a route keeps the handler that is set when Fastify next loads (the `await` for static files below),
+  // so one set after them would leave every route with Fastify's default, which drops our codes and shows raw messages.
+  app.setErrorHandler((err: Error & { statusCode?: number }, req, reply) => {
+    if (err instanceof AppError) {
+      // Never the request body: it can hold passwords.
+      if (err.status >= 500) req.log.error({ code: err.code, message: err.message, method: req.method, url: req.url }, 'request failed');
+      return reply.code(err.status).send({ ...err.extra, error: err.code, message: err.message });
+    }
+    if (err instanceof ZodError) {
+      return reply.code(400).send({ error: 'invalid_input', message: err.issues[0]?.message ?? 'Invalid input' });
+    }
+    const status = err.statusCode;
+    if (status !== undefined && status >= 400 && status < 500) {
+      return reply.code(status).send({ error: CLIENT_ERROR_CODES[status] ?? 'request_error', message: err.message });
+    }
+    req.log.error({ err: { name: err.name, message: err.message, stack: err.stack }, method: req.method, url: req.url }, 'unhandled error');
+    return reply.code(500).send({ error: 'internal', message: 'Something went wrong' });
+  });
+
   app.get('/api/healthz', async () => ({ ok: true }));
   registerAuthRoutes(app, routeDeps);
   registerSetupRoutes(app, routeDeps);
@@ -132,23 +151,6 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       return reply.sendFile('index.html');
     }
     return reply.code(404).send({ error: 'not_found', message: 'Not found' });
-  });
-
-  app.setErrorHandler((err: Error & { statusCode?: number }, req, reply) => {
-    if (err instanceof AppError) {
-      // Never the request body: it can hold passwords.
-      if (err.status >= 500) req.log.error({ code: err.code, message: err.message, method: req.method, url: req.url }, 'request failed');
-      return reply.code(err.status).send({ ...err.extra, error: err.code, message: err.message });
-    }
-    if (err instanceof ZodError) {
-      return reply.code(400).send({ error: 'invalid_input', message: err.issues[0]?.message ?? 'Invalid input' });
-    }
-    const status = err.statusCode;
-    if (status !== undefined && status >= 400 && status < 500) {
-      return reply.code(status).send({ error: CLIENT_ERROR_CODES[status] ?? 'request_error', message: err.message });
-    }
-    req.log.error({ err: { name: err.name, message: err.message, stack: err.stack }, method: req.method, url: req.url }, 'unhandled error');
-    return reply.code(500).send({ error: 'internal', message: 'Something went wrong' });
   });
 
   return app;

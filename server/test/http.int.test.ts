@@ -65,6 +65,16 @@ it('returns JSON 404 for unknown api routes', async () => {
   expect(r.statusCode).toBe(404);
   expect(r.json().error).toBe('not_found');
 });
+it('routes answer errors in Basalt’s own shape when static files are served too, as in the real image', async () => {
+  const { token, session } = await spa.deps.sessions.create('admin', { ip: 'x', userAgent: 'ua' });
+  const headers = { cookie: `basalt_session=${token}`, 'x-csrf-token': session.csrfToken };
+  const missing = await spa.app.inject({ method: 'GET', url: '/api/projects/nope', headers });
+  expect([missing.statusCode, missing.json()]).toEqual([404, { error: 'not_found', message: 'No such project.' }]);
+  const invalid = await spa.app.inject({ method: 'POST', url: '/api/projects', headers, payload: { name: 'shop' } });
+  expect([invalid.statusCode, invalid.json().error]).toEqual([400, 'invalid_input']);
+  const malformed = await spa.app.inject({ method: 'POST', url: '/api/projects', headers: { ...headers, 'content-type': 'application/json' }, payload: '{' });
+  expect([malformed.statusCode, malformed.json().error]).toEqual([400, 'bad_request']);
+});
 it('serves the SPA fallback when staticDir is set', async () => {
   expect((await spa.app.inject({ method: 'GET', url: '/server-health' })).body).toContain('<title>Basalt</title>');
   expect((await spa.app.inject({ method: 'GET', url: '/api/nope' })).statusCode).toBe(404);
