@@ -225,11 +225,11 @@ The structure has **two levels**, as in the mockups:
   - **Unreachable** if the server can't be reached.
   - **Healthy** otherwise.
 
-### 8.5 SQL Editor: mockup 02, sections 3–4
+### 8.5 SQL Editor: mockup 05 (layout), mockup 02 sections 3–4 (first approved version)
 **Layout:**
 - **Left panel:** a schema panel listing tables with row estimates. Tables expand to show columns, types and primary key. There's a filter box, then saved queries.
 - **Editor:** tabs, kept in browser storage per project.
-- **Toolbar:** project indicator, Format, Explain, Save, and **Run** (Ctrl + Enter runs the selection, or everything if nothing is selected). A **Cancel** button appears while a query runs.
+- **Toolbar:** the tab's **Read-only / Read & write** switch (it sits here, not in the bar above the page, which holds only the breadcrumb), Format, Explain, Save, and **Run** (Ctrl + Enter runs the selection, or everything if nothing is selected). A **Cancel** button appears while a query runs.
 - **Autocomplete:** from the schema, using the PostgreSQL dialect.
 
 **Who runs the query:** it runs **as the project's own role**, not as admin, so a bug can't touch other projects.
