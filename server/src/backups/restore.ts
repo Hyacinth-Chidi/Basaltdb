@@ -314,7 +314,8 @@ export class RestoreService {
 
   /**
    * pre-backup → loading (into basalt_restore_<job>) → checking → swapping. Before the swap, a failure drops the
-   * temporary database and leaves the live one untouched; a failed swap puts the live database back.
+   * temporary database and leaves the live one untouched; a failed swap puts the live database back, unless its last
+   * rename had landed, in which case the restore stands.
    */
   private async replace(job: RestoreJobRow, plan: Plan): Promise<void> {
     // It may have changed while the job waited its turn.
@@ -344,18 +345,13 @@ export class RestoreService {
       swapping = true;
       await swapDatabase(pool, { live: project.dbName, incoming: tempDb, old: oldDb });
     } catch (e) {
-      if (swapping) {
-        try {
-          await putBack(pool, project.dbName, oldDb);
-        } catch (pe) {
-          throw new LeftForRecovery(`Restore ${job.id}: the swap of ${project.dbName} on Postgres ${project.majorVersion} failed `
-            + `(${reason(e)}) and putting it back failed too (${reason(pe)}); startup recovery will put it back`);
-        }
+      // A swap whose last rename landed all the same has restored the project: carry on as after a swap without error.
+      if (!swapping || !(await this.swapLanded(job, project, pool, oldDb, e))) {
+        await dropTempDatabase(pool, tempDb).catch((de: unknown) => {
+          this.logger.warn(`Restore ${job.id}: couldn't drop ${tempDb} on Postgres ${project.majorVersion}; drop it by hand: ${reason(de)}`);
+        });
+        throw swapping ? new RestoreFailed(`Couldn't swap in the restored database, so ${project.name} was left as it was: ${reason(e)}`) : e;
       }
-      await dropTempDatabase(pool, tempDb).catch((de: unknown) => {
-        this.logger.warn(`Restore ${job.id}: couldn't drop ${tempDb} on Postgres ${project.majorVersion}; drop it by hand: ${reason(de)}`);
-      });
-      throw swapping ? new RestoreFailed(`Couldn't swap in the restored database, so ${project.name} was left as it was: ${reason(e)}`) : e;
     } finally {
       await this.unstage(job.id);
     }
@@ -364,6 +360,27 @@ export class RestoreService {
       this.logger.warn(`Restore ${job.id}: ${project.dbName} is restored, but the old copy ${oldDb} on Postgres `
         + `${project.majorVersion} couldn't be dropped; drop it by hand: ${reason(e)}`);
     });
+  }
+
+  /**
+   * After swapDatabase reported an error (`e`). True when its last rename landed all the same (the reply was lost,
+   * say): the restored database has the live name and the original is basalt_old_<job>. Otherwise the live database
+   * gets its name back and takes connections again, and it is false. Throws LeftForRecovery when neither can be done.
+   */
+  private async swapLanded(job: RestoreJobRow, project: ProjectRow, pool: pg.Pool, oldDb: string, e: unknown): Promise<boolean> {
+    try {
+      // The live database is renamed away before the restored one takes its name, so both names exist only after both renames.
+      if (await databaseExists(pool, project.dbName) && await databaseExists(pool, oldDb)) {
+        this.logger.warn(`Restore ${job.id}: the swap of ${project.dbName} on Postgres ${project.majorVersion} reported an error `
+          + `after its last rename had landed, so the restored database is live: ${reason(e)}`);
+        return true;
+      }
+      await putBack(pool, project.dbName, oldDb);
+      return false;
+    } catch (pe) {
+      throw new LeftForRecovery(`Restore ${job.id}: the swap of ${project.dbName} on Postgres ${project.majorVersion} failed `
+        + `(${reason(e)}) and checking or putting it back failed too (${reason(pe)}); startup recovery will put it back`);
+    }
   }
 
   /** creating → loading → checking. Any failure drops the new project. */

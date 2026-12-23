@@ -92,16 +92,19 @@ type Via = 'pool' | 'client';
 
 /**
  * The real admin pools, except that a statement `fails` picks is refused: run straight on the pool (`pool`), or in a
- * session taken from it (`client`, as swapDatabase does).
+ * session taken from it (`client`, as swapDatabase does). `'after'` runs it, then reports an error (its reply lost).
  */
-function faultyPools(fails: (sql: string, via: Via) => boolean): AdminPools {
+function faultyPools(fails: (sql: string, via: Via) => boolean | 'after'): AdminPools {
   type Queryable = { query: (sql: string, ...rest: unknown[]) => Promise<unknown> };
   const guard = <T extends object>(target: T, via: Via): T => new Proxy(target, {
     get(t, prop) {
       if (prop === 'query') {
-        return (sql: unknown, ...rest: unknown[]) => (typeof sql === 'string' && fails(sql, via)
-          ? Promise.reject(new Error(`injected failure: ${sql}`))
-          : (t as unknown as Queryable).query(sql as string, ...rest));
+        return (sql: unknown, ...rest: unknown[]) => {
+          const fault = typeof sql === 'string' ? fails(sql, via) : false;
+          if (fault === true) return Promise.reject(new Error(`injected failure: ${String(sql)}`));
+          const ran = (t as unknown as Queryable).query(sql as string, ...rest);
+          return fault === 'after' ? ran.then(() => { throw new Error(`injected failure after: ${String(sql)}`); }) : ran;
+        };
       }
       if (prop === 'connect') return async () => guard(await (t as unknown as pg.Pool).connect(), 'client');
       const v: unknown = Reflect.get(t, prop, t);
@@ -535,6 +538,18 @@ describe('RestoreService', { timeout: 300_000 }, () => {
       expect(await tempDatabases(18), what).toEqual([]);
       expect(await asShop('select 1 as ok'), what).toEqual([{ ok: 1 }]);
     }
+  });
+
+  it('a swap that reports an error after its last rename went through counts as done', async () => {
+    const backup = await backups.backupProject(shop, 'manual');
+    await asShop("insert into public.items values (900011, 'after the backup')");
+    // The restored database took the live name, but the session failed before the reply came back.
+    const svc = restoreService({ pools: faultyPools((sql, via) => (via === 'client' && RENAME_RESTORED.test(sql) ? 'after' : false)) });
+    const done = await settle((await svc.start(backup.id, REPLACE_SHOP, ctx)).id, svc);
+    expect(done).toMatchObject({ status: 'succeeded', step: 'done', error: null });
+    expect(await asShop('select pg_catalog.count(*)::int as n from public.items where id = 900011')).toEqual([{ n: 0 }]);
+    expect(await tempDatabases(18)).toEqual([]);
+    expect((await dbInfo(18, 'shop'))!.allowconn).toBe(true);
   });
 
   it('a swap that leaves the live database renamed away stays running until startup recovery puts it back', async () => {

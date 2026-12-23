@@ -28,8 +28,12 @@ describe('restoreProjectName runs every row of shared/fixtures/restore-names.jso
   it('has the cases the plan names', () => {
     const bases = restoreCases.map((c) => c.base);
     expect(restoreCases).toContainEqual({ base: 'invoice-app', startedAt: '2026-12-22T03:00:00', expected: 'invoice-app-restore-20261222-0300' });
+    // A 40-character base is cut to its first 18 characters, so the whole name is exactly 40.
+    expect(restoreCases).toContainEqual({
+      base: 'customer-relationship-management-service', startedAt: '2026-12-22T23:59:00', expected: 'customer-relations-restore-20261222-2359',
+    });
     expect(bases.some((b) => b.length === 40)).toBe(true);
-    // A base whose cut ends in a hyphen.
+    // A base whose 18-character cut ends in a hyphen.
     expect(restoreCases.some((c) => c.base.length > 18 && c.base[17] === '-')).toBe(true);
   });
   for (const c of restoreCases) {

@@ -26,8 +26,8 @@ const RESTORE_SUFFIX_LENGTH = '-restore-yyyymmdd-hhmm'.length;
 
 /**
  * The name of a project restored from a backup of `base` that started at `at`: `<base>-restore-<yyyymmdd>-<hhmm>` in
- * local time, with `base` cut to fit 40 characters and no trailing hyphen. shared/fixtures/restore-names.json is the
- * source of truth.
+ * local time, with `base` cut to fit 40 characters (its first 18, as the suffix takes 22) and no trailing hyphen.
+ * shared/fixtures/restore-names.json is the source of truth.
  */
 export function restoreProjectName(base: string, at: Date): string {
   const cut = base.slice(0, 40 - RESTORE_SUFFIX_LENGTH).replace(/-+$/, '');
