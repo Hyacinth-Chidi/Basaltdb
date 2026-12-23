@@ -236,7 +236,7 @@ describe('BackupService', () => {
     const started = await backups.startManual('shop', ctx);
     expect(started).toMatchObject({
       status: 'running', kind: 'manual', location: 'local', projectId: shop.id, projectName: 'shop', dbName: 'shop',
-      roleName: 'shop', majorVersion: 18, attempt: 1, sizeBytes: null, sha256: null,
+      roleName: 'shop', majorVersion: 18, attempt: 1, sizeBytes: null, sha256: null, dbSizeBytes: null,
     });
     expect(started.storageKey).toMatch(new RegExp(`^projects/shop/${KEY_STAMP}-manual-${started.id}\\.dump$`));
     // The key's timestamp is UTC.
@@ -250,6 +250,8 @@ describe('BackupService', () => {
     expect(file.subarray(0, 5).toString('latin1')).toBe('PGDMP');
     expect(done.sizeBytes).toBe(file.length);
     expect(done.sha256).toBe(sha256(file));
+    // The database's own size, recorded for restores: a later restore must find room for all of it (final review I1).
+    expect(done.dbSizeBytes).toBeGreaterThan(1024 * 1024);
     expect((await filesIn(root)).filter((f) => f.endsWith('.partial'))).toEqual([]);
     expect(await audits('backup.manual')).toEqual([{ target: 'shop', ip: ctx.ip, detail: { backupId: started.id } }]);
   });
@@ -267,6 +269,7 @@ describe('BackupService', () => {
     expect(object.subarray(0, 5).toString('latin1')).toBe('PGDMP');
     expect(sha256(object)).toBe(inCloud.sha256);
     expect(object.length).toBe(inCloud.sizeBytes);
+    expect(inCloud.dbSizeBytes).toBeGreaterThan(1024 * 1024);
     expect(await exists(path.join(root, inCloud.storageKey))).toBe(false);
 
     // The VPS copy still downloads from the folder, whatever the setting says.

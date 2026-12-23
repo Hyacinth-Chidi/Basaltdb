@@ -25,8 +25,11 @@ import { hashingCounter, StorageError, type BackupStore, type PutResult } from '
 
 const MiB = 1024 * 1024;
 /** A replace needs room on the VPS for a second copy of the database while it loads, with a margin. */
-const REPLACE_ROOM_FACTOR = 1.2;
-const REPLACE_ROOM_EXTRA = 256 * MiB;
+/** A restore needs room for the database it loads (× 1.2), 256 MiB more, and the 15% of the disk always kept free. */
+const RESTORE_ROOM_FACTOR = 1.2;
+const RESTORE_ROOM_EXTRA = 256 * MiB;
+const DISK_FLOOR = 0.15;
+const DISK_CHECK_MS = 2000;
 const CHECKSUM_MISMATCH = "The backup doesn't match its checksum: it changed after it was taken, so it wasn't restored.";
 /**
  * The pause's second pass comes this long after the first: a session that passed the connection-limit check just
@@ -93,8 +96,16 @@ export async function stageVerified(
   return verified;
 }
 
+/**
+ * Asked every `every` ms while pg_restore runs, and once more when it has finished: a message stops the load, which
+ * then fails with it. pg_restore runs as one transaction, so a stopped load leaves nothing behind.
+ */
+export interface LoadWatch { every: number; stopIf: () => string | null }
+
 /** Feeds an already verified copy to pg_restore with `args`; resolves with the hash of the bytes pg_restore read. */
-export async function loadArchive(tools: PgTools, from: { store: BackupStore; key: string }, target: ToolTarget, args: string[]): Promise<PutResult> {
+export async function loadArchive(
+  tools: PgTools, from: { store: BackupStore; key: string }, target: ToolTarget, args: string[], watch?: LoadWatch,
+): Promise<PutResult> {
   let input: Readable;
   try {
     input = await from.store.get(from.key);
@@ -110,12 +121,26 @@ export async function loadArchive(tools: PgTools, from: { store: BackupStore; ke
   }
   run.stdout.resume();
   const counter = hashingCounter();
-  // A pg_restore that fails stops reading, which breaks the pipe: its own error is the one that matters. A read that
-  // fails ends pg_restore's input, so pg_restore fails as well (one transaction: nothing is left half-loaded).
-  const [restored, fed] = await Promise.allSettled([run.done, pipeline(input, counter, run.stdin)]);
-  if (restored.status === 'rejected') throw restored.reason;
-  if (fed.status === 'rejected') throw new RestoreFailed(`Couldn't read the backup: ${reason(fed.reason)}`);
-  return counter.result();
+  let stopped: string | null = null;
+  const timer = watch
+    ? setInterval(() => {
+      if (stopped !== null) return;
+      stopped = watch.stopIf();
+      if (stopped !== null) run.kill();
+    }, watch.every)
+    : null;
+  try {
+    // A pg_restore that fails stops reading, which breaks the pipe: its own error is the one that matters. A read that
+    // fails ends pg_restore's input, so pg_restore fails as well (one transaction: nothing is left half-loaded).
+    const [restored, fed] = await Promise.allSettled([run.done, pipeline(input, counter, run.stdin)]);
+    stopped ??= watch?.stopIf() ?? null;
+    if (stopped !== null) throw new RestoreFailed(stopped);
+    if (restored.status === 'rejected') throw restored.reason;
+    if (fed.status === 'rejected') throw new RestoreFailed(`Couldn't read the backup: ${reason(fed.reason)}`);
+    return counter.result();
+  } finally {
+    if (timer) clearInterval(timer);
+  }
 }
 
 /** The bytes pg_restore read are the ones checked before it ran, and those are the backup's (`sha256`). */
@@ -168,6 +193,8 @@ export interface RestoreServiceOptions {
   local?: LocalStore;
   /** Overridable so tests can replace a single admin function. */
   pgAdmin?: PgAdmin;
+  /** How often the disk is checked while pg_restore loads. Default: DISK_CHECK_MS. */
+  diskCheckMs?: number;
 }
 
 /**
@@ -275,15 +302,9 @@ export class RestoreService {
     if (project.status !== 'ready') throw new AppError(409, 'busy', `${project.name} is being changed right now. Try again when that has finished.`);
     if (this.o.queue.busy(project.name)) throw new BackupBusy(project.name);
     const pool = await this.online(project.majorVersion);
-    const { diskTotalBytes: total, diskUsedBytes: used } = this.o.vps.latest();
-    if (total !== null && used !== null) {
-      const free = total - used;
-      const needed = (await this.admin.databaseSize(pool, project.dbName)) * REPLACE_ROOM_FACTOR + REPLACE_ROOM_EXTRA;
-      if (free < needed) {
-        throw new AppError(409, 'not_enough_disk', `Not enough disk space to restore over ${project.name}: ${formatBytes(free)} free, `
-          + `${formatBytes(needed)} needed (a second copy of the database while it loads, plus 256 MiB)`);
-      }
-    }
+    // The live database may have shrunk since the backup (a mass DELETE, say): the load needs room for what it holds.
+    const live = await this.admin.databaseSize(pool, project.dbName);
+    this.ensureRestoreRoom(Math.max(live, backup.dbSizeBytes ?? 0), `over ${project.name}`);
     await this.ensureDownloadRoom(backup);
     return { mode: 'replace', backup, store, key: project.name, targetName: project.name, project, targetMajor: project.majorVersion };
   }
@@ -300,6 +321,9 @@ export class RestoreService {
     if (await this.admin.dbOrRoleExists(this.o.pools.get(targetMajor), checked.dbName, checked.dbName)) {
       throw new AppError(409, 'name_taken', `A database or user named ${checked.dbName} already exists on Postgres ${targetMajor}.`);
     }
+    // A backup taken before sizes were recorded: its archive's size is a lower bound, and the watch during the load
+    // stops it at the floor.
+    this.ensureRestoreRoom(backup.dbSizeBytes ?? backup.sizeBytes ?? 0, `${backup.projectName} as a new project`);
     await this.ensureDownloadRoom(backup);
     return { mode: 'new', backup, store, key, targetName, project: null, targetMajor };
   }
@@ -580,7 +604,36 @@ export class RestoreService {
     from: { store: BackupStore; key: string },
     target: { major: number; database: string; login: { user: string; password: string } },
   ): Promise<PutResult> {
-    return loadArchive(this.o.tools, from, target, restoreArgs(null));
+    const watch = { every: this.o.diskCheckMs ?? DISK_CHECK_MS, stopIf: () => this.diskLow() };
+    return loadArchive(this.o.tools, from, target, restoreArgs(null), watch);
+  }
+
+  /**
+   * The disk Postgres writes to, as the stats sampler last saw it: the live databases share it, so a restore must
+   * leave the 15% floor free. Unknown until the sampler's first reading.
+   */
+  private disk(): { free: number; total: number } | null {
+    const { diskTotalBytes: total, diskUsedBytes: used } = this.o.vps.latest();
+    return total === null || used === null ? null : { free: total - used, total };
+  }
+
+  /** Refused before anything is created: the load needs `dbBytes` × 1.2 + 256 MiB above the 15% floor. */
+  private ensureRestoreRoom(dbBytes: number, what: string): void {
+    const disk = this.disk();
+    if (!disk) return;
+    const needed = dbBytes * RESTORE_ROOM_FACTOR + RESTORE_ROOM_EXTRA + DISK_FLOOR * disk.total;
+    if (disk.free < needed) {
+      throw new AppError(409, 'not_enough_disk', `Not enough disk space to restore ${what}: ${formatBytes(disk.free)} free, `
+        + `${formatBytes(needed)} needed (the database it holds × 1.2, plus 256 MiB, plus the 15% of the disk always kept free)`);
+    }
+  }
+
+  /** While pg_restore loads: the message that stops it once the disk is down to the 15% floor. */
+  private diskLow(): string | null {
+    const disk = this.disk();
+    if (!disk || disk.free >= DISK_FLOOR * disk.total) return null;
+    return `Stopped: the disk is down to 15% free (${formatBytes(disk.free)} free of ${formatBytes(disk.total)}), `
+      + 'so the restore was cancelled before it changed anything.';
   }
 
   /** The bytes pg_restore read are the ones checked before it ran, and those are the backup's. */

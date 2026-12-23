@@ -291,15 +291,18 @@ export class BackupService {
         ? `Postgres ${row.majorVersion} isn't running`
         : `Couldn't connect to Postgres ${row.majorVersion}: ${reason(e)}`);
     }
+    // Measured for every backup: a restore of it needs room for the whole database (final review I1). The folder's
+    // disk check needs it, so there a failure fails the backup; for the bucket the row just records no size.
+    let size: number | null = null;
+    try {
+      size = await databaseSize(pool, row.dbName);
+    } catch (e) {
+      if (store === this.o.local) return this.fail(row, `Couldn't measure ${row.dbName}: ${reason(e)}`);
+      this.logger.warn(`Backup ${row.id}: couldn't measure ${row.dbName}: ${reason(e)}`);
+    }
     if (store === this.o.local) {
-      let size: number;
       try {
-        size = await databaseSize(pool, row.dbName);
-      } catch (e) {
-        return this.fail(row, `Couldn't measure ${row.dbName}: ${reason(e)}`);
-      }
-      try {
-        await this.o.local.ensureRoom(size);
+        await this.o.local.ensureRoom(size!);
       } catch (e) {
         return this.fail(row, reason(e));
       }
@@ -333,7 +336,7 @@ export class BackupService {
         throw e;
       }),
     ]);
-    if (dumped.status === 'fulfilled' && stored.status === 'fulfilled') return this.o.repo.finish(row.id, stored.value);
+    if (dumped.status === 'fulfilled' && stored.status === 'fulfilled') return this.o.repo.finish(row.id, { ...stored.value, dbSizeBytes: size });
 
     const failed = await this.o.repo.fail(row.id, this.describe(cause!, store));
     // What the store may hold under the key is a partial or broken archive.

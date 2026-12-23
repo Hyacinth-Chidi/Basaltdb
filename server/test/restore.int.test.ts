@@ -26,6 +26,7 @@ import { createPool, ensureMetaDatabase, runMigrations } from '../src/db/meta.js
 import { HbaManager } from '../src/hba/manager.js';
 import type { VpsSource } from '../src/http/app.js';
 import { createDatabaseFor, databaseExists, dbOrRoleExists, dropTempDatabase, pgAdmin, renameDatabase } from '../src/projects/pg-admin.js';
+import { restoreProjectName } from '../src/projects/names.js';
 import { ProjectRepo, type ProjectRow } from '../src/projects/repo.js';
 import { ProjectService } from '../src/projects/service.js';
 import { AdminPools } from '../src/servers/admin-pools.js';
@@ -77,6 +78,20 @@ function fakeVps(freeBytes: number, totalBytes = 100 * GiB): VpsSource {
     sampledAt: new Date().toISOString(),
   };
   return { latest: () => stats };
+}
+
+/** A VPS whose free disk a test changes while a restore runs. */
+function shrinkingVps(freeBytes: number, totalBytes = 100 * GiB): { vps: VpsSource; setFree: (bytes: number) => void } {
+  let free = freeBytes;
+  return {
+    setFree: (bytes) => { free = bytes; },
+    vps: {
+      latest: (): VpsStats => ({
+        cpuPercent: null, memTotalBytes: null, memUsedBytes: null, diskTotalBytes: totalBytes, diskUsedBytes: totalBytes - free,
+        sampledAt: new Date().toISOString(),
+      }),
+    },
+  };
 }
 
 function restoreService(over: Partial<RestoreServiceOptions> = {}): RestoreService {
@@ -700,11 +715,54 @@ describe('RestoreService', { timeout: 300_000 }, () => {
   it('replace is refused with not_enough_disk when the VPS has too little free space', async () => {
     const backup = await backups.backupProject(shop, 'manual');
     const before = await counts();
-    const err = await restoreService({ vps: fakeVps(200 * MiB) }).start(backup.id, REPLACE_SHOP, ctx).catch((e: unknown) => e);
+    const err = await restoreService({ vps: fakeVps(200 * MiB, 1000 * MiB) }).start(backup.id, REPLACE_SHOP, ctx).catch((e: unknown) => e);
     expect(err).toMatchObject({ status: 409, code: 'not_enough_disk' });
-    // Both sizes: what is free, and the database's size × 1.2 + 256 MiB.
-    expect((err as Error).message).toMatch(/: 200\.0 MiB free, 2\d\d\.\d MiB needed/);
+    // Both sizes: what is free, and the database's size × 1.2 + 256 MiB + 15% of the disk (150 MiB here).
+    expect((err as Error).message).toMatch(/: 200\.0 MiB free, 4\d\d\.\d MiB needed/);
     expect(await counts()).toEqual(before);
+  });
+
+  it('restore as new is refused with not_enough_disk when the database the backup holds would leave less than 15% of the disk free', async () => {
+    const backup = await backups.backupProject(shop, 'manual');
+    // As if shop had held 10 GiB when it was backed up: 10 × 1.2 + 0.25 + 15 (15% of 100 GiB) = 27.25 GiB needed.
+    await meta.query('update backup set db_size_bytes = $2 where id = $1', [backup.id, 10 * GiB]);
+    const before = await counts();
+    const err = await restoreService({ vps: fakeVps(20 * GiB) }).start(backup.id, { mode: 'new' }, ctx).catch((e: unknown) => e);
+    expect(err).toMatchObject({ status: 409, code: 'not_enough_disk' });
+    expect((err as Error).message).toMatch(/: 20\.0 GiB free, 27\.3 GiB needed/);
+    expect(await counts()).toEqual(before);
+  });
+
+  it('replace uses the size recorded at backup time when the live database has shrunk since', async () => {
+    const backup = await backups.backupProject(shop, 'manual');
+    // The live database is a few MiB now (a mass DELETE, say); the backup holds 10 GiB.
+    await meta.query('update backup set db_size_bytes = $2 where id = $1', [backup.id, 10 * GiB]);
+    const before = await counts();
+    const err = await restoreService({ vps: fakeVps(20 * GiB) }).start(backup.id, REPLACE_SHOP, ctx).catch((e: unknown) => e);
+    expect(err).toMatchObject({ status: 409, code: 'not_enough_disk' });
+    expect((err as Error).message).toMatch(/: 20\.0 GiB free, 27\.3 GiB needed/);
+    expect(await counts()).toEqual(before);
+  });
+
+  it('a load that takes the disk below 15% free is stopped, and nothing changes', async () => {
+    const backup = await backups.backupProject(shop, 'manual');
+    const atStart = await contents(18, 'shop');
+    const disk = shrinkingVps(50 * GiB);
+    const watched = toolsDuringRestore(async () => {
+      disk.setFree(10 * GiB); // below 15 GiB, 15% of 100 GiB
+      await sleep(300);
+    });
+    for (const req of [REPLACE_SHOP, { mode: 'new' } as const]) {
+      disk.setFree(50 * GiB);
+      const svc = restoreService({ tools: watched, vps: disk.vps, diskCheckMs: 50 });
+      const done = await settle((await svc.start(backup.id, req, ctx)).id, svc);
+      expect(done, req.mode).toMatchObject({ status: 'failed', step: 'loading' });
+      expect(done.error, req.mode).toMatch(/^Stopped: the disk is down to 15% free \(10\.0 GiB free of 100\.0 GiB\)/);
+      expect(await tempDatabases(18), req.mode).toEqual([]);
+      expect(await contents(18, 'shop'), req.mode).toEqual(atStart);
+      expect(done.preBackupId, req.mode).toBeNull();
+    }
+    expect(await projectRepo.getReady(restoreProjectName('shop', backup.startedAt))).toBeNull();
   });
 
   it("restoring from cloud storage is refused with not_enough_disk when the backup folder's disk can't hold the download", async () => {

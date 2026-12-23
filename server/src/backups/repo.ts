@@ -6,6 +6,8 @@ export interface BackupRow {
   majorVersion: number; kind: BackupKind; status: BackupStatus; location: string; storageKey: string;
   sizeBytes: number | null; sha256: string | null; error: string | null; attempt: number;
   startedAt: Date; finishedAt: Date | null; expiresAt: Date | null;
+  /** pg_database_size when it was backed up (null if unknown): what a restore of it needs room for. */
+  dbSizeBytes: number | null;
 }
 
 export interface NewBackup {
@@ -19,7 +21,7 @@ interface Raw {
   id: number; project_id: number | null; project_name: string | null; db_name: string; role_name: string | null;
   major_version: number; kind: BackupKind; status: BackupStatus; location: string; storage_key: string;
   size_bytes: string | null; sha256: string | null; error: string | null; attempt: number;
-  started_at: Date; finished_at: Date | null; expires_at: Date | null;
+  started_at: Date; finished_at: Date | null; expires_at: Date | null; db_size_bytes: string | null;
 }
 
 const toBackup = (r: Raw): BackupRow => ({
@@ -27,6 +29,7 @@ const toBackup = (r: Raw): BackupRow => ({
   majorVersion: r.major_version, kind: r.kind, status: r.status, location: r.location, storageKey: r.storage_key,
   sizeBytes: r.size_bytes === null ? null : Number(r.size_bytes), sha256: r.sha256, error: r.error, attempt: r.attempt,
   startedAt: r.started_at, finishedAt: r.finished_at, expiresAt: r.expires_at,
+  dbSizeBytes: r.db_size_bytes === null ? null : Number(r.db_size_bytes),
 });
 
 export class BackupRepo {
@@ -51,10 +54,11 @@ export class BackupRepo {
     );
   }
 
-  finish(id: number, r: { sizeBytes: number; sha256: string }): Promise<BackupRow> {
+  finish(id: number, r: { sizeBytes: number; sha256: string; dbSizeBytes?: number | null }): Promise<BackupRow> {
     return this.one(
-      "update backup set status = 'succeeded', size_bytes = $2, sha256 = $3, error = null, finished_at = now() where id = $1 returning *",
-      [id, r.sizeBytes, r.sha256],
+      `update backup set status = 'succeeded', size_bytes = $2, sha256 = $3, db_size_bytes = $4, error = null, finished_at = now()
+       where id = $1 returning *`,
+      [id, r.sizeBytes, r.sha256, r.dbSizeBytes ?? null],
     );
   }
 
