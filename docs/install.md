@@ -235,7 +235,16 @@ bash init.sh
 docker compose up -d --build
 ```
 
-`init.sh` creates no new secrets. `up -d --build` also creates the new `backups` volume. Nothing else changes: no `down` is needed. Then add `TZ=<your zone>` to `.env` (without it, nightly backups run at 03:00 UTC) and run `docker compose up -d` again, and set up backup storage (see "Backups").
+`init.sh` creates no new secrets. `up -d --build` also creates the new `backups` volume. No `down` is needed.
+
+Then restart each Postgres server once, so it picks up M3's access rules (restores log in as the project's own user). Without this, every restore is refused. Each restart drops that version's connections for a few seconds, so do it at a quiet time, one version at a time:
+
+```
+docker compose restart basalt-pg18
+docker compose restart basalt-pg17
+```
+
+Restart only the versions you run (the `pg…` names in `COMPOSE_PROFILES`). Then add `TZ=<your zone>` to `.env` (without it, nightly backups run at 03:00 UTC) and run `docker compose up -d` again, and set up backup storage (see "Backups").
 
 ## Upgrading from M1
 
