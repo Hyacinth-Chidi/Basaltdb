@@ -1,4 +1,5 @@
 import { performance } from 'node:perf_hooks';
+import { setTimeout as sleep } from 'node:timers/promises';
 import type pg from 'pg';
 import Cursor from 'pg-cursor';
 import type { SqlColumn, SqlError, SqlRowSet, SqlRunResult, SqlStatementResult } from '@basalt/shared';
@@ -16,6 +17,7 @@ export const CELL_CHARS = 10_000;
 export const RESULT_CHARS = 4_000_000;
 export const NOTICE_LIMIT = 20;
 export const LOCK_TIMEOUT_MS = 10_000;
+export const MAX_RUNS_PER_PROJECT = 3;
 const NOTICE_CHARS = 500;
 /** The first fetch is small, then batches shrink so one batch of raw (uncut) rows stays under about this many characters. */
 const FIRST_BATCH = 20;
@@ -27,7 +29,31 @@ const UNCLOSED_BEGIN = 'The run ended inside BEGIN with no COMMIT, so it was rol
 const LOCK_HINT = "Another session holds a lock on this table. Basalt gives up after 10 s so your app isn't kept waiting; try again at a quieter time.";
 
 export interface RunTarget { projectName: string; connectionLimit: number; login: ProjectLogin; timeoutMs: number }
+
+/** The one session a run opened: a cancel signals only a backend matching all three, so a reused pid is never hit. */
+export interface RunSession { pid: number; appName: string; role: string }
+
+/** pg_cancel_backend for the session `s` names, through the admin pool; true when such a session existed. */
+export async function signalCancel(pool: pg.Pool, s: RunSession): Promise<boolean> {
+  const { rows } = await pool.query<{ ok: boolean | null }>(
+    `select pg_catalog.pg_cancel_backend(a.pid) as ok from pg_catalog.pg_stat_activity a
+     where a.pid operator(pg_catalog.=) $1 and a.application_name operator(pg_catalog.=) $2 and a.usename operator(pg_catalog.=) $3`,
+    [s.pid, s.appName, s.role],
+  );
+  return rows.some((r) => r.ok === true);
+}
+
+interface ActiveRun {
+  session: RunSession | null; major: number; stop: 'cancelled' | 'timeout' | null; finished: boolean;
+  /** Re-sends the cancel until the run ends (see halt). */
+  halting: Promise<void> | null;
+}
+/** A signal that reaches the backend while it is idle (its statement still on the way) is lost, so halt re-sends. */
+const RESIGNAL_MS = 250;
+const RESIGNAL_FOR_MS = 15_000;
 export interface RunInput { runId: string; text: string; readOnly: boolean; analysis: Analysis }
+
+const runKey = (project: string, runId: string) => `${project}\u0000${runId}`;
 
 interface Stmt { index: number; text: string; offset: number; transactionKind: string | null }
 interface Executed { fields: Array<{ name: string; dataTypeID: number }>; rows: Array<Array<string | null>>; command: string | null; rowCount: number | null; truncated: boolean; cellsCut: boolean }
@@ -48,19 +74,84 @@ function cutCell(v: string): string {
 export class SqlRunner {
   private readonly now: () => number;
   private readonly lockTimeoutMs: number;
+  private readonly active = new Map<string, ActiveRun>();
+  private stopping = false;
 
   constructor(private readonly o: { config: Config; pools: AdminPools; clock?: () => number; lockTimeoutMs?: number }) {
     this.now = o.clock ?? (() => performance.now());
     this.lockTimeoutMs = o.lockTimeoutMs ?? LOCK_TIMEOUT_MS;
   }
 
+  activeCount(projectName: string): number {
+    const prefix = runKey(projectName, '');
+    let n = 0;
+    for (const k of this.active.keys()) if (k.startsWith(prefix)) n++;
+    return n;
+  }
+
+  /** True when a run by that id was going (it is marked cancelled even if its session wasn't open yet). */
+  async cancel(projectName: string, runId: string): Promise<boolean> {
+    const run = this.active.get(runKey(projectName, runId));
+    if (!run) return false;
+    await this.halt(run, 'cancelled');
+    return true;
+  }
+
+  /** Cancels every active run and waits for them to end; run() refuses from now on. */
+  async stop(): Promise<void> {
+    this.stopping = true;
+    const runs = [...this.active.values()];
+    await Promise.all(runs.map((r) => this.halt(r, 'cancelled')));
+    await Promise.all(runs.map((r) => r.halting));
+  }
+
+  /**
+   * Marks the run stopped (the statement loop checks this between statements) and signals its session, then keeps
+   * re-signalling every RESIGNAL_MS in the background until the run ends: a signal that lands just before the
+   * statement reaches Postgres does nothing. Resolves after the first signal.
+   */
+  private async halt(run: ActiveRun, why: 'cancelled' | 'timeout'): Promise<void> {
+    run.stop ??= why;
+    const signal = async () => {
+      if (run.session && !run.finished) await signalCancel(this.o.pools.get(run.major), run.session).catch(() => false);
+    };
+    await signal();
+    run.halting ??= (async () => {
+      const until = Date.now() + RESIGNAL_FOR_MS;
+      while (!run.finished && Date.now() < until) {
+        await sleep(RESIGNAL_MS);
+        await signal();
+      }
+    })();
+  }
+
   /** Never throws for a Postgres or login failure (those are status 'error'); throws AppError for a refused request. */
   async run(target: RunTarget, input: RunInput): Promise<SqlRunResult> {
-    const started = this.now();
     const stmts: Stmt[] = input.analysis.ok
       ? input.analysis.statements
       : [{ index: 0, text: input.text, offset: 0, transactionKind: null }];
     if (input.readOnly && stmts.some((s) => s.transactionKind)) throw new AppError(400, 'transaction_control', TRANSACTION_CONTROL_MESSAGE);
+    if (this.stopping) throw new AppError(503, 'shutting_down', 'Basalt is shutting down.');
+    const key = runKey(target.projectName, input.runId);
+    if (this.active.has(key)) throw new AppError(409, 'busy', 'That run is already going.');
+    if (this.activeCount(target.projectName) >= MAX_RUNS_PER_PROJECT) {
+      throw new AppError(409, 'too_many_runs', `${MAX_RUNS_PER_PROJECT} queries are already running in ${target.projectName}. Wait for one to finish, or cancel it.`);
+    }
+    // The slot is held from before connecting, so a burst of requests can't slip past the cap.
+    const run: ActiveRun = { session: null, major: target.login.major, stop: null, finished: false, halting: null };
+    this.active.set(key, run);
+    const timer = setTimeout(() => { void this.halt(run, 'timeout'); }, target.timeoutMs);
+    try {
+      return await this.runRegistered(target, input, stmts, run);
+    } finally {
+      run.finished = true;
+      clearTimeout(timer);
+      this.active.delete(key);
+    }
+  }
+
+  private async runRegistered(target: RunTarget, input: RunInput, stmts: Stmt[], run: ActiveRun): Promise<SqlRunResult> {
+    const started = this.now();
     const exportable = input.analysis.ok && input.analysis.statements.length === 1 && input.analysis.statements[0]!.plainRead;
     const base = { statements: [] as SqlStatementResult[], rows: null, notices: [] as string[], rolledBack: false, exportable };
 
@@ -78,12 +169,15 @@ export class SqlRunner {
       };
     }
 
+    run.session = { pid: (client as unknown as { processID: number }).processID, appName: `basalt-sql-${input.runId}`, role: target.login.user };
     const notices: string[] = [];
     client.on('notice', (m: { severity?: string; message?: string }) => {
       if (notices.length < NOTICE_LIMIT) notices.push(`${m.severity ?? 'NOTICE'}: ${m.message ?? ''}`.slice(0, NOTICE_CHARS));
     });
     try {
-      const out = await this.execute(client, stmts, input.readOnly);
+      const out = await this.execute(client, stmts, input.readOnly, run);
+      if (out.error && run.stop === null && out.error.code === '57014' && /statement timeout/.test(out.error.message)) run.stop = 'timeout';
+      if (out.error && run.stop !== null) out.error = stopError(run.stop, target, out.error.statementIndex);
       let rows: SqlRowSet | null = null;
       if (!out.error && out.rowSet) {
         const labels = await this.typeLabels(client, out.rowSet.fields.map((f) => f.dataTypeID));
@@ -91,8 +185,9 @@ export class SqlRunner {
         rows = { statementIndex: out.rowSet.statementIndex, columns, rows: out.rowSet.rows, truncated: out.rowSet.truncated, cellsCut: out.rowSet.cellsCut };
       }
       if (out.unclosed && !out.error) notices.push(UNCLOSED_BEGIN);
+      const status = out.error?.kind === 'cancelled' ? 'cancelled' : out.error?.kind === 'timeout' ? 'timeout' : out.error ? 'error' : 'ok';
       return {
-        status: out.error ? 'error' : 'ok', statements: out.statements, rows, error: out.error,
+        status, statements: out.statements, rows, error: out.error,
         durationMs: this.now() - started, notices, rolledBack: out.rolledBack, exportable,
       };
     } finally {
@@ -101,7 +196,7 @@ export class SqlRunner {
   }
 
   /** The statements, grouped into transactions as ruling 2 and 3 say. */
-  private async execute(client: pg.Client, stmts: Stmt[], readOnly: boolean): Promise<{
+  private async execute(client: pg.Client, stmts: Stmt[], readOnly: boolean, run: ActiveRun): Promise<{
     statements: SqlStatementResult[]; rowSet: (Executed & { statementIndex: number }) | null; error: SqlError | null;
     rolledBack: boolean; unclosed: boolean;
   }> {
@@ -119,6 +214,8 @@ export class SqlRunner {
       }
       if (mode === 'batch') await client.query('begin');
       for (const s of stmts) {
+        // A cancel or the time limit that landed between statements: the session was idle, so nothing was signalled.
+        if (run.stop !== null) { error = stopError(run.stop, null, s.index); break; }
         const t0 = this.now();
         try {
           const r = await this.statement(client, s.text);
@@ -217,6 +314,17 @@ export class SqlRunner {
     }
     return labels;
   }
+}
+
+/** The error a cancelled or timed-out run reports. `target` null: a placeholder the caller replaces. */
+function stopError(why: 'cancelled' | 'timeout', target: RunTarget | null, statementIndex: number | null = null): SqlError {
+  const base = { detail: null, code: '57014', statementIndex, position: null };
+  if (why === 'cancelled') return { kind: 'cancelled', message: 'Cancelled.', hint: null, ...base };
+  const s = target ? Math.round(target.timeoutMs / 1000) : 0;
+  return {
+    kind: 'timeout', message: `Stopped after ${s} s, the project's query time limit.`,
+    hint: target ? `Change the limit in ${target.projectName}'s Settings.` : null, ...base,
+  };
 }
 
 interface PgError { message?: string; code?: string; detail?: string; hint?: string; position?: string }
