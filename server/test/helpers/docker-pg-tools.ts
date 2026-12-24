@@ -5,6 +5,8 @@ import {
   spawnTool, toolArgs, toolEnv, type PgTool, type PgTools, type ToolRun, type ToolTarget,
 } from '../../src/backups/pg-tools.js';
 import { PG_IMAGES } from './images.js';
+import { NATIVE_PG_HOME, nativeEndpoint, nativeTool } from './native-pg.js';
+import { aliasAt } from './pg.js';
 
 /**
  * LocalPgTools for tests: the newest client runs in a throwaway container on `network`, where `hostFor(major)` names
@@ -27,8 +29,13 @@ export class DockerPgTools implements PgTools {
   /** `container`: the name of the tool's throwaway container. */
   run(tool: PgTool, target: ToolTarget, args: string[]): ToolRun & { container: string } {
     const login = target.login ?? { user: 'basalt_admin', password: this.password };
+    if (NATIVE_PG_HOME) {
+      const ep = target.endpoint ?? nativeEndpoint((this.network as StartedNetwork).getName(), this.hostFor(target.major));
+      const env = toolEnv(ep, login.user, login.password, target.database);
+      return { ...spawnTool(tool, nativeTool(19, tool), toolArgs(target, args), { ...process.env, ...env }), container: '' };
+    }
     const { PATH: _hostPath, ...env } = toolEnv(
-      { host: this.hostFor(target.major), port: 5432 }, login.user, login.password, target.database,
+      { host: target.endpoint ? aliasAt(target.endpoint) : this.hostFor(target.major), port: 5432 }, login.user, login.password, target.database,
     );
     const name = `basalt-tool-${randomBytes(6).toString('hex')}`;
     const network = this.network === 'host' ? 'host' : this.network.getName();

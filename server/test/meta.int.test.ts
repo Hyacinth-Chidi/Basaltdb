@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { createPool, ensureMetaDatabase, runMigrations } from '../src/db/meta.js';
+import { NATIVE_PG_HOME } from './helpers/native-pg.js';
 import { startPg } from './helpers/pg.js';
 
 const MIGRATIONS_DIR = fileURLToPath(new URL('../src/db/migrations', import.meta.url));
@@ -32,7 +33,7 @@ it('runs Postgres with the required settings', async () => {
     const show = async (name: string) => (await pool.query(`show ${name}`)).rows[0][name];
     expect(await show('shared_preload_libraries')).toBe('pg_stat_statements');
     expect(await show('password_encryption')).toBe('scram-sha-256');
-    expect(await show('data_directory')).toBe('/var/lib/postgresql/18/docker');
+    if (!NATIVE_PG_HOME) expect(await show('data_directory')).toBe('/var/lib/postgresql/18/docker');
     await pool.query('create extension if not exists pg_stat_statements');
   } finally {
     await pool.end();
