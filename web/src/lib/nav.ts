@@ -13,7 +13,9 @@ export const SETTINGS_PAGES: ReadonlyArray<{ to: string; label: string }> = [
   { to: '/settings/activity', label: 'Activity log' },
 ];
 
-export const PROJECT_PAGES: Readonly<Record<string, string>> = { sql: 'SQL Editor', settings: 'Settings', backups: 'Backups' };
+export const PROJECT_PAGES: Readonly<Record<string, string>> = {
+  sql: 'SQL Editor', tables: 'Tables', backups: 'Backups', monitoring: 'Monitoring', settings: 'Settings',
+};
 
 function segments(pathname: string): string[] {
   return pathname.split('/').filter((s) => s !== '');

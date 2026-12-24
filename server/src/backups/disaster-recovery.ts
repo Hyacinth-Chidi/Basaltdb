@@ -46,13 +46,13 @@ const MIGRATIONS_DIR = fileURLToPath(new URL('../db/migrations', import.meta.url
 /** Where Basalt's own data is loaded and made ready before it replaces this install's (empty) database. */
 const INCOMING = 'basalt_incoming';
 const DAY_MS = 86_400_000;
-const LOCK_HELD = 'Basalt is running a backup; try again in a minute';
+const LOCK_HELD = 'Basaltdb is running a backup; try again in a minute';
 const NOT_FRESH = 'This install already has an account or projects; restore-from-storage only runs on a fresh install';
 const NO_MANIFEST = 'No recovery list in this bucket. Disaster recovery needs backups in cloud storage.';
 const BAD_SIGNATURE = "The recovery list's signature doesn't match this BASALT_SECRET_KEY. Use the key from your recovery kit, or --without-key";
-const OTHER_KEY = "Basalt's data in the recovery list was sealed with another BASALT_SECRET_KEY. Use the key from your recovery kit, or --without-key";
+const OTHER_KEY = "Basaltdb's data in the recovery list was sealed with another BASALT_SECRET_KEY. Use the key from your recovery kit, or --without-key";
 const RESUME_OTHER_KEY = 'The recovery that stopped partway was started with another BASALT_SECRET_KEY: set that key and run restore-from-storage again.';
-const INTERRUPTED = 'Interrupted: the VPS it ran on was lost (Basalt was restored from cloud storage)';
+const INTERRUPTED = 'Interrupted: the VPS it ran on was lost (Basaltdb was restored from cloud storage)';
 
 const reason = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const byName = (a: { name: string }, b: { name: string }): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
@@ -150,8 +150,8 @@ async function recover(c: Ctx): Promise<DrResult> {
   const manifest = await readManifest(c, store);
   let progress: Progress;
   if (install === 'fresh') {
-    if (manifest.meta === null) throw new DrError("The recovery list has no backup of Basalt's own data, so there is nothing to restore from.");
-    c.log(`Restoring Basalt's own data, as backed up at ${manifest.meta.at}`);
+    if (manifest.meta === null) throw new DrError("The recovery list has no backup of Basaltdb's own data, so there is nothing to restore from.");
+    c.log(`Restoring Basaltdb's own data, as backed up at ${manifest.meta.at}`);
     progress = await restoreMeta(c, store, manifest);
   } else {
     progress = install;
@@ -192,7 +192,7 @@ async function readProgress(meta: pg.Pool): Promise<Progress | null> {
   const { rows } = await meta.query<{ value: unknown }>('select value from setting where key = $1', [DR_IN_PROGRESS_KEY]);
   if (rows.length === 0) return null;
   const parsed = progressSchema.safeParse(rows[0]!.value);
-  if (!parsed.success) throw new DrError("The recovery that stopped partway isn't in a form this version of Basalt can read.");
+  if (!parsed.success) throw new DrError("The recovery that stopped partway isn't in a form this version of Basaltdb can read.");
   return parsed.data;
 }
 
@@ -241,6 +241,9 @@ const sameLocation = (a: Location, b: Location): boolean => a.accountId === b.ac
   && a.endpoint.replace(/\/+$/, '') === b.endpoint.replace(/\/+$/, '') && a.bucket === b.bucket
   && normalizePrefix(a.prefix) === normalizePrefix(b.prefix);
 
+/** The projects this recovery rebuilds. An adopted one lives on a server that isn't Basalt's. */
+const ownOnly = (projects: ProjectRow[]): ProjectRow[] => projects.filter((p) => p.source === 'created');
+
 const describeLocation = (l: Location): string => `bucket ${l.bucket} at ${l.endpoint}${l.prefix === '' ? '' : `, folder ${l.prefix}`}`;
 
 /** A re-run continues only the recovery that stopped: from the same storage, with the same --without-key. */
@@ -261,7 +264,7 @@ async function readManifest(c: Ctx, store: BackupStore): Promise<Manifest> {
   }
   if (c.withoutKey) {
     c.log("--without-key: the recovery list's signature was not checked, so nothing vouches for the dumps it names or "
-      + "their checksums, and Basalt's own data from this bucket will be loaded as the Postgres superuser: use this only "
+      + "their checksums, and Basaltdb's own data from this bucket will be loaded as the Postgres superuser: use this only "
       + 'with a bucket you control. Project passwords will be new, and the dashboard account is removed (first-run setup '
       + 'runs again).');
   } else if (!verifyManifest(c.config.secretKey, raw as SignedManifest)) {
@@ -270,7 +273,7 @@ async function readManifest(c: Ctx, store: BackupStore): Promise<Manifest> {
     c.log("The recovery list's signature matches this BASALT_SECRET_KEY");
   }
   const parsed = manifestSchema.safeParse((raw as { body?: unknown } | null)?.body);
-  if (!parsed.success) throw new DrError("The recovery list isn't in a form this version of Basalt can read.");
+  if (!parsed.success) throw new DrError("The recovery list isn't in a form this version of Basaltdb can read.");
   return parsed.data;
 }
 
@@ -330,7 +333,7 @@ async function restoreMeta(c: Ctx, store: BackupStore, manifest: Manifest): Prom
       c.log(`warning: couldn't drop ${INCOMING} on Postgres ${config.pgPrimaryVersion}; drop it by hand: ${reason(de)}`);
     });
     if (e instanceof DrError) throw e;
-    throw new DrError(`Basalt's own data couldn't be restored, so this install is unchanged: ${reason(e)}`);
+    throw new DrError(`Basaltdb's own data couldn't be restored, so this install is unchanged: ${reason(e)}`);
   }
   try {
     await primary.query(`DROP DATABASE IF EXISTS ${quoteIdent(config.metaDatabase)} WITH (FORCE)`);
@@ -342,12 +345,12 @@ async function restoreMeta(c: Ctx, store: BackupStore, manifest: Manifest): Prom
     if (!landed) {
       await dropIncoming(primary).catch(() => {});
       // With no Basalt database left (or the fresh one), the install counts as fresh again.
-      throw new DrError(`Couldn't put Basalt's restored data in place of the database ${config.metaDatabase}: ${reason(e)}. `
+      throw new DrError(`Couldn't put Basaltdb's restored data in place of the database ${config.metaDatabase}: ${reason(e)}. `
         + 'Run restore-from-storage again.');
     }
   }
   c.partway = true;
-  c.log("Basalt's own data is restored");
+  c.log("Basaltdb's own data is restored");
   return progress;
 }
 
@@ -395,8 +398,9 @@ async function prepareIncoming(c: Ctx, manifest: Manifest): Promise<Progress> {
     await runMigrations(db, MIGRATIONS_DIR);
     const projects = new ProjectRepo(db, config.secretKey);
     const ready = await projects.listReady();
-    refuseVersionsOff(config, ready);
-    await refuseExisting(c, ready);
+    const own = ownOnly(ready);
+    refuseVersionsOff(config, own);
+    await refuseExisting(c, own);
     const backups = new BackupRepo(db);
     await backups.markRunningFailed(INTERRUPTED);
     const jobs = new RestoreJobRepo(db);
@@ -422,7 +426,10 @@ async function prepareIncoming(c: Ctx, manifest: Manifest): Promise<Progress> {
       // With no admin left to open, the check value is sealed afresh for this key.
       await db.query("delete from setting where key = 'key_check'");
       await checkSecretKey(db, config.secretKey);
-      for (const p of ready) await projects.setPassword(p.id, generateProjectPassword());
+      for (const p of own) await projects.setPassword(p.id, generateProjectPassword());
+      // Sealed with the lost key: the owner enters them again.
+      for (const p of ready) if (p.source === 'adopted') await projects.clearPassword(p.id);
+      await db.query("update server set admin_credentials_enc = null where kind = 'connected'");
     }
 
     // Ruling R26: the storage given has just read the bucket; the stored one may be stale (keys rotated, or moved).
@@ -432,7 +439,7 @@ async function prepareIncoming(c: Ctx, manifest: Manifest): Promise<Progress> {
 
     const listed = new Map(manifest.projects.map((p) => [p.name, p.backup]));
     const dumps: Record<string, Dump> = {};
-    for (const p of ready) {
+    for (const p of own) {
       const dump = listed.get(p.name);
       if (dump) dumps[String(p.id)] = dump;
     }
@@ -458,7 +465,7 @@ async function checkResume(c: Ctx, progress: Progress): Promise<void> {
       throw e;
     }
     const done = new Set(progress.done.map((d) => d.id));
-    const left = (await new ProjectRepo(meta, c.config.secretKey).listReady()).filter((p) => !done.has(p.id));
+    const left = ownOnly(await new ProjectRepo(meta, c.config.secretKey).listReady()).filter((p) => !done.has(p.id));
     refuseVersionsOff(c.config, left);
     await refuseExisting(c, left.filter((p) => !progress.started.includes(p.id)));
   } finally {
@@ -475,7 +482,13 @@ async function restoreProjects(c: Ctx, store: BackupStore, meta: pg.Pool, progre
   const repo = new ProjectRepo(meta, config.secretKey);
   const backups = new BackupRepo(meta);
   const done = new Set(progress.done.map((d) => d.id));
-  for (const p of (await repo.listReady()).sort(byName)) {
+  const ready = (await repo.listReady()).sort(byName);
+  const adopted = ready.filter((p) => p.source === 'adopted').map((p) => p.name);
+  if (adopted.length > 0) {
+    c.log(`Not restored, as they are on servers you connected and not on Basaltdb's own: ${adopted.join(', ')}. They stay in the list; `
+      + 'their backups can be restored as new projects from the dashboard.');
+  }
+  for (const p of ownOnly(ready)) {
     if (done.has(p.id)) continue;
     if (progress.started.includes(p.id)) {
       await dropOwnedProject(c.adminPool(p.majorVersion), { db: p.dbName, role: p.roleName, marker: `basalt:project:${p.id}` });

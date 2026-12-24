@@ -18,10 +18,13 @@ import { APP_NAME } from './brand';
 import { AppLayout } from './components/shell/AppLayout';
 import { ProjectLayout } from './components/shell/ProjectLayout';
 import { Button, EmptyState, Toaster, toast } from './components/ui';
+import { readTablesSearch } from './lib/browse';
 import { LoginPage } from './pages/LoginPage';
 import { BackupsPage as ProjectBackupsPage } from './pages/project/BackupsPage';
 import { OverviewPage } from './pages/project/OverviewPage';
+import { MonitoringPage } from './pages/project/MonitoringPage';
 import { ProjectSettingsPage } from './pages/project/ProjectSettingsPage';
+import { TablesPage } from './pages/project/TablesPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { ServerHealthPage } from './pages/ServerHealthPage';
 import { SetupPage } from './pages/SetupPage';
@@ -163,6 +166,14 @@ const projectSqlRoute = createRoute({
   staticData: { fullBleed: true },
   component: lazyRouteComponent(() => import('./pages/project/SqlEditorPage'), 'SqlEditorPage'),
 });
+const projectTablesRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: 'tables',
+  staticData: { fullBleed: true },
+  validateSearch: readTablesSearch,
+  component: TablesPage,
+});
+const projectMonitoringRoute = createRoute({ getParentRoute: () => projectRoute, path: 'monitoring', component: MonitoringPage });
 const projectBackupsRoute = createRoute({ getParentRoute: () => projectRoute, path: 'backups', component: ProjectBackupsPage });
 const projectSettingsRoute = createRoute({ getParentRoute: () => projectRoute, path: 'settings', component: ProjectSettingsPage });
 
@@ -182,7 +193,9 @@ const routeTree = rootRoute.addChildren([
       settingsBackupsRoute,
       settingsActivityRoute,
     ]),
-    projectRoute.addChildren([projectOverviewRoute, projectSqlRoute, projectBackupsRoute, projectSettingsRoute]),
+    projectRoute.addChildren([
+      projectOverviewRoute, projectSqlRoute, projectTablesRoute, projectBackupsRoute, projectMonitoringRoute, projectSettingsRoute,
+    ]),
   ]),
 ]);
 

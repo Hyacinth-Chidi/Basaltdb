@@ -24,8 +24,8 @@ function blank(tabs: SqlTab[], init: Partial<SqlTab> = {}): SqlTab {
   return { id: makeId(), title: lowestFreeTitle(tabs), sql: '', readOnly: false, savedQueryId: null, savedSql: null, ...init };
 }
 
-function single(): TabsState {
-  const tab = blank([]);
+function single(readOnly = false): TabsState {
+  const tab = blank([], { readOnly });
   return { tabs: [tab], activeId: tab.id };
 }
 
@@ -53,9 +53,9 @@ function readTabs(project: string, storage: Storage): TabsState | null {
   }
 }
 
-/** The project's open tabs from the browser; without any, one empty Read & write tab. */
-export function loadTabs(project: string, storage: Storage): TabsState {
-  return readTabs(project, storage) ?? single();
+/** The project's open tabs from the browser; without any, one empty tab: Read & write, unless `readOnly`. */
+export function loadTabs(project: string, storage: Storage, readOnly = false): TabsState {
+  return readTabs(project, storage) ?? single(readOnly);
 }
 
 /** Keeps the tabs in the browser. False when its storage is full or blocked: the tabs live on in memory. */
@@ -121,11 +121,11 @@ export function newTab(s: TabsState, init?: Partial<SqlTab>): TabsState {
 }
 
 /** Closes a tab, focusing the one after it (or before, at the end). Closing the last tab leaves a fresh one. */
-export function closeTab(s: TabsState, id: string): TabsState {
+export function closeTab(s: TabsState, id: string, readOnly = false): TabsState {
   const i = s.tabs.findIndex((t) => t.id === id);
   if (i === -1) return s;
   const tabs = s.tabs.filter((t) => t.id !== id);
-  if (tabs.length === 0) return single();
+  if (tabs.length === 0) return single(readOnly);
   if (s.activeId !== id) return { tabs, activeId: s.activeId };
   return { tabs, activeId: (tabs[i] ?? tabs[i - 1])!.id };
 }
@@ -135,10 +135,10 @@ export function updateTab(s: TabsState, id: string, patch: Partial<SqlTab>): Tab
 }
 
 /** Focuses the tab already showing this saved query, or opens it in a new one. */
-export function openSaved(s: TabsState, q: SavedQuery): TabsState {
+export function openSaved(s: TabsState, q: SavedQuery, readOnly = false): TabsState {
   const open = s.tabs.find((t) => t.savedQueryId === q.id);
   if (open) return { ...s, activeId: open.id };
-  return newTab(s, { title: q.name, sql: q.sql, savedQueryId: q.id, savedSql: q.sql });
+  return newTab(s, { title: q.name, sql: q.sql, savedQueryId: q.id, savedSql: q.sql, readOnly });
 }
 
 /** This tab now shows a saved query. Its text stays as typed; `savedSql` is what was really saved. */

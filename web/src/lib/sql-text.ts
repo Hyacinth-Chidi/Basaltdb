@@ -63,7 +63,7 @@ export function guardTitle(h: GuardHit): string {
     case 'truncate': return `This query empties ${h.target ?? 'a table'}`;
     case 'drop': return `This query drops the ${h.objectType ?? 'object'} ${h.target ?? ''}`.trimEnd();
     case 'drop_column': return `This query drops the column ${h.target ?? ''}`.trimEnd();
-    case 'unreadable': return "Basalt can't check this query";
+    case 'unreadable': return "Basaltdb can't check this query";
   }
 }
 

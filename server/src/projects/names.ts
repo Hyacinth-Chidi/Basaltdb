@@ -33,3 +33,18 @@ export function restoreProjectName(base: string, at: Date): string {
   const cut = base.slice(0, 40 - RESTORE_SUFFIX_LENGTH).replace(/-+$/, '');
   return `${cut}-restore-${localStamp(at)}`;
 }
+
+/**
+ * A project name for an adopted database: its own, cleaned up to the rules (`"Weird DB"` → `weird-db`), with `-2`, `-3`…
+ * when that is taken. The database keeps its name.
+ */
+export function suggestProjectName(dbName: string, taken: ReadonlySet<string>): string {
+  let base = dbName.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
+  if (base.length < 3) base = `${base === '' ? 'db' : base}-app`;
+  if (!validateProjectName(base).ok) base = `app-${base}`.slice(0, 40).replace(/-+$/, '');
+  for (let n = 1; ; n++) {
+    const suffix = n === 1 ? '' : `-${n}`;
+    const candidate = `${base.slice(0, 40 - suffix.length).replace(/-+$/, '')}${suffix}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}

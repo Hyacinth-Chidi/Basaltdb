@@ -6,9 +6,10 @@ import { PINNED_SEARCH_PATH } from '../servers/admin-pools.js';
 export type PgTool = 'pg_dump' | 'pg_restore';
 /**
  * `login`: the user the tool authenticates as, instead of the admin from config. A project restore logs in as the
- * project role (see restoreArgs); pg_dump and the metadata restore use the admin.
+ * project role (see restoreArgs); pg_dump and the metadata restore use the admin. `endpoint`: where the server is, for
+ * a connected one (whose login is always given: AdminPools.toolTarget).
  */
-export interface ToolTarget { major: number; database: string; login?: { user: string; password: string } }
+export interface ToolTarget { major: number; database: string; login?: { user: string; password: string }; endpoint?: PgEndpoint }
 export interface ToolRun {
   stdin: Writable;
   stdout: Readable;
@@ -42,6 +43,14 @@ export interface PgTools {
 
 /** Custom format only, never plain SQL. Owners and grants come from the restoring role, not from the archive. */
 export const DUMP_ARGS: readonly string[] = Object.freeze(['-Fc', '--no-owner', '--no-acl', '--lock-wait-timeout=60s']);
+
+/**
+ * An adopted project's dump keeps owners and grants: other roles on its server may hold some, and a restore over it
+ * must bring them back. Restored as new, they are left out again (restoreArgs).
+ */
+export const ADOPTED_DUMP_ARGS: readonly string[] = Object.freeze(['-Fc', '--lock-wait-timeout=60s']);
+/** A restore over an adopted project, by its server's superuser: only that can put other roles' owners and grants back. */
+export const ADOPTED_RESTORE_ARGS: readonly string[] = Object.freeze(['--single-transaction', '--exit-on-error']);
 
 /**
  * One transaction, stopped at the first error: a restore that fails leaves nothing behind. A project restore passes
@@ -201,7 +210,7 @@ export function spawnTool(tool: PgTool, command: string, args: string[], env: No
   return { stdin: child.stdin, stdout: child.stdout, done, kill: () => void child.kill() };
 }
 
-const SHUTTING_DOWN = 'Basalt is shutting down';
+const SHUTTING_DOWN = 'Basaltdb is shutting down';
 
 /**
  * Wraps the tools (LocalPgTools in the app) so that shutdown can stop them: stop() kills every run still going, whose
@@ -238,7 +247,7 @@ export class LocalPgTools implements PgTools {
   constructor(private readonly config: Config) {}
 
   run(tool: PgTool, target: ToolTarget, args: string[]): ToolRun {
-    const endpoint = this.config.pgEndpoints[target.major];
+    const endpoint = target.endpoint ?? this.config.pgEndpoints[target.major];
     if (!endpoint) throw new Error(`No Postgres endpoint configured for version ${target.major}`);
     const login = target.login ?? { user: this.config.pgAdminUser, password: this.config.pgAdminPassword };
     const env = toolEnv(endpoint, login.user, login.password, target.database);

@@ -1,5 +1,6 @@
 import pg from 'pg';
-import type { Config } from '../config.js';
+import type { Config, PgEndpoint } from '../config.js';
+import type { ServerRef } from '../servers/ref.js';
 import { limitMessages, queryRows, ResultTooLargeError, type RawRow } from './rows-query.js';
 
 const CONNECT_TIMEOUT_MS = 5000;
@@ -13,7 +14,11 @@ const openFailures = new WeakSet<object>();
 export const isOpenFailure = (e: unknown): boolean => typeof e === 'object' && e !== null && openFailures.has(e);
 
 /** How the editor logs in: as the project's own role, never as basalt_admin. */
-export interface ProjectLogin { major: number; database: string; user: string; password: string }
+export interface ProjectLogin {
+  major: number; database: string; user: string; password: string;
+  /** A project on a connected server: which one, and where it is. */
+  connected?: { server: ServerRef; endpoint: PgEndpoint };
+}
 export interface SessionOptions { applicationName: string; statementTimeoutMs: number; lockTimeoutMs: number }
 
 /**
@@ -22,7 +27,7 @@ export interface SessionOptions { applicationName: string; statementTimeoutMs: n
  * Postgres reads a backslash in a string differently from the checker, and could find a DELETE it never saw. The password is never logged or put in an error by this code.
  */
 export async function connectAsProject(config: Config, login: ProjectLogin, o: SessionOptions): Promise<pg.Client> {
-  const ep = config.pgEndpoints[login.major];
+  const ep = login.connected?.endpoint ?? config.pgEndpoints[login.major];
   if (!ep) throw new Error(`No Postgres endpoint configured for version ${login.major}`);
   const client = new pg.Client({
     host: ep.host, port: ep.port, user: login.user, password: login.password, database: login.database,

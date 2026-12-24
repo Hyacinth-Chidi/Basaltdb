@@ -1,1 +1,1 @@
-export const APP_NAME = 'Basalt';
+export const APP_NAME = 'Basaltdb';

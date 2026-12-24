@@ -193,3 +193,17 @@ describe('two windows on one project', () => {
     expect(texts(next.state)).toEqual(['select 12']);
   });
 });
+
+describe('a login shared with other databases', () => {
+  it('starts every fresh tab read-only, and leaves kept ones alone', () => {
+    const storage = memoryStorage();
+    let s = loadTabs('shop', storage, true);
+    expect(s.tabs[0]!.readOnly).toBe(true);
+    s = closeTab(s, s.tabs[0]!.id, true);
+    expect(s.tabs[0]!.readOnly).toBe(true);
+    s = openSaved(s, { id: 1, name: 'q', sql: 'select 1', createdAt: '', updatedAt: '' }, true);
+    expect(s.tabs.at(-1)!.readOnly).toBe(true);
+    saveTabs('shop', updateTab(s, s.activeId, { readOnly: false }), storage);
+    expect(loadTabs('shop', storage, true).tabs.at(-1)!.readOnly).toBe(false);
+  });
+});

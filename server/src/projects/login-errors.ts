@@ -2,7 +2,7 @@
 export interface LoginSubject { name: string; roleName: string; connectionLimit: number }
 
 export function passwordRefusedMessage(p: LoginSubject): string {
-  return `Postgres refused ${p.roleName}'s stored password. If it was changed outside Basalt, use Reset password in ${p.name}'s Settings, then update your app's URL.`;
+  return `Postgres refused ${p.roleName}'s stored password. If it was changed outside Basaltdb, use Reset password in ${p.name}'s Settings, then update your app's URL.`;
 }
 
 /**
@@ -14,7 +14,7 @@ export function projectLoginMessage(e: unknown, p: LoginSubject): string | null 
     case '28P01':
       return passwordRefusedMessage(p);
     case '53300':
-      return `No connection is free for ${p.roleName}: it is at its limit of ${p.connectionLimit}, or Postgres is full. Close some connections, or raise the limit in ${p.name}'s Settings.`;
+      return `No connection is free for ${p.roleName}: ${p.connectionLimit < 0 ? 'Postgres is full. Close some connections' : `it is at its limit of ${p.connectionLimit}, or Postgres is full. Close some connections, or raise the limit in ${p.name}'s Settings`}.`;
     case '3D000':
       return `${p.name}'s database isn't there right now. A restore may be swapping it; try again in a moment.`;
     default:

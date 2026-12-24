@@ -91,7 +91,7 @@ function ProgressDialog({
 /** How much free disk the load needs, as the server checks it (database size × 1.2 + 256 MiB, above the 15% floor). */
 function diskLine(backup: BackupView): string {
   const need = restoreDiskNeed(backup);
-  return need === null ? 'Basalt checks free disk before it starts.' : `Needs about ${formatBytes(need)} free disk, on top of the 15% Basalt always keeps free.`;
+  return need === null ? 'Basaltdb checks free disk before it starts.' : `Needs about ${formatBytes(need)} free disk, on top of the 15% Basaltdb always keeps free.`;
 }
 
 /**

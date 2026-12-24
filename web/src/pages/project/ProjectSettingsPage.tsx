@@ -5,8 +5,11 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api } from '../../api/client';
 import { useBackupSchedule, useBackupStorage, useProject } from '../../api/queries';
 import { ConnectionPanel } from '../../components/projects/ConnectionPanel';
+import { EnterPasswordDialog } from '../../components/projects/EnterPasswordDialog';
+import { LimitedNotice } from '../../components/projects/LimitedNotice';
 import { Notice } from '../../components/backups/Notice';
 import { Button, Checkbox, Dialog, Field, Input, PageHeader, Panel, Switch, toast } from '../../components/ui';
+import { parseLimit } from '../../lib/adopted';
 import { deleteDialogMode } from '../../lib/backups';
 import { plural } from '../../lib/format';
 
@@ -78,11 +81,14 @@ function DisplayNameSection({ project }: { project: ProjectDetail }) {
 }
 
 function PasswordSection({ project }: { project: ProjectDetail }) {
+  const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   // The new password lives here only while the dialog is open; closing drops it.
   const [password, setPassword] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [resetting, setResetting] = useState(false);
+  const [entering, setEntering] = useState(false);
+  const adopted = project.source === 'adopted';
 
   // Not a mutation: TanStack's MutationCache would keep the response (the password) for its gcTime.
   async function reset(): Promise<void> {
@@ -91,6 +97,7 @@ function PasswordSection({ project }: { project: ProjectDetail }) {
     try {
       const r = await api<PasswordResponse>(`/api/projects/${encodeURIComponent(project.name)}/reset-password`, { method: 'POST' });
       setPassword(r.password);
+      if (adopted) void queryClient.invalidateQueries({ queryKey: ['project', project.name] });
     } catch (e) {
       setError(messageOf(e, "Couldn't reset the password."));
     } finally {
@@ -105,12 +112,26 @@ function PasswordSection({ project }: { project: ProjectDetail }) {
   }
 
   return (
-    <Section title="Password" description="Make a new password for this project’s user.">
-      <div>
-        <Button variant="secondary" onClick={() => setOpen(true)}>
-          Reset password
-        </Button>
+    <Section
+      title="Password"
+      description={
+        !adopted ? 'Make a new password for this project’s user.'
+          : project.passwordKnown ? 'Basaltdb knows the password your app uses.' : 'Basaltdb doesn’t know the password your app uses. The SQL editor needs it; backups don’t.'
+      }
+    >
+      <div className="flex gap-2">
+        {adopted && (
+          <Button variant={project.passwordKnown ? 'secondary' : 'primary'} onClick={() => setEntering(true)}>
+            {project.passwordKnown ? 'Enter it again' : 'Enter password'}
+          </Button>
+        )}
+        {project.limitedReason === null && (
+          <Button variant="secondary" onClick={() => setOpen(true)}>
+            Reset password
+          </Button>
+        )}
       </div>
+      {entering && <EnterPasswordDialog project={project} onClose={() => setEntering(false)} />}
       <Dialog
         open={open}
         onClose={close}
@@ -148,7 +169,12 @@ function PasswordSection({ project }: { project: ProjectDetail }) {
             )}
           </>
         ) : (
-          <ConnectionPanel info={project.connection} password={password} projectName={project.name} />
+          <ConnectionPanel
+            info={project.connection}
+            password={password}
+            projectName={project.name}
+            {...(adopted ? { adopted: { passwordKnown: true } } : {})}
+          />
         )}
       </Dialog>
     </Section>
@@ -157,19 +183,21 @@ function PasswordSection({ project }: { project: ProjectDetail }) {
 
 function LimitsSection({ project }: { project: ProjectDetail }) {
   const update = useUpdateProject(project.name);
-  const [limit, setLimit] = useState(String(project.connectionLimit));
+  const locked = project.limitedReason !== null;
+  const [limit, setLimit] = useState(project.connectionLimit < 0 ? '' : String(project.connectionLimit));
   const [timeout, setTimeoutText] = useState(String(project.editorTimeoutSeconds));
   const [error, setError] = useState<string | null>(null);
-  const limitN = wholeNumber(limit, 1, 500);
+  const parsed = locked ? { ok: true, value: project.connectionLimit } : parseLimit(limit, project.connectionLimit);
+  const limitChanged = parsed.ok && parsed.value !== project.connectionLimit;
   const timeoutN = wholeNumber(timeout, 1, 600);
-  const dirty = limitN !== project.connectionLimit || timeoutN !== project.editorTimeoutSeconds;
+  const dirty = limitChanged || timeoutN !== project.editorTimeoutSeconds;
 
   function save(e: FormEvent): void {
     e.preventDefault();
-    if (limitN === null || timeoutN === null) return;
+    if (!parsed.ok || timeoutN === null) return;
     setError(null);
     update.mutate(
-      { connectionLimit: limitN, editorTimeoutSeconds: timeoutN },
+      { ...(limitChanged ? { connectionLimit: parsed.value } : {}), editorTimeoutSeconds: timeoutN },
       { onSuccess: () => toast('Saved'), onError: (err) => setError(messageOf(err, FALLBACK)) },
     );
   }
@@ -178,8 +206,12 @@ function LimitsSection({ project }: { project: ProjectDetail }) {
     <Section title="Limits">
       <form onSubmit={save} className="flex flex-col gap-3.5">
         <div className="grid grid-cols-2 gap-3.5">
-          <Field label="Connection limit" hint="1–500 connections at once." error={limitN === null ? 'Enter a whole number from 1 to 500.' : undefined}>
-            <Input inputMode="numeric" value={limit} onChange={(e) => setLimit(e.target.value)} />
+          <Field
+            label="Connection limit"
+            hint={locked ? 'Set on the server: its login is shared.' : '1–500 connections at once.'}
+            error={parsed.ok ? undefined : 'Enter a whole number from 1 to 500.'}
+          >
+            <Input inputMode="numeric" disabled={locked} placeholder="No limit" value={limit} onChange={(e) => setLimit(e.target.value)} />
           </Field>
           <Field
             label="Editor query timeout (seconds)"
@@ -195,7 +227,7 @@ function LimitsSection({ project }: { project: ProjectDetail }) {
           </p>
         )}
         <div>
-          <Button type="submit" variant="primary" disabled={!dirty || limitN === null || timeoutN === null} loading={update.isPending}>
+          <Button type="submit" variant="primary" disabled={!dirty || !parsed.ok || timeoutN === null} loading={update.isPending}>
             Save
           </Button>
         </div>
@@ -361,7 +393,7 @@ function DangerSection({ project }: { project: ProjectDetail }) {
           ) : (
             <>
               <p>
-                Basalt first backs up <code className="font-mono text-code-key">{project.dbName}</code>
+                Basaltdb first backs up <code className="font-mono text-code-key">{project.dbName}</code>
                 {where} (kept for {plural(project.retentionDays, 'day')}), then deletes the database and its user.
                 {toVps ? '' : ' Apps using it stop working.'}
               </p>
@@ -391,6 +423,69 @@ function DangerSection({ project }: { project: ProjectDetail }) {
   );
 }
 
+/** An adopted project's way out: Basalt forgets it, and everything on its server stays. */
+function RemoveSection({ project }: { project: ProjectDetail }) {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const remove = useMutation({
+    mutationFn: () => api<void>(`/api/projects/${encodeURIComponent(project.name)}`, { method: 'DELETE', body: { confirmName: project.name } }),
+    onSuccess: async () => {
+      // Leave first, as for a delete: the project is gone.
+      await navigate({ to: '/projects' });
+      queryClient.removeQueries({ queryKey: ['project', project.name] });
+      void queryClient.invalidateQueries({ queryKey: ['projects'] });
+      void queryClient.invalidateQueries({ queryKey: ['servers'] });
+      void queryClient.invalidateQueries({ queryKey: ['backups', 'other'] });
+      toast(`Removed ${project.name} from Basaltdb`);
+    },
+    onError: (e) => setError(messageOf(e, 'Couldn’t remove the project.')),
+  });
+  const close = (): void => {
+    setOpen(false);
+    setError(null);
+  };
+
+  return (
+    <Section title="Remove from Basaltdb">
+      <div className="flex items-center justify-between gap-6">
+        <p className="text-md text-muted">Stop managing this database here. It stays on {project.serverName}, and your app keeps working.</p>
+        <Button variant="secondary" onClick={() => setOpen(true)}>
+          Remove from Basaltdb
+        </Button>
+      </div>
+      <Dialog
+        open={open}
+        onClose={close}
+        dismissable={!remove.isPending}
+        title={`Remove ${project.name} from Basaltdb?`}
+        footer={
+          <>
+            <Button variant="ghost" onClick={close} disabled={remove.isPending}>
+              Cancel
+            </Button>
+            <Button variant="danger" loading={remove.isPending} onClick={() => remove.mutate()}>
+              Remove
+            </Button>
+          </>
+        }
+      >
+        <p>
+          The database <code className="font-mono text-code-key">{project.dbName}</code>, its users and its data are left as they are. Nightly backups stop, and
+          the ones Basaltdb has are deleted after {plural(project.retentionDays, 'day')}. Saved queries go now.
+        </p>
+        {error !== null && (
+          <p role="alert" className="mt-3 text-md text-danger-soft">
+            {error}
+          </p>
+        )}
+      </Dialog>
+    </Section>
+  );
+}
+
 /** A project's settings: each section saves on its own. */
 export function ProjectSettingsPage() {
   const { name } = useParams({ strict: false }) as { name: string };
@@ -399,12 +494,13 @@ export function ProjectSettingsPage() {
   return (
     <>
       <PageHeader title="Settings" meta={project.displayName} />
+      <LimitedNotice project={project} />
       <DisplayNameSection project={project} />
       <PasswordSection project={project} />
       <LimitsSection project={project} />
-      <InternetSection project={project} />
+      {project.source === 'created' && <InternetSection project={project} />}
       <BackupsSection project={project} />
-      <DangerSection project={project} />
+      {project.source === 'created' ? <DangerSection project={project} /> : <RemoveSection project={project} />}
     </>
   );
 }

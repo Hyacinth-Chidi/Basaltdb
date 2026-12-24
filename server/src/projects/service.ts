@@ -1,6 +1,6 @@
 import type pg from 'pg';
 import { z } from 'zod';
-import type { CreateProjectRequest, UpdateProjectRequest } from '@basalt/shared';
+import type { CreateProjectRequest, LimitedReason, UpdateProjectRequest } from '@basalt/shared';
 import { audit } from '../audit/audit.js';
 import type { JobQueue } from '../backups/queue.js';
 import type { BackupRepo } from '../backups/repo.js';
@@ -10,8 +10,10 @@ import type { Config } from '../config.js';
 import { AppError } from '../errors.js';
 import type { HbaLogger, HbaManager } from '../hba/manager.js';
 import type { AdminPools } from '../servers/admin-pools.js';
+import { isManaged } from '../servers/ref.js';
 import type { ServerRegistry } from '../servers/registry.js';
 import type { SettingsRepo } from '../settings/settings-repo.js';
+import type { Adoption } from './adopt.js';
 import { validateProjectName } from './names.js';
 import { pgAdmin as realPgAdmin, type PgAdmin } from './pg-admin.js';
 import type { ProjectRepo, ProjectRow } from './repo.js';
@@ -30,6 +32,10 @@ export interface ProjectServiceOptions {
   backupSettings?: BackupSettings;
   /** Pre-delete backups. Without it, delete takes no backup (and audits none). */
   backups?: { service: Pick<BackupService, 'backupProject'>; queue: Pick<JobQueue, 'busy'>; repo: Pick<BackupRepo, 'orphanProject'> };
+  /** Projects on connected servers. Without it there are none. */
+  adoption?: Pick<Adoption, 'refreshLimited'>;
+  /** Whether a restore over the project hasn't been finished or undone yet (an interrupted one included). */
+  replacing?: (projectId: number) => Promise<boolean>;
   /** Overridable so tests can replace a single admin function. */
   pgAdmin?: PgAdmin;
   /** Delay of the second cut-off pass, from authentication_timeout in seconds. Default: that plus 2 s. */
@@ -48,6 +54,12 @@ const viaSchema = z.enum(['show', 'copy']);
 
 const reason = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const DAY_MS = 86_400_000;
+
+const LIMITED: Record<LimitedReason, string> = {
+  superuser: 'is a superuser on that server',
+  basalt_admin: 'is the login Basaltdb itself uses on that server',
+  shared: 'is used for other databases too',
+};
 
 /** The comment on a project's role that tells recovery the role (and the database it owns) is Basalt's. */
 const projectMarker = (id: number): string => `basalt:project:${id}`;
@@ -104,7 +116,7 @@ export class ProjectService {
    * carrying the project's marker are dropped, then the row.
    */
   async dropRestored(project: ProjectRow): Promise<void> {
-    await this.admin.dropOwnedProject(this.o.pools.get(project.majorVersion), {
+    await this.admin.dropOwnedProject(this.o.pools.get(project.server), {
       db: project.dbName, role: project.roleName, marker: projectMarker(project.id),
     });
     await this.o.repo.delete(project.id);
@@ -195,7 +207,8 @@ export class ProjectService {
     if (backups?.queue.busy(project.name)) {
       throw new AppError(409, 'busy', `A backup or restore of ${name} is running. Try again when it has finished.`);
     }
-    const pool = pools.get(project.majorVersion);
+    if (project.source === 'adopted') return this.forget(project, ctx);
+    const pool = pools.get(project.server);
     try {
       await pool.query('select 1');
     } catch {
@@ -239,6 +252,35 @@ export class ProjectService {
     }
   }
 
+  /**
+   * remove() for an adopted project: Basalt forgets it. Its database, users and data stay as they are, on a server that
+   * may be off; its backups expire after its retention, as a deleted project's do.
+   */
+  private async forget(project: ProjectRow, ctx: { ip: string }): Promise<void> {
+    const { repo, meta, backups } = this.o;
+    // The database may be away under a restore's temporary name, which only the project's row leads back to.
+    if (await this.o.replacing?.(project.id)) {
+      throw new AppError(409, 'busy', `A restore of ${project.name} stopped partway and is being put right. Try again in a few minutes.`);
+    }
+    await backups?.repo.orphanProject(project.id, new Date(Date.now() + project.retentionDays * DAY_MS));
+    await repo.delete(project.id);
+    await audit(meta, { action: 'project.removed', target: project.name, ip: ctx.ip, detail: { server: project.serverName, database: project.dbName } });
+  }
+
+  /** Refuses to change a login that others depend on; looked up now, not only when the database was adopted. */
+  private async refuseLimited(project: ProjectRow, what: string): Promise<void> {
+    if (project.source !== 'adopted') return;
+    let why: LimitedReason | null;
+    try {
+      why = this.o.adoption ? await this.o.adoption.refreshLimited(project) : project.limitedReason;
+    } catch (e) {
+      throw new AppError(409, 'unreachable', `Couldn’t check who else uses ${project.roleName}: ${reason(e)}`);
+    }
+    if (why !== null) {
+      throw new AppError(409, 'limited', `${project.roleName} ${LIMITED[why]}, so Basaltdb won’t change its ${what}: that would reach more than ${project.name}.`);
+    }
+  }
+
   private async ready(name: string): Promise<ProjectRow> {
     const project = await this.o.repo.getReady(name);
     if (!project) throw new AppError(404, 'not_found', 'No such project.');
@@ -256,9 +298,10 @@ export class ProjectService {
 
   async resetPassword(name: string, ctx: { ip: string }): Promise<string> {
     const project = await this.ready(name);
+    await this.refuseLimited(project, 'password');
     const password = generateProjectPassword();
     try {
-      await this.admin.setRolePassword(this.o.pools.get(project.majorVersion), { role: project.roleName, verifier: scramVerifier(password) });
+      await this.admin.setRolePassword(this.o.pools.get(project.server), { role: project.roleName, verifier: scramVerifier(password) });
     } catch (e) {
       throw new AppError(500, 'update_failed', `Couldn’t reset the password: ${reason(e)}`);
     }
@@ -283,7 +326,10 @@ export class ProjectService {
     };
     const changed = (Object.keys(patch) as Array<keyof UpdateProjectRequest>).filter((k) => patch[k] !== undefined && patch[k] !== current[k]);
     const { internetAccess, ...rest } = patch;
-    const wantsOff = internetAccess === false;
+    if (internetAccess === true && !isManaged(project.server)) {
+      throw new AppError(409, 'not_managed', `${project.serverName} isn’t Basaltdb’s own server, so who can reach it is set up there.`);
+    }
+    const wantsOff = internetAccess === false && isManaged(project.server);
     if (changed.length === 0) {
       // Turning internet off again is a retry of a missed cut-off: it is idempotent and writes no audit row.
       if (wantsOff) {
@@ -301,8 +347,9 @@ export class ProjectService {
       if (this.o.backups?.queue.busy(name)) {
         throw new AppError(409, 'busy', `A backup or restore of ${name} is running. Change its connection limit when that has finished.`);
       }
+      await this.refuseLimited(project, 'connection limit');
       try {
-        await this.admin.setConnectionLimit(pools.get(project.majorVersion), { role: project.roleName, limit: patch.connectionLimit! });
+        await this.admin.setConnectionLimit(pools.get(project.server), { role: project.roleName, limit: patch.connectionLimit! });
       } catch (e) {
         throw new AppError(500, 'update_failed', `Couldn’t update the project: ${reason(e)}`);
       }
@@ -347,7 +394,7 @@ export class ProjectService {
     const { pools, config } = this.o;
     if (!config.netSubnet || !config.netGateway) return;
     try {
-      await this.admin.terminateOutsideSessions(pools.get(project.majorVersion), {
+      await this.admin.terminateOutsideSessions(pools.get(project.server), {
         role: project.roleName, subnet: config.netSubnet, gateway: config.netGateway,
       });
     } catch (e) {
@@ -366,7 +413,7 @@ export class ProjectService {
     void (async () => {
       let seconds = 60;
       try {
-        const { rows } = await pools.get(project.majorVersion).query<{ s: number }>(
+        const { rows } = await pools.get(project.server).query<{ s: number }>(
           "select setting::int as s from pg_settings where name = 'authentication_timeout'",
         );
         if (rows[0]) seconds = rows[0].s;
@@ -401,10 +448,10 @@ export class ProjectService {
     const { repo, pools, hba } = this.o;
     for (const p of await repo.listInterrupted()) {
       try {
-        const pool = pools.get(p.majorVersion);
+        const pool = pools.get(p.server);
         const done = await this.admin.dropOwnedProject(pool, { db: p.dbName, role: p.roleName, marker: projectMarker(p.id) });
         if (!done.droppedRole && !done.droppedDb && await this.admin.dbOrRoleExists(pool, p.dbName, p.roleName)) {
-          this.logger.warn(`Left “${p.dbName}” untouched on Postgres ${p.majorVersion}: Basalt didn’t create it`);
+          this.logger.warn(`Left “${p.dbName}” untouched on Postgres ${p.majorVersion}: Basaltdb didn’t create it`);
         }
         if (p.internetAccess) await hba.sync(p.majorVersion);
         // As remove() does before the row goes: a deleted project's backups expire after its retention.

@@ -6,6 +6,7 @@ import type { Config } from '../config.js';
 import { AppError } from '../errors.js';
 import { projectLoginMessage } from '../projects/login-errors.js';
 import type { AdminPools } from '../servers/admin-pools.js';
+import type { ServerRef } from '../servers/ref.js';
 import { codePointToCharOffset, type Analysis, type AnalyzedStatement } from './analyze.js';
 import { connectAsProject, extendedQuery, rowChars, type ProjectLogin } from './connect.js';
 import { queryRows, ResultTooLargeError, wireOf, type RawRow } from './rows-query.js';
@@ -28,9 +29,9 @@ export const TRANSACTION_CONTROL_MESSAGE =
 const COPY_MESSAGE = "COPY … TO STDOUT and FROM STDIN move data through the program that runs them, so they can't run here. Use Export CSV, or psql.";
 const UNCLOSED_BEGIN = 'The run ended inside a transaction with no COMMIT, so what ran in that transaction was rolled back.';
 const stoppedNote = (rows: number) => `The query was stopped after its first ${rows.toLocaleString('en-US')} rows, so the functions it calls did not run for the rest.`;
-const UNCHECKABLE = 'Stopped: a statement before this one changed how Postgres reads text (standard_conforming_strings or client_encoding), so Basalt can’t check what follows.';
+const UNCHECKABLE = 'Stopped: a statement before this one changed how Postgres reads text (standard_conforming_strings or client_encoding), so Basaltdb can’t check what follows.';
 const LOST_HINT = 'The connection to Postgres was lost, so this may or may not have been kept. Check before you run it again.';
-const LOCK_HINT = "Another session holds a lock on this table. Basalt gives up after 10 s so your app isn't kept waiting; try again at a quieter time.";
+const LOCK_HINT = "Another session holds a lock on this table. Basaltdb gives up after 10 s so your app isn't kept waiting; try again at a quieter time.";
 
 export interface RunTarget { projectName: string; connectionLimit: number; login: ProjectLogin; timeoutMs: number }
 
@@ -67,7 +68,7 @@ interface ActiveRun {
   session: RunSession | null;
   /** Closes the run's connection from this side. */
   drop: (() => void) | null;
-  major: number; stop: 'cancelled' | 'timeout' | null; finished: boolean;
+  server: ServerRef; stop: 'cancelled' | 'timeout' | null; finished: boolean;
   /** Re-sends the cancel until the run ends (see halt). */
   halting: Promise<void> | null;
 }
@@ -137,7 +138,7 @@ export class SqlRunner {
   private async halt(run: ActiveRun, why: 'cancelled' | 'timeout'): Promise<void> {
     run.stop ??= why;
     const signal = async (how: 'cancel' | 'terminate') => {
-      if (run.session && !run.finished) await signalSession(this.o.pools.get(run.major), run.session, how).catch(() => false);
+      if (run.session && !run.finished) await signalSession(this.o.pools.get(run.server), run.session, how).catch(() => false);
     };
     await signal('cancel');
     run.halting ??= (async () => {
@@ -159,14 +160,14 @@ export class SqlRunner {
       : [{ index: 0, text: input.text, offset: 0, type: '', callsFunction: false }];
     const refused = refusal(input.analysis, input.readOnly);
     if (refused) throw refused;
-    if (this.stopping) throw new AppError(503, 'shutting_down', 'Basalt is shutting down.');
+    if (this.stopping) throw new AppError(503, 'shutting_down', 'Basaltdb is shutting down.');
     const key = runKey(target.projectName, input.runId);
     if (this.active.has(key)) throw new AppError(409, 'busy', 'That run is already going.');
     if (this.activeCount(target.projectName) >= MAX_RUNS_PER_PROJECT) {
       throw new AppError(409, 'too_many_runs', `${MAX_RUNS_PER_PROJECT} queries are already running in ${target.projectName}. Wait for one to finish, or cancel it.`);
     }
     // The slot is held from before connecting, so a burst of requests can't slip past the cap.
-    const run: ActiveRun = { session: null, drop: null, major: target.login.major, stop: null, finished: false, halting: null };
+    const run: ActiveRun = { session: null, drop: null, server: target.login.connected?.server ?? target.login.major, stop: null, finished: false, halting: null };
     this.active.set(key, run);
     const timer = setTimeout(() => { void this.halt(run, 'timeout'); }, target.timeoutMs);
     try {
@@ -190,7 +191,7 @@ export class SqlRunner {
       });
     } catch (e) {
       const message = projectLoginMessage(e, { name: target.projectName, roleName: target.login.user, connectionLimit: target.connectionLimit })
-        ?? `Postgres ${target.login.major} isn't reachable right now.`;
+        ?? `${target.login.connected ? `${target.projectName}'s server` : `Postgres ${target.login.major}`} isn't reachable right now.`;
       return {
         ...base, status: 'error', durationMs: this.now() - started,
         error: { kind: 'login', message, detail: null, hint: null, code: null, statementIndex: null, position: null },

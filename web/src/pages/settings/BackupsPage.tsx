@@ -34,7 +34,7 @@ function OtherBackups() {
   return (
     <Panel className="overflow-hidden">
       <div className="flex items-center justify-between gap-3 border-b border-border px-3.5 py-2.5">
-        <h2 className="text-lg font-semibold text-strong">Deleted projects and Basalt’s own data</h2>
+        <h2 className="text-lg font-semibold text-strong">Deleted projects and Basaltdb’s own data</h2>
         <p className="text-xs text-muted">A live project’s backups are on its own Backups page.</p>
       </div>
       {other.isError && !other.data ? (
@@ -44,7 +44,7 @@ function OtherBackups() {
       ) : other.isPending ? (
         <p className="px-4 py-3 text-md text-muted">Loading…</p>
       ) : entries.length === 0 ? (
-        <p className="px-4 py-6 text-center text-md text-muted">Nothing here yet. Backups of deleted projects and of Basalt’s own data show up here.</p>
+        <p className="px-4 py-6 text-center text-md text-muted">Nothing here yet. Backups of deleted projects and of Basaltdb’s own data show up here.</p>
       ) : (
         <>
           <div className="[&>div]:rounded-none [&>div]:border-0">

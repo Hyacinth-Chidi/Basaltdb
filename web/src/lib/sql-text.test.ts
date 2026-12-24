@@ -59,7 +59,7 @@ describe('sql text helpers', () => {
     expect([guardTitle(col), guardReason(col)]).toEqual(['This query drops the column orders.note', 'Every value in that column is lost.']);
     const unreadable = hit({ kind: 'unreadable', statementIndex: null, target: null });
     expect([guardTitle(unreadable), guardReason(unreadable)]).toEqual([
-      "Basalt can't check this query",
+      "Basaltdb can't check this query",
       "Its checker couldn't read it: the syntax may be too new, or the query too deeply nested. So it can't tell whether the query removes data."]);
 
     expect(guardActionLabel([hit({ estimate: 48_213 })])).toBe('Delete 48k rows');

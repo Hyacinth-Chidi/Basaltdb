@@ -1,11 +1,12 @@
 import type { GuardReport, SqlHistoryEntry } from '@basalt/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
-import { Save } from 'lucide-react';
+import { KeyRound, Save } from 'lucide-react';
 import { formatDialect, postgresql } from 'sql-formatter';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { cancelSql, explainSql, refreshAfterSqlRun, runSql, useProject, useSqlSchema, useUpdateSavedQuery } from '../../api/queries';
+import { EnterPasswordDialog } from '../../components/projects/EnterPasswordDialog';
 import { CodeEditor, type CodeEditorHandle } from '../../components/sql/CodeEditor';
 import { EditorTabs } from '../../components/sql/EditorTabs';
 import { EditorToolbar } from '../../components/sql/EditorToolbar';
@@ -17,7 +18,8 @@ import { ResultsPanel, type ResultsView, type TabRun } from '../../components/sq
 import { SavedQueries } from '../../components/sql/SavedQueries';
 import { SaveQueryDialog } from '../../components/sql/SaveQueryDialog';
 import { SchemaPanel } from '../../components/sql/SchemaPanel';
-import { Button, toast } from '../../components/ui';
+import { Button, Dialog, EmptyState, toast } from '../../components/ui';
+import { limitedText } from '../../lib/adopted';
 import {
   closeTab, forgetSaved, isTabsKey, loadTabs, makeId, MAX_TABS, newTab, openSaved, renameSaved, syncTabs, tabSaved, updateTab, type TabsState,
 } from '../../lib/sql-tabs';
@@ -34,6 +36,26 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Its own editor per project: switching projects must never carry one project's tabs, or a running query, into another. */
 export function SqlEditorPage() {
   const { name } = useParams({ strict: false }) as { name: string };
+  const project = useProject(name).data;
+  const [entering, setEntering] = useState(false);
+  if (project && project.source === 'adopted' && !project.passwordKnown) {
+    return (
+      <div className="p-6">
+        <h1 className="sr-only">SQL Editor</h1>
+        <EmptyState
+          icon={KeyRound}
+          title="Basaltdb needs this database’s password"
+          body={<>The editor logs in as <span className="font-mono">{project.roleName}</span>, the user your app connects as.</>}
+          action={
+            <Button variant="primary" onClick={() => setEntering(true)}>
+              Enter password
+            </Button>
+          }
+        />
+        {entering && <EnterPasswordDialog project={project} onClose={() => setEntering(false)} />}
+      </div>
+    );
+  }
   return <SqlEditor key={name} name={name} />;
 }
 
@@ -44,7 +66,11 @@ function SqlEditor({ name }: { name: string }) {
   const timeoutSeconds = project?.editorTimeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS;
   const schema = useSqlSchema(name);
 
-  const [tabs, setTabs] = useState(() => loadTabs(name, localStorage));
+  /** A login that reaches further than this project: tabs start Read-only, and Read & write is asked about. */
+  const limited = project?.limitedReason ?? null;
+  const [tabs, setTabs] = useState(() => loadTabs(name, localStorage, limited !== null));
+  /** The tab asking to become Read & write, in limited mode. */
+  const [unlocking, setUnlocking] = useState<string | null>(null);
   const [runs, setRuns] = useState<Readonly<Record<string, TabRun>>>({});
   const [view, setView] = useState<ResultsView>('results');
   /** Runs the server wants confirmed first, oldest first. Nothing of them has run. */
@@ -227,7 +253,7 @@ function SqlEditor({ name }: { name: string }) {
 
   function reopen(e: SqlHistoryEntry): void {
     // A query cut short could still run and do something else than it did, so that one can't change data.
-    open((s) => newTab(s, { sql: e.sql, readOnly: e.readOnly || e.sqlTruncated }));
+    open((s) => newTab(s, { sql: e.sql, readOnly: e.readOnly || e.sqlTruncated || limited !== null }));
     if (e.sqlTruncated) toast('History keeps the first 20,000 characters of a query. This tab is read-only.');
   }
 
@@ -252,7 +278,7 @@ function SqlEditor({ name }: { name: string }) {
 
   function close(id: string): void {
     setRuns(({ [id]: _closed, ...rest }) => rest);
-    setTabs((s) => closeTab(s, id));
+    setTabs((s) => closeTab(s, id, limited !== null));
   }
 
   return (
@@ -268,7 +294,7 @@ function SqlEditor({ name }: { name: string }) {
         <SavedQueries
           projectName={name}
           activeId={active.savedQueryId}
-          onOpen={(q) => open((s) => openSaved(s, q))}
+          onOpen={(q) => open((s) => openSaved(s, q, limited !== null))}
           onRenamed={(q) => setTabs((s) => renameSaved(s, q))}
           onDeleted={(id) => setTabs((s) => forgetSaved(s, id))}
         />
@@ -279,12 +305,15 @@ function SqlEditor({ name }: { name: string }) {
           running={running}
           onActivate={(id) => setTabs((s) => ({ ...s, activeId: id }))}
           onClose={close}
-          onNew={() => setTabs((s) => newTab(s))}
+          onNew={() => setTabs((s) => newTab(s, { readOnly: limited !== null }))}
           onRename={(id, title) => setTabs((s) => updateTab(s, id, { title }))}
         />
         <EditorToolbar
           readOnly={active.readOnly}
-          onReadOnly={(readOnly) => setTabs((s) => updateTab(s, active.id, { readOnly }))}
+          onReadOnly={(readOnly) => {
+            if (!readOnly && active.readOnly && limited !== null) setUnlocking(active.id);
+            else setTabs((s) => updateTab(s, active.id, { readOnly }));
+          }}
           timeoutSeconds={timeoutSeconds}
           running={activeRun?.kind === 'running'}
           cancellable={activeRun?.kind === 'running' && activeRun.runId !== null}
@@ -320,6 +349,34 @@ function SqlEditor({ name }: { name: string }) {
       </div>
       {guarded[0] && (
         <GuardDialog key={guarded[0].job.runId} projectName={name} report={guarded[0].report} onConfirm={() => answer(true)} onCancel={() => answer(false)} />
+      )}
+      {unlocking !== null && limited !== null && project && (
+        <Dialog
+          open
+          onClose={() => setUnlocking(null)}
+          title="This login can reach other databases"
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setUnlocking(null)}>
+                Stay read-only
+              </Button>
+              <Button
+                variant="danger"
+                onClick={() => {
+                  setTabs((s) => updateTab(s, unlocking, { readOnly: false }));
+                  setUnlocking(null);
+                }}
+              >
+                Allow changes in this tab
+              </Button>
+            </>
+          }
+        >
+          <p>
+            <span className="font-mono text-code-key">{project.roleName}</span> {limitedText(limited)}. A query in a Read &amp; write tab could change more than{' '}
+            {project.displayName}. Basaltdb still asks before a query that removes data.
+          </p>
+        </Dialog>
       )}
       {namingTab && (
         <SaveQueryDialog

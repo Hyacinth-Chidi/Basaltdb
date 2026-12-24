@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { SavedQuery, SqlExplainResult, SqlHistoryPage, SqlRunResult, SqlSchema } from '@basalt/shared';
+import type { SavedQuery, SqlExplainResult, SqlHistoryPage, SqlRunResult, SqlSchema, TableRowsResult } from '@basalt/shared';
+import { MAX_PAGE } from '../sql/browse.js';
 import type { RouteDeps } from './app.js';
 import { requireAdmin } from './security.js';
 
@@ -20,6 +21,16 @@ const savedName = z.string().trim().min(1, "A saved query's name is 1–80 chara
 const savedSql = z.string().max(SAVED_SQL_CHARS, 'A saved query can be at most 100,000 characters.');
 const createSaved = z.object({ name: savedName, sql: savedSql });
 const patchSaved = z.object({ name: savedName.optional(), sql: savedSql.optional() });
+const identifier = z.string().min(1).max(63);
+const rowsBody = z.object({
+  schema: identifier, name: identifier,
+  page: z.number().int().min(1).max(MAX_PAGE),
+  sort: z.object({ column: identifier, desc: z.boolean() }).nullable(),
+  filters: z.array(z.object({
+    column: identifier, op: z.enum(['eq', 'neq', 'lt', 'lte', 'gt', 'gte', 'contains', 'starts', 'null', 'notnull']),
+    value: z.string().max(10_000, 'A filter value can be at most 10,000 characters.'),
+  })).max(10, 'Use at most 10 filters.'),
+});
 const historyQuery = z.object({
   before: z.coerce.number().int().positive().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
@@ -52,6 +63,10 @@ export function registerSqlRoutes(app: FastifyInstance, deps: RouteDeps): void {
     sql.explain(params.parse(req.params).name, sqlBody.parse(req.body).sql));
 
   app.get('/api/projects/:name/sql/schema', guard, async (req): Promise<SqlSchema> => sql.schema(params.parse(req.params).name));
+
+  // A POST, so the filters' values stay out of addresses and access logs.
+  app.post('/api/projects/:name/tables/rows', guard, async (req): Promise<TableRowsResult> =>
+    sql.browse(params.parse(req.params).name, rowsBody.parse(req.body)));
 
   app.post('/api/projects/:name/sql/export', guard, async (req, reply) => {
     const body = exportBody.parse(req.body);

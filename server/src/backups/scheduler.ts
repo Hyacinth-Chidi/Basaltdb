@@ -125,7 +125,7 @@ export class BackupScheduler {
           this.logger.warn(`Nightly backup of ${p.name} failed (retrying in 30 minutes): ${reason(e)}`);
         }
       }
-      result.metaOk = await this.attempt("The nightly backup of Basalt's own data", () => this.o.backups.backupMeta());
+      result.metaOk = await this.attempt("The nightly backup of Basaltdb's own data", () => this.o.backups.backupMeta());
       result.manifestOk = await this.attempt('Writing the recovery manifest', () => this.o.backups.writeManifest());
     }
     await this.retention();
@@ -137,7 +137,7 @@ export class BackupScheduler {
     if (failed.length > 0) this.armRetry(runId, new Date(Math.max(slot.getTime(), startedAt.getTime()) + RETRY_AFTER_MS), failed, result);
     this.logger.info(schedule.enabled
       ? `Nightly backups for ${slot.toISOString()}: ${result.projectsOk} of ${result.projectsTotal} projects, `
-        + `Basalt's own data ${result.metaOk ? 'ok' : 'failed'}, manifest ${result.manifestOk ? 'ok' : 'failed'}`
+        + `Basaltdb's own data ${result.metaOk ? 'ok' : 'failed'}, manifest ${result.manifestOk ? 'ok' : 'failed'}`
       : `Nightly backups are off; ran retention only for ${slot.toISOString()}`);
     return this.summary();
   }

@@ -6,11 +6,11 @@ import {
   Layers,
   LayoutGrid,
   Plus,
+  Search,
   Server,
   SlidersHorizontal,
   SquareTerminal,
   Table2,
-  type LucideIcon,
 } from 'lucide-react';
 import { useId, useState } from 'react';
 import { useProject, useProjects, useVpsStats } from '../../api/queries';
@@ -21,27 +21,16 @@ import { projectView } from '../../lib/project-view';
 import { useOpenNewProject } from '../projects/NewProjectProvider';
 import { BrandMark, Button, Select, StatusDot } from '../ui';
 import { AccountMenu } from './AccountMenu';
+import { PALETTE_KEYS } from './CommandPalette';
 
 const ITEM =
   'flex items-center gap-2.5 rounded-[7px] px-2.5 py-[7px] text-text transition-colors duration-150 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent';
 const ACTIVE_ITEM = `${ITEM} aria-[current=page]:bg-accent/12 aria-[current=page]:font-[550] aria-[current=page]:text-ok hover:text-strong`;
 const SUB_ITEM =
   'rounded-[6px] px-2.5 py-[5px] text-[12.5px] text-muted transition-colors duration-150 hover:text-strong focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent aria-[current=page]:bg-accent/12 aria-[current=page]:font-[550] aria-[current=page]:text-ok';
-const LATER_BEFORE_BACKUPS: ReadonlyArray<{ label: string; icon: LucideIcon }> = [{ label: 'Tables', icon: Table2 }];
-const LATER_AFTER_BACKUPS: ReadonlyArray<{ label: string; icon: LucideIcon }> = [{ label: 'Monitoring', icon: Activity }];
 
 function NavLabel({ children }: { children: string }) {
   return <div className="px-2.5 py-1.5 text-2xs tracking-[0.06em] text-muted uppercase">{children}</div>;
-}
-
-/** An item for a page that doesn't exist yet. Not a link, so it can't be focused or followed. */
-function LaterItem({ icon: Icon, label }: { icon: LucideIcon; label: string }) {
-  return (
-    <span aria-disabled="true" title="Arrives in a later update" className={`${ITEM} cursor-not-allowed opacity-45`}>
-      <Icon className="size-4" aria-hidden="true" />
-      {label}
-    </span>
-  );
 }
 
 /** Settings: a link to the section plus a chevron that opens its pages. Open on every /settings page. */
@@ -83,7 +72,7 @@ function SettingsItem({ forcedOpen }: { forcedOpen: boolean }) {
 }
 
 /** The one side menu of every signed-in page (mockup 04 §0): brand, New project, switcher, project and server links, status footer. */
-export function AppSidebar() {
+export function AppSidebar({ onSearch }: { onSearch: () => void }) {
   const { pathname } = useLocation();
   const { projectName, settingsOpen } = sidebarState(pathname);
   const navigate = useNavigate();
@@ -107,6 +96,16 @@ export function AppSidebar() {
         <Plus aria-hidden="true" />
         New project
       </Button>
+
+      <button
+        type="button"
+        onClick={onSearch}
+        className="mb-2.5 flex w-full cursor-pointer items-center gap-2 rounded-control border border-input-border bg-input px-2.5 py-[6px] text-sm text-muted transition-colors duration-150 hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+      >
+        <Search className="size-3.5" aria-hidden="true" />
+        Go to…
+        <kbd className="ml-auto rounded-[5px] border border-border px-1.5 font-sans text-2xs text-faint">{PALETTE_KEYS}</kbd>
+      </button>
 
       <div className="relative mb-3">
         <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2">
@@ -141,16 +140,18 @@ export function AppSidebar() {
               <SquareTerminal className="size-4" aria-hidden="true" />
               SQL Editor
             </Link>
-            {LATER_BEFORE_BACKUPS.map((item) => (
-              <LaterItem key={item.label} {...item} />
-            ))}
+            <Link to="/projects/$name/tables" params={{ name: projectName }} className={ACTIVE_ITEM}>
+              <Table2 className="size-4" aria-hidden="true" />
+              Tables
+            </Link>
             <Link to="/projects/$name/backups" params={{ name: projectName }} className={ACTIVE_ITEM}>
               <Boxes className="size-4" aria-hidden="true" />
               Backups
             </Link>
-            {LATER_AFTER_BACKUPS.map((item) => (
-              <LaterItem key={item.label} {...item} />
-            ))}
+            <Link to="/projects/$name/monitoring" params={{ name: projectName }} className={ACTIVE_ITEM}>
+              <Activity className="size-4" aria-hidden="true" />
+              Monitoring
+            </Link>
             <Link to="/projects/$name/settings" params={{ name: projectName }} className={ACTIVE_ITEM}>
               <SlidersHorizontal className="size-4" aria-hidden="true" />
               Settings

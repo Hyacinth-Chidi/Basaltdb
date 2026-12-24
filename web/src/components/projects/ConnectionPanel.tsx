@@ -1,6 +1,6 @@
 import type { ConnectionInfo, PasswordResponse, ProjectDetail } from '@basalt/shared';
 import { useQueryClient } from '@tanstack/react-query';
-import { Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff, KeyRound } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { ApiError, api } from '../../api/client';
 import { buildConnection, passwordFor, type ConnectionSnippets, type ProjectSecret } from '../../lib/connection';
@@ -22,10 +22,12 @@ interface ConnectionPanelProps {
   /** Known password (just created). Without it, Show and Copy reveal it through an audited call. */
   password?: string;
   projectName: string;
+  /** An adopted project: it is reached where it always was, and its password may not be known yet. */
+  adopted?: { passwordKnown: boolean; onEnterPassword?: () => void };
 }
 
 /** Connection URL and snippets (mockup 02 §1 step 2). The password only ever lives in this component's state. */
-export function ConnectionPanel({ info: infoProp, password, projectName }: ConnectionPanelProps) {
+export function ConnectionPanel({ info: infoProp, password, projectName, adopted }: ConnectionPanelProps) {
   const queryClient = useQueryClient();
   // The prop is the truth. A just-turned-on connection shows at once, but only until the prop itself changes
   // (the project query refetching on a page; a fresh `info` object clears it).
@@ -97,20 +99,23 @@ export function ConnectionPanel({ info: infoProp, password, projectName }: Conne
   }
 
   const display = buildConnection(info, mode, shown ? revealed : null);
+  const unknown = adopted !== undefined && !adopted.passwordKnown && revealed === null;
 
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-3">
         <span className="text-sm font-[550] text-text">Connection URL</span>
-        <Segmented
-          aria-label="Where the app runs"
-          value={mode}
-          onChange={setMode}
-          options={[
-            { value: 'vps', label: 'App on this VPS' },
-            { value: 'elsewhere', label: 'Hosted elsewhere' },
-          ]}
-        />
+        {!adopted && (
+          <Segmented
+            aria-label="Where the app runs"
+            value={mode}
+            onChange={setMode}
+            options={[
+              { value: 'vps', label: 'App on this VPS' },
+              { value: 'elsewhere', label: 'Hosted elsewhere' },
+            ]}
+          />
+        )}
       </div>
 
       {display === null ? (
@@ -124,24 +129,39 @@ export function ConnectionPanel({ info: infoProp, password, projectName }: Conne
         <>
           <div className="flex items-center gap-2 rounded-control border border-border bg-code py-2 pr-2 pl-3">
             <code className="min-w-0 flex-1 overflow-x-auto font-mono text-sm whitespace-nowrap text-code-text">{display.url}</code>
-            <Button variant="ghost" size="sm" onClick={() => void toggleShow()}>
-              {shown ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
-              {shown ? 'Hide' : 'Show'}
-            </Button>
-            <CopyButton variant="primary" getText={() => copyText((c) => c.url)} />
+            {unknown ? (
+              <Button variant="primary" size="sm" onClick={adopted.onEnterPassword}>
+                <KeyRound aria-hidden="true" />
+                Enter password
+              </Button>
+            ) : (
+              <>
+                <Button variant="ghost" size="sm" onClick={() => void toggleShow()}>
+                  {shown ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+                  {shown ? 'Hide' : 'Show'}
+                </Button>
+                <CopyButton variant="primary" getText={() => copyText((c) => c.url)} />
+              </>
+            )}
           </div>
           <Tabs aria-label="Connection snippets" value={tab} onChange={setTab} tabs={SNIPPET_TABS}>
             <div className="flex items-start gap-2 rounded-control border border-border bg-code py-2 pr-2 pl-3">
               <pre className="min-w-0 flex-1 overflow-x-auto py-1 font-mono text-sm leading-5 text-code-text">
                 <code>{display.snippets[tab]}</code>
               </pre>
-              <CopyButton getText={() => copyText((c) => c.snippets[tab])} />
+              {!unknown && <CopyButton getText={() => copyText((c) => c.snippets[tab])} />}
             </div>
           </Tabs>
         </>
       )}
 
-      {mode === 'vps' && <p className="text-xs text-muted">Your app’s container must join the basalt_net network.</p>}
+      {adopted ? (
+        <p className="text-xs text-muted">
+          {unknown ? 'Basaltdb doesn’t know this password yet. ' : ''}This is how Basaltdb reaches the database. Your app keeps the URL it already has.
+        </p>
+      ) : (
+        mode === 'vps' && <p className="text-xs text-muted">Your app’s container must join the basalt_net network.</p>
+      )}
       {mode === 'elsewhere' && display !== null && (
         <p className="text-xs text-muted">
           The certificate is self-signed: traffic is encrypted, but apps can’t verify the server. Apps on this VPS outside Docker use

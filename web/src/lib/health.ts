@@ -8,8 +8,9 @@ export function isNew(createdAt: string, now: Date = new Date()): boolean {
   return now.getTime() - new Date(createdAt).getTime() < DAY_MS;
 }
 
-/** "3 / 40"; "— / 40" while the current count is unknown. */
+/** "3 / 40"; "— / 40" while the current count is unknown; "3" where there is no limit (an adopted project's). */
 export function formatProjectConnections(current: number | null, limit: number): string {
+  if (limit < 0) return current === null ? NO_VALUE : String(current);
   return `${current === null ? NO_VALUE : current} / ${limit}`;
 }
 

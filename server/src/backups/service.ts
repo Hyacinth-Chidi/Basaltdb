@@ -8,12 +8,13 @@ import type { HbaLogger } from '../hba/manager.js';
 import { databaseSize } from '../projects/pg-admin.js';
 import type { ProjectRepo, ProjectRow } from '../projects/repo.js';
 import type { AdminPools } from '../servers/admin-pools.js';
+import { serverLabel } from '../servers/ref.js';
 import type { ServerRegistry } from '../servers/registry.js';
 import { downloadFilename, MANIFEST_KEY, metaKey, projectKey } from './keys.js';
 import type { LocalStore } from './local-store.js';
 import { signManifest, type Manifest } from './manifest.js';
 import { ObjectStore } from './object-store.js';
-import { DUMP_ARGS, ToolError, type PgTools, type ToolRun } from './pg-tools.js';
+import { ADOPTED_DUMP_ARGS, DUMP_ARGS, ToolError, type PgTools, type ToolRun, type ToolTarget } from './pg-tools.js';
 import type { JobQueue } from './queue.js';
 import type { BackupRepo, BackupRow, NewBackup } from './repo.js';
 import type { BackupSettings, RemoteConfig } from './settings.js';
@@ -77,6 +78,12 @@ interface Source {
   key: (id: number, at: Date) => string;
   /** A pool on the database's server; rejects when it can't be reached (ServerOff when it is turned off). */
   pool: () => Promise<pg.Pool>;
+  /** The server in messages. */
+  label: string;
+  /** The name the database has on the server right now, and how pg_dump reads it. */
+  database: string;
+  target: () => ToolTarget;
+  args: readonly string[];
 }
 
 interface Started { row: BackupRow; store: BackupStore; source: Source }
@@ -122,12 +129,13 @@ export class BackupService {
   /**
    * Queued; resolves with the succeeded row, or rejects with BackupFailed (BackupBusy when the project is busy).
    * `inQueue`: the caller already runs inside JobQueue.run for this project (restore's pre-restore backup), so it
-   * runs directly, without the busy check.
+   * runs directly, without the busy check. `database`: the name its database has for the moment, when a restore has
+   * moved it out of the way.
    */
   async backupProject(
-    project: ProjectRow, kind: Exclude<BackupKind, 'meta'>, opts: { attempt?: number; inQueue?: boolean } = {},
+    project: ProjectRow, kind: Exclude<BackupKind, 'meta'>, opts: { attempt?: number; inQueue?: boolean; database?: string } = {},
   ): Promise<BackupRow> {
-    const source = this.projectSource(project, kind, opts.attempt ?? 1);
+    const source = this.projectSource(project, kind, opts.attempt ?? 1, opts.database);
     if (opts.inQueue) return this.dump(await this.begin(source));
     return this.enqueue(project.name, source).done;
   }
@@ -149,7 +157,8 @@ export class BackupService {
   }
 
   /**
-   * Signs and writes manifest.json to the current store: each ready project's latest succeeded nightly or manual
+   * Signs and writes manifest.json to the current store: each of Basalt's own ready projects' (an adopted one's server
+   * isn't Basalt's to rebuild) latest succeeded nightly or manual
    * backup in that location (RECOVERY_KINDS), and the latest succeeded meta backup there. A failure throws; the
    * backups it lists are unaffected.
    */
@@ -159,6 +168,7 @@ export class BackupService {
     const entry = (b: BackupRow) => ({ key: b.storageKey, sha256: b.sha256!, at: b.startedAt.toISOString() });
     const projects: Manifest['projects'] = [];
     for (const p of await this.o.projects.listReady()) {
+      if (p.source === 'adopted') continue;
       const b = await this.o.repo.latestSucceededIn(p.id, location, RECOVERY_KINDS);
       if (b) projects.push({ name: p.name, majorVersion: p.majorVersion, dbName: p.dbName, roleName: p.roleName, backup: entry(b) });
     }
@@ -179,7 +189,7 @@ export class BackupService {
     if (row.status === 'running') throw refuse('This backup is still running.');
     if (row.status === 'failed') throw refuse("This backup failed, so there's no file to download.");
     const store = await this.storeAt(row.location);
-    if (!store) throw refuse("This backup is in previous storage, which Basalt can't reach any more.");
+    if (!store) throw refuse("This backup is in previous storage, which Basaltdb can't reach any more.");
     let stream: Readable;
     try {
       stream = await store.get(row.storageKey);
@@ -212,17 +222,21 @@ export class BackupService {
     }
   }
 
-  private projectSource(project: ProjectRow, kind: Exclude<BackupKind, 'meta'>, attempt: number): Source {
+  private projectSource(project: ProjectRow, kind: Exclude<BackupKind, 'meta'>, attempt: number, database = project.dbName): Source {
     const major = project.majorVersion;
+    const label = serverLabel(project);
     return {
+      label, database,
+      target: () => this.o.pools.toolTarget(project.server, major, database),
+      args: project.source === 'adopted' ? ADOPTED_DUMP_ARGS : DUMP_ARGS,
       row: {
         projectId: project.id, projectName: project.name, dbName: project.dbName, roleName: project.roleName,
         majorVersion: major, kind, attempt,
       },
       key: (id, at) => projectKey(project.name, kind, id, at),
       pool: async () => {
-        if (!(await this.o.registry.managedServer(major))) throw new ServerOff(`Postgres ${major} is turned off`);
-        const pool = this.o.pools.get(major);
+        if (!(await this.o.registry.inUse(project.server))) throw new ServerOff(`${label} is turned off`);
+        const pool = this.o.pools.get(project.server);
         await pool.query('select 1');
         return pool;
       },
@@ -232,6 +246,8 @@ export class BackupService {
   private metaSource(): Source {
     const { config, meta } = this.o;
     return {
+      label: `Postgres ${config.pgPrimaryVersion}`, database: config.metaDatabase, args: DUMP_ARGS,
+      target: () => ({ major: config.pgPrimaryVersion, database: config.metaDatabase }),
       row: {
         projectId: null, projectName: null, dbName: config.metaDatabase, roleName: null,
         majorVersion: config.pgPrimaryVersion, kind: 'meta', attempt: 1,
@@ -286,16 +302,16 @@ export class BackupService {
     try {
       pool = await source.pool();
     } catch (e) {
-      this.logger.warn(`Backup ${row.id}: couldn't reach Postgres ${row.majorVersion}: ${reason(e)}`);
+      this.logger.warn(`Backup ${row.id}: couldn't reach ${source.label}: ${reason(e)}`);
       return this.fail(row, serverDown(e)
-        ? `Postgres ${row.majorVersion} isn't running`
-        : `Couldn't connect to Postgres ${row.majorVersion}: ${reason(e)}`);
+        ? `${source.label} isn't running`
+        : `Couldn't connect to ${source.label}: ${reason(e)}`);
     }
     // Measured for every backup: a restore of it needs room for the whole database (final review I1). The folder's
     // disk check needs it, so there a failure fails the backup; for the bucket the row just records no size.
     let size: number | null = null;
     try {
-      size = await databaseSize(pool, row.dbName);
+      size = await databaseSize(pool, source.database);
     } catch (e) {
       if (store === this.o.local) return this.fail(row, `Couldn't measure ${row.dbName}: ${reason(e)}`);
       this.logger.warn(`Backup ${row.id}: couldn't measure ${row.dbName}: ${reason(e)}`);
@@ -310,7 +326,7 @@ export class BackupService {
 
     let run: ToolRun;
     try {
-      run = this.o.tools.run('pg_dump', { major: row.majorVersion, database: row.dbName }, [...DUMP_ARGS]);
+      run = this.o.tools.run('pg_dump', source.target(), [...source.args]);
     } catch (e) {
       return this.fail(row, `pg_dump couldn't start: ${reason(e)}`);
     }

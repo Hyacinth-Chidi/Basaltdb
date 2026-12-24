@@ -3,11 +3,12 @@ import path from 'node:path';
 import pg from 'pg';
 import type { PgEndpoint } from '../config.js';
 
-export function createPool(endpoint: PgEndpoint, user: string, password: string, database: string, max = 5, idleTimeoutMillis?: number, connectionTimeoutMillis?: number): pg.Pool {
+export function createPool(endpoint: PgEndpoint, user: string, password: string, database: string, max = 5, idleTimeoutMillis?: number, connectionTimeoutMillis?: number, options?: string): pg.Pool {
   const pool = new pg.Pool({
     host: endpoint.host, port: endpoint.port, user, password, database, max,
     ...(idleTimeoutMillis === undefined ? {} : { idleTimeoutMillis }),
     ...(connectionTimeoutMillis === undefined ? {} : { connectionTimeoutMillis }),
+    ...(options === undefined ? {} : { options }),
   });
   // pg-pool re-emits idle-client errors (server restart, terminated backend) on the pool; without a listener
   // Node would exit. The broken client is already discarded, so just log and carry on; the next query reconnects.

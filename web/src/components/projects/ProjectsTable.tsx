@@ -56,10 +56,10 @@ export function ProjectsTable({ projects }: { projects: ProjectSummary[] }) {
                   >
                     {p.name}
                   </Link>
-                  {isNew(p.createdAt, now) && <Badge tone="ok">new</Badge>}
+                  {p.source === 'adopted' ? <Badge tone="neutral">existing container</Badge> : isNew(p.createdAt, now) && <Badge tone="ok">new</Badge>}
                 </span>
               </td>
-              <td className={`${CELL} text-muted`}>Postgres {p.majorVersion}</td>
+              <td className={`${CELL} text-muted`}>{p.source === 'adopted' ? `${p.serverName} (${p.majorVersion})` : `Postgres ${p.majorVersion}`}</td>
               <td className={`${CELL} text-muted`}>{formatBytes(p.sizeBytes)}</td>
               <td className={`${CELL} text-muted`}>{formatProjectConnections(p.connections, p.connectionLimit)}</td>
               {(() => {

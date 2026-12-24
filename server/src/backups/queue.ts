@@ -25,7 +25,7 @@ export function primaryClient(config: Config): () => Promise<pg.Client> {
 /** A job given to the queue after shutdown began, or one that hadn't started by then: it never runs. */
 export class QueueStopped extends Error {
   constructor() {
-    super('Basalt is shutting down');
+    super('Basaltdb is shutting down');
     this.name = 'QueueStopped';
   }
 }
@@ -108,7 +108,7 @@ export class JobQueue {
         if (this.stopping.signal.aborted) throw new QueueStopped();
         return;
       }
-      if (!told) this.o.logger.info('Another Basalt process is running a backup or restore job; waiting for it to finish');
+      if (!told) this.o.logger.info('Another Basaltdb process is running a backup or restore job; waiting for it to finish');
       await sleep(this.retryMs, undefined, { signal: this.stopping.signal }).catch(() => {});
     }
   }

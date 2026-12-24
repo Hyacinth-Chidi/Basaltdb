@@ -1,7 +1,9 @@
 import type pg from 'pg';
 import type { ServerStatus, ServerView } from '@basalt/shared';
 import type { Config } from '../config.js';
+import type { ConnectedLogins } from './admin-pools.js';
 import { probeServer, type ProbeResult } from './probe.js';
+import { isManaged, type AdminLogin, type ServerRef } from './ref.js';
 
 interface ServerRow {
   id: number; name: string; kind: 'managed' | 'connected'; major_version: number; host: string; port: number;
@@ -14,6 +16,8 @@ export interface RegistryOptions {
   /** Called after a probe finds a managed server online; errors are logged, not thrown. */
   onOnline?: (major: number) => Promise<void>;
   logger?: { warn(msg: string): void };
+  /** The connected servers' logins. */
+  connected?: ConnectedLogins;
 }
 
 export class ServerRegistry {
@@ -65,6 +69,13 @@ export class ServerRegistry {
     return r ? { id: r.id, name: r.name, majorVersion: r.major_version, status: r.status } : null;
   }
 
+  /** Whether Basalt still uses the server: a version that is turned on, or a server that is connected. */
+  async inUse(ref: ServerRef): Promise<boolean> {
+    if (isManaged(ref)) return (await this.managedServer(ref)) !== null;
+    const { rowCount } = await this.meta.query("select 1 from server where kind = 'connected' and id = $1", [ref.connectedId]);
+    return (rowCount ?? 0) > 0;
+  }
+
   /** Every managed server (disabled ones included), ascending by version. */
   async listManaged(): Promise<Array<{ id: number; name: string; majorVersion: number; status: ServerStatus }>> {
     const { rows } = await this.meta.query<{ id: number; name: string; major_version: number; status: ServerStatus }>(
@@ -102,15 +113,20 @@ export class ServerRegistry {
         lastCheckedAt: row.last_checked_at?.toISOString() ?? null,
       };
     }
-    const { pgAdminUser, pgAdminPassword } = this.config;
-    const result: ProbeResult = await probeServer({ host: row.host, port: row.port }, pgAdminUser, pgAdminPassword, row.major_version);
+    const result = await this.probe(row);
     const status: ServerStatus = result.status;
     const detail = result.status === 'online' ? null : result.detail;
     const checked = await this.meta.query<{ last_checked_at: Date }>(
       `update server set status = $2, status_detail = $3, last_checked_at = now() where id = $1 returning last_checked_at`,
       [row.id, status, detail],
     );
-    const lastCheckedAt = checked.rows[0]!.last_checked_at.toISOString();
+    const lastCheckedAt = (checked.rows[0]?.last_checked_at ?? new Date()).toISOString(); // no row: disconnected meanwhile
+    // The owner may upgrade a connected server; what Basalt keeps of its version follows.
+    if (row.kind === 'connected' && result.status === 'online') {
+      const major = Math.floor(result.versionNum / 10000);
+      if (major !== row.major_version) await this.meta.query('update server set major_version = $2 where id = $1', [row.id, major]);
+      base.majorVersion = major;
+    }
     if (result.status !== 'online') return { ...base, status, statusDetail: detail, ...noStats, lastCheckedAt };
     if (row.kind === 'managed' && this.opts.onOnline) {
       await this.opts.onOnline(row.major_version).catch((e: unknown) => {
@@ -121,5 +137,19 @@ export class ServerRegistry {
       ...base, status, statusDetail: null, versionString: result.versionString, uptimeSeconds: result.uptimeSeconds,
       connections: result.connections, maxConnections: result.maxConnections, sharedBuffers: result.sharedBuffers, lastCheckedAt,
     };
+  }
+
+  private async probe(row: ServerRow): Promise<ProbeResult> {
+    if (row.kind === 'managed') {
+      return probeServer({ host: row.host, port: row.port }, this.config.pgAdminUser, this.config.pgAdminPassword, row.major_version);
+    }
+    let login: AdminLogin;
+    try {
+      if (!this.opts.connected) throw new Error('No connected servers are configured');
+      login = this.opts.connected.login(row.id);
+    } catch (e) {
+      return { status: 'offline', detail: e instanceof Error ? e.message : String(e) };
+    }
+    return probeServer(login.endpoint, login.user, login.password, null);
   }
 }

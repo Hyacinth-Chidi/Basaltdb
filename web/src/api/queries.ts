@@ -1,4 +1,5 @@
 import type {
+  AdoptableDatabases,
   AuditPage,
   BackupPage,
   BackupSchedule,
@@ -9,11 +10,13 @@ import type {
   NightlySummary,
   NewProjectOptions,
   ProjectDetail,
+  ProjectMonitoring,
   ProjectOverview,
   ProjectBackups,
   ProjectSummary,
   RestoreJobView,
   RestoreRequest,
+  RunningQuery,
   SavedQuery,
   ServerView,
   SessionInfo,
@@ -24,6 +27,8 @@ import type {
   SqlRunResult,
   SqlSchema,
   StorageTestResult,
+  TableRowsRequest,
+  TableRowsResult,
   VpsStats,
 } from '@basalt/shared';
 import {
@@ -61,6 +66,17 @@ export function useSessionInfo(): UseQueryResult<SessionInfo> {
 
 export function useServers(): UseQueryResult<ServerView[]> {
   return useQuery({ queryKey: ['servers'], queryFn: ({ signal }) => api<ServerView[]>('/api/servers', { background: true, signal }), refetchInterval: 15_000 });
+}
+
+/** What a connected server holds, read fresh each time the dialog opens. */
+export function useAdoptableDatabases(serverId: number): UseQueryResult<AdoptableDatabases> {
+  return useQuery({
+    queryKey: ['server', serverId, 'databases'],
+    queryFn: ({ signal }) => api<AdoptableDatabases>(`/api/servers/${serverId}/databases`, { signal }),
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
 }
 
 export function useVpsStats(): UseQueryResult<VpsStats> {
@@ -236,9 +252,10 @@ const sqlPath = (name: string, rest: string) => `/api/projects/${encodeURICompon
 const sqlKey = (name: string, part: 'schema' | 'saved' | 'history') => ['project', name, 'sql', part] as const;
 
 /** The project's tables, views and columns. Read once per visit and on Refresh: it opens a session in the database. */
-export function useSqlSchema(name: string): UseQueryResult<SqlSchema> {
+export function useSqlSchema(name: string, enabled = true): UseQueryResult<SqlSchema> {
   return useQuery({
     queryKey: sqlKey(name, 'schema'),
+    enabled,
     queryFn: ({ signal }) => api<SqlSchema>(sqlPath(name, 'schema'), { signal }),
     staleTime: 60_000,
     retry: false,
@@ -303,5 +320,51 @@ export function useDeleteSavedQuery(name: string): UseMutationResult<void, Error
   return useMutation({
     mutationFn: (id) => api<void>(sqlPath(name, `saved/${id}`), { method: 'DELETE' }),
     onSuccess: () => qc.invalidateQueries({ queryKey: sqlKey(name, 'saved') }),
+  });
+}
+
+// ---- Tables --------------------------------------------------------------------------------------------------
+
+/** One page of a table. While the next page or order loads, the one before stays; another table starts empty. */
+export function useTableRows(name: string, request: TableRowsRequest): UseQueryResult<TableRowsResult> {
+  const table = ['project', name, 'rows', request.schema, request.name] as const;
+  return useQuery({
+    queryKey: [...table, request],
+    queryFn: ({ signal }) => api<TableRowsResult>(`/api/projects/${encodeURIComponent(name)}/tables/rows`, { method: 'POST', body: request, signal }),
+    placeholderData: (before, query) => (table.every((part, i) => query?.queryKey[i] === part) ? before : undefined),
+    // Rows can be personal data: they don't stay in memory long, and they are only read again when asked.
+    gcTime: 60_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+}
+
+// ---- Monitoring ----------------------------------------------------------------------------------------------
+
+const projectPath = (name: string, rest: string) => `/api/projects/${encodeURIComponent(name)}/${rest}`;
+
+export function useProjectMonitoring(name: string): UseQueryResult<ProjectMonitoring> {
+  return useQuery({
+    queryKey: ['project', name, 'monitoring'],
+    queryFn: ({ signal }) => api<ProjectMonitoring>(projectPath(name, 'monitoring'), { background: true, signal }),
+    refetchInterval: 60_000,
+  });
+}
+
+/** What the database is running now. */
+export function useRunningQueries(name: string): UseQueryResult<RunningQuery[]> {
+  return useQuery({
+    queryKey: ['project', name, 'queries'],
+    queryFn: ({ signal }) => api<RunningQuery[]>(projectPath(name, 'queries'), { background: true, signal }),
+    refetchInterval: 4_000,
+    retry: false,
+  });
+}
+
+export function useCancelQuery(name: string): UseMutationResult<void, Error, RunningQuery> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ pid, startedAt }) => api<void>(projectPath(name, 'queries/cancel'), { method: 'POST', body: { pid, startedAt } }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['project', name, 'queries'] }),
   });
 }

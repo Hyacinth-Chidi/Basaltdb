@@ -1,9 +1,12 @@
 import type { BackupView } from '@basalt/shared';
 import { Link, useParams } from '@tanstack/react-router';
 import { SquareTerminal } from 'lucide-react';
+import { useState } from 'react';
 import { useProject, useProjectOverview } from '../../api/queries';
 import { ConnectionPanel } from '../../components/projects/ConnectionPanel';
+import { EnterPasswordDialog } from '../../components/projects/EnterPasswordDialog';
 import { HealthPill } from '../../components/projects/HealthPill';
+import { LimitedNotice } from '../../components/projects/LimitedNotice';
 import { LINK_BUTTON, PageHeader, Panel, StatCard } from '../../components/ui';
 import { formatWhen, kindLabel } from '../../lib/backups';
 import { NO_VALUE, formatBytes, formatDate, plural, usageRatio } from '../../lib/format';
@@ -32,6 +35,7 @@ export function OverviewPage() {
   const { name } = useParams({ strict: false }) as { name: string };
   const project = useProject(name).data;
   const overview = useProjectOverview(name).data;
+  const [entering, setEntering] = useState(false);
   if (!project) return null;
 
   const connections = overview?.connections ?? project.connections;
@@ -44,7 +48,7 @@ export function OverviewPage() {
   const now = new Date();
 
   const meta = [
-    `Created ${formatDate(project.createdAt)}`,
+    `${project.source === 'adopted' ? `On ${project.serverName}, added` : 'Created'} ${formatDate(project.createdAt)}`,
     overview?.tableCount != null ? plural(overview.tableCount, 'table') : null,
   ].filter((part): part is string => part !== null);
 
@@ -68,10 +72,17 @@ export function OverviewPage() {
         }
       />
 
+      <LimitedNotice project={project} />
+
       <Panel className="px-4 py-3.5">
         <h2 className="mb-3 text-lg font-semibold text-strong">Connect your app</h2>
-        <ConnectionPanel info={project.connection} projectName={project.name} />
+        <ConnectionPanel
+          info={project.connection}
+          projectName={project.name}
+          {...(project.source === 'adopted' ? { adopted: { passwordKnown: project.passwordKnown, onEnterPassword: () => setEntering(true) } } : {})}
+        />
       </Panel>
+      {entering && <EnterPasswordDialog project={project} onClose={() => setEntering(false)} />}
 
       <div className="grid grid-cols-4 gap-3">
         <StatCard label="Storage" value={formatBytes(size)} />
@@ -79,7 +90,7 @@ export function OverviewPage() {
           label="Connections"
           value={formatProjectConnections(connections, limit)}
           progress={connections === null ? null : usageRatio(connections, limit)}
-          tone={connections !== null && connections / limit > 0.8 ? 'warn' : 'default'}
+          tone={connections !== null && limit > 0 && connections / limit > 0.8 ? 'warn' : 'default'}
         />
         {latest ? (
           <StatCard
@@ -106,7 +117,7 @@ export function OverviewPage() {
         <Panel>
           <h2 className="border-b border-border px-3.5 py-2.5 font-semibold text-strong">Largest tables</h2>
           {tables.length === 0 ? (
-            <p className="px-3.5 py-4 text-md text-muted">No tables yet.</p>
+            <p className="px-3.5 py-4 text-md text-muted">{overview === undefined ? 'Loading…' : 'No tables yet.'}</p>
           ) : (
             <table className="w-full border-collapse text-md">
               <tbody>

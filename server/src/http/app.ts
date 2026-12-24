@@ -18,13 +18,18 @@ import type { BackupSettings } from '../backups/settings.js';
 import type { Config } from '../config.js';
 import { safeEqual } from '../crypto/tokens.js';
 import { AppError } from '../errors.js';
+import type { MonitoringService } from '../monitoring/service.js';
+import type { Adoption } from '../projects/adopt.js';
 import type { ProjectService } from '../projects/service.js';
 import type { ProjectStats } from '../projects/stats.js';
+import type { ConnectedServers } from '../servers/connected.js';
 import type { SettingsRepo } from '../settings/settings-repo.js';
 import type { SqlService } from '../sql/service.js';
 import { registerAccountRoutes } from './account-routes.js';
 import { registerAuthRoutes } from './auth-routes.js';
 import { registerBackupRoutes } from './backup-routes.js';
+import { registerConnectedRoutes } from './connected-routes.js';
+import { registerMonitoringRoutes } from './monitoring-routes.js';
 import { registerProjectRoutes } from './project-routes.js';
 import { SESSION_COOKIE, isSameOrigin } from './security.js';
 import { registerServerRoutes } from './server-routes.js';
@@ -42,12 +47,14 @@ export type RouteDeps = AppDeps & { clock: () => number };
 export interface AppDeps {
   config: Config; meta: pg.Pool; admins: AdminRepo; sessions: SessionStore; throttle: LoginThrottle;
   servers: ServerSource; vps: VpsSource;
+  /** The servers the owner connected, and the projects adopted from them. */
+  connected: ConnectedServers; adoption: Adoption;
   projects: ProjectService; stats: ProjectStats; settings: SettingsRepo;
   /** The backup service and what the backup routes read beside it: the rows, the job queue and this VPS's folder. */
   backups: { service: BackupService; repo: BackupRepo; queue: JobQueue; local: LocalStore };
   restores: { service: RestoreService; jobs: RestoreJobRepo };
   scheduler: BackupScheduler; backupSettings: BackupSettings;
-  sql: SqlService;
+  sql: SqlService; monitoring: MonitoringService;
   /** Epoch milliseconds; routes use Math.floor(clock() / 1000) for TOTP. Defaults to Date.now. */
   clock?: () => number;
   logger?: FastifyServerOptions['logger'];
@@ -136,11 +143,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   registerAuthRoutes(app, routeDeps);
   registerSetupRoutes(app, routeDeps);
   registerServerRoutes(app, routeDeps);
+  registerConnectedRoutes(app, routeDeps);
   registerProjectRoutes(app, routeDeps);
   registerBackupRoutes(app, routeDeps);
   registerSettingsRoutes(app, routeDeps);
   registerAccountRoutes(app, routeDeps);
   registerSqlRoutes(app, routeDeps);
+  registerMonitoringRoutes(app, routeDeps);
 
   if (config.staticDir) {
     await app.register(fastifyStatic, { root: config.staticDir });

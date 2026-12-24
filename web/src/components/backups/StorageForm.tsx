@@ -203,7 +203,7 @@ export function StorageForm({ view, setupR2 = 0 }: { view: BackupStorageView; se
             </Field>
             {secretField}
           </div>
-          <p className="-mt-1 text-xs text-muted">Keys are kept encrypted in Basalt, never in a file on the server.</p>
+          <p className="-mt-1 text-xs text-muted">Keys are kept encrypted in Basaltdb, never in a file on the server.</p>
           {mode === 's3' && (
             <details className="group">
               <summary className="cursor-pointer text-sm font-medium text-muted select-none hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">

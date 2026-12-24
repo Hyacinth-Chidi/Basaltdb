@@ -3,7 +3,9 @@ import type { BackupStatus, ProjectHealth, ProjectOverview, ProjectSummary, Tabl
 import type { BackupRepo } from '../backups/repo.js';
 import { nextRun } from '../backups/schedule.js';
 import type { BackupSettings } from '../backups/settings.js';
+import { quoteIdent } from '../db/meta.js';
 import type { AdminPools } from '../servers/admin-pools.js';
+import { isManaged, refKey, type ServerRef } from '../servers/ref.js';
 import type { ServerRegistry } from '../servers/registry.js';
 import type { ProjectRow } from './repo.js';
 
@@ -74,7 +76,7 @@ async function timeboxed<T>(client: pg.ClientBase, fn: () => Promise<T>): Promis
   }
 }
 
-async function timeboxedOnPool<T>(pool: pg.Pool, fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
+export async function timeboxedOnPool<T>(pool: pg.Pool, fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
   try {
     return await timeboxed(client, () => fn(client));
@@ -105,14 +107,29 @@ export class ProjectStats {
 
   /** One query per server, and two on Basalt's database for the backups. */
   async summaries(rows: ProjectRow[]): Promise<Map<number, ProjectSummaryStats>> {
-    const byMajor = new Map<number, ProjectRow[]>();
-    for (const r of rows) byMajor.set(r.majorVersion, [...(byMajor.get(r.majorVersion) ?? []), r]);
+    const byServer = new Map<string, ProjectRow[]>();
+    for (const r of rows) byServer.set(refKey(r.server), [...(byServer.get(refKey(r.server)) ?? []), r]);
     const backups = await this.backupFacts(rows);
     const out = new Map<number, ProjectSummaryStats>();
-    await Promise.all([...byMajor].map(async ([major, projects]) => {
-      const figures = await this.serverFigures(major, projects.map((p) => p.dbName));
+    await Promise.all([...byServer.values()].map(async (projects) => {
+      const figures = await this.serverFigures(projects[0]!.server, projects.map((p) => p.dbName));
       for (const p of projects) {
         out.set(p.id, this.summary(figures.figures.get(p.dbName), p.connectionLimit, figures.status, backups.get(p.id) ?? NO_BACKUP_FACTS));
+      }
+    }));
+    return out;
+  }
+
+  /** Each project's connections and size now. One whose server or database can't be asked is left out. */
+  async figures(rows: ProjectRow[]): Promise<Map<number, { connections: number; sizeBytes: number }>> {
+    const byServer = new Map<string, ProjectRow[]>();
+    for (const r of rows) byServer.set(refKey(r.server), [...(byServer.get(refKey(r.server)) ?? []), r]);
+    const out = new Map<number, { connections: number; sizeBytes: number }>();
+    await Promise.all([...byServer.values()].map(async (projects) => {
+      const { figures } = await this.serverFigures(projects[0]!.server, projects.map((p) => p.dbName));
+      for (const p of projects) {
+        const f = figures.get(p.dbName);
+        if (f) out.set(p.id, f);
       }
     }));
     return out;
@@ -121,7 +138,7 @@ export class ProjectStats {
   /** Everything but its backups (the route adds those). */
   async overview(row: ProjectRow): Promise<Omit<ProjectOverview, 'backups'>> {
     const backups = (await this.backupFacts([row])).get(row.id) ?? NO_BACKUP_FACTS;
-    const { figures, status } = await this.serverFigures(row.majorVersion, [row.dbName]);
+    const { figures, status } = await this.serverFigures(row.server, [row.dbName]);
     const f = figures.get(row.dbName);
     const base = { connectionLimit: row.connectionLimit };
     if (!f) return { ...base, ...UNREACHABLE, tableCount: null, largestTables: [], slowestQuery: null };
@@ -161,15 +178,16 @@ export class ProjectStats {
   }
 
   /** Empty `figures` means the server could not be asked (offline, disabled or the query failed). */
-  private async serverFigures(major: number, dbNames: string[]): Promise<{
+  private async serverFigures(ref: ServerRef, dbNames: string[]): Promise<{
     figures: Map<string, { sizeBytes: number; connections: number }>; status: string | null;
   }> {
     const figures = new Map<string, { sizeBytes: number; connections: number }>();
     let status: string | null = null;
     try {
-      status = (await this.o.registry.managedServer(major))?.status ?? null;
+      // A connected server's stored status is only as fresh as the last look at Server health: asking it settles it.
+      status = isManaged(ref) ? ((await this.o.registry.managedServer(ref))?.status ?? null) : 'online';
       if (status === null || status === 'offline' || status === 'disabled') return { figures, status };
-      const { rows } = await timeboxedOnPool(this.o.pools.get(major), (c) => c.query<{ datname: string; size: string; connections: string }>(
+      const { rows } = await timeboxedOnPool(this.o.pools.get(ref), (c) => c.query<{ datname: string; size: string; connections: string }>(
         `select d.datname, pg_database_size(d.datname) as size, coalesce(a.n, 0) as connections
          from pg_database d
          left join (select datname, count(*) as n from pg_stat_activity where backend_type = 'client backend' group by datname) a
@@ -186,7 +204,7 @@ export class ProjectStats {
 
   private async tables(row: ProjectRow): Promise<{ tableCount: number | null; largestTables: TableSize[] }> {
     try {
-      return await this.o.pools.withDatabase(row.majorVersion, row.dbName, (c) => timeboxed(c, async () => {
+      return await this.o.pools.withDatabase(row.server, row.dbName, (c) => timeboxed(c, async () => {
         const { rows } = await c.query<{ schema: string; name: string; total: string; tuples: number; n: string }>(
           // Runs as superuser inside a database the project role controls: besides the pinned search_path (withDatabase),
           // every catalog function, relation and the one operator without an exact pg_catalog match is schema-qualified.
@@ -211,15 +229,24 @@ export class ProjectStats {
 
   private async slowestQuery(row: ProjectRow): Promise<ProjectOverview['slowestQuery']> {
     try {
-      await this.o.pools.prepare(row.majorVersion);
-      const { rows } = await timeboxedOnPool(this.o.pools.get(row.majorVersion), (c) => c.query<{ max_ms: number | null; since: Date | null }>(
-        `select max(s.max_exec_time) as max_ms, min(s.minmax_stats_since) as since
-         from pg_stat_statements s
-         join pg_database d on d.oid = s.dbid
-         join pg_roles r on r.oid = s.userid
-         where d.datname = $1 and r.rolname = $2`,
-        [row.dbName, row.roleName],
-      ));
+      await this.o.pools.prepare(row.server);
+      const { rows } = await timeboxedOnPool(this.o.pools.get(row.server), async (c) => {
+        // On a connected server the extension is there only if the owner added it, and its version may not say since when.
+        const ext = isManaged(row.server) ? null : (await c.query<{ schema: string; since: boolean }>(
+          `select n.nspname::text as schema, exists (select 1 from pg_attribute a join pg_class v on v.oid = a.attrelid
+             where v.relnamespace = n.oid and v.relname = 'pg_stat_statements' and a.attname = 'minmax_stats_since') as since
+           from pg_extension e join pg_namespace n on n.oid = e.extnamespace where e.extname = 'pg_stat_statements'`,
+        )).rows[0];
+        if (ext === undefined) return { rows: [] };
+        return c.query<{ max_ms: number | null; since: Date | null }>(
+          `select max(s.max_exec_time) as max_ms, ${ext === null || ext.since ? 'min(s.minmax_stats_since)' : 'null::timestamptz'} as since
+           from ${ext === null ? '' : `${quoteIdent(ext.schema)}.`}pg_stat_statements s
+           join pg_database d on d.oid = s.dbid
+           join pg_roles r on r.oid = s.userid
+           where d.datname = $1 and r.rolname = $2`,
+          [row.dbName, row.roleName],
+        );
+      });
       const r = rows[0];
       if (!r || r.max_ms === null) return null;
       return { maxMs: Number(r.max_ms), since: r.since ? r.since.toISOString() : null };

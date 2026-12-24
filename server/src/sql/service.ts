@@ -1,6 +1,6 @@
 import type { Readable } from 'node:stream';
 import type pg from 'pg';
-import type { GuardReport, SavedQuery, SqlExplainResult, SqlHistoryPage, SqlRunRequest, SqlRunResult, SqlSchema } from '@basalt/shared';
+import type { GuardReport, SavedQuery, SqlExplainResult, SqlHistoryPage, SqlRunRequest, SqlRunResult, SqlSchema, TableRowsRequest, TableRowsResult } from '@basalt/shared';
 import { audit } from '../audit/audit.js';
 import type { BackupRepo, RestoreJobRepo } from '../backups/repo.js';
 import type { Config } from '../config.js';
@@ -9,7 +9,10 @@ import { projectLoginMessage } from '../projects/login-errors.js';
 import type { HbaLogger } from '../hba/manager.js';
 import type { ProjectRepo, ProjectRow } from '../projects/repo.js';
 import type { ProjectService } from '../projects/service.js';
+import type { AdminPools } from '../servers/admin-pools.js';
+import { isManaged, serverLabel } from '../servers/ref.js';
 import { analyzeSql, type Analysis } from './analyze.js';
+import { browseTable } from './browse.js';
 import { isOpenFailure, type ProjectLogin } from './connect.js';
 import { explain } from './explain.js';
 import { exportQuery } from './export.js';
@@ -28,6 +31,8 @@ export interface SqlServiceDeps {
   projects: Pick<ProjectService, 'getReady'>; projectRepo: Pick<ProjectRepo, 'getPassword'>;
   runner: SqlRunner; backups: Pick<BackupRepo, 'latestSucceeded'>; restores: Pick<RestoreJobRepo, 'listRunning'>;
   saved: SavedQueryRepo; history: QueryHistoryRepo; logger: HbaLogger;
+  /** Where the connected servers are (AdminPools.login). */
+  servers?: Pick<AdminPools, 'login'>;
 }
 
 /** Postgres refused the query, or its result was too large: something to tell the owner, not a fault in Basalt. */
@@ -44,8 +49,14 @@ export class SqlService {
 
   private async login(p: ProjectRow): Promise<ProjectLogin> {
     const password = await this.o.projectRepo.getPassword(p.id);
-    if (password === null) throw new AppError(409, 'no_password', `${p.name} has no stored password.`);
-    return { major: p.majorVersion, database: p.dbName, user: p.roleName, password };
+    if (password === null) {
+      throw new AppError(409, 'no_password', p.source === 'adopted'
+        ? `Basaltdb doesn't know ${p.roleName}'s password yet. Enter it to see its tables and use the SQL editor.` : `${p.name} has no stored password.`);
+    }
+    const login = { major: p.majorVersion, database: p.dbName, user: p.roleName, password };
+    if (isManaged(p.server)) return login;
+    if (!this.o.servers) throw new Error('No connected servers are configured');
+    return { ...login, connected: { server: p.server, endpoint: this.o.servers.login(p.server).endpoint } };
   }
 
   private timeoutMs(p: ProjectRow): number {
@@ -61,7 +72,7 @@ export class SqlService {
       if (!isOpenFailure(e)) throw e;
       const refused = projectLoginMessage(e, p);
       if (refused !== null) throw new AppError(409, 'login_refused', refused);
-      throw new AppError(503, 'unreachable', `Postgres ${p.majorVersion} isn't reachable right now.`);
+      throw new AppError(503, 'unreachable', `${serverLabel(p)} isn't reachable right now.`);
     }
   }
 
@@ -142,6 +153,17 @@ export class SqlService {
     } catch (e) {
       if (e instanceof AppError || !isQueryFailure(e)) throw e;
       throw new AppError(502, 'schema_failed', `Couldn't read the tables: ${(e as Error).message}`);
+    }
+  }
+
+  /** One page of a table, for the Tables page. */
+  async browse(name: string, req: TableRowsRequest): Promise<TableRowsResult> {
+    const project = await this.o.projects.getReady(name);
+    try {
+      return await this.reading(project, (login) => browseTable(this.o.config, login, req, this.timeoutMs(project)));
+    } catch (e) {
+      if (e instanceof ResultTooLargeError) throw new AppError(409, 'too_large', 'These rows are too large to show. Use the SQL editor and pick fewer columns.');
+      throw e;
     }
   }
 

@@ -10,15 +10,17 @@ import { AppError } from '../errors.js';
 import type { HbaLogger } from '../hba/manager.js';
 import type { VpsSource } from '../http/app.js';
 import { passwordRefusedMessage, type LoginSubject } from '../projects/login-errors.js';
+import { adoptedDb as realAdoptedDb, type AdoptedDb } from '../projects/adopted-db.js';
 import { restoreProjectName, validateProjectName } from '../projects/names.js';
 import { pgAdmin as realPgAdmin, type PgAdmin } from '../projects/pg-admin.js';
 import type { ProjectRepo, ProjectRow } from '../projects/repo.js';
 import type { ProjectService } from '../projects/service.js';
 import type { AdminPools } from '../servers/admin-pools.js';
+import { serverLabel, type ServerRef } from '../servers/ref.js';
 import type { ServerRegistry } from '../servers/registry.js';
 import type { SettingsRepo } from '../settings/settings-repo.js';
 import { formatBytes, LocalStore } from './local-store.js';
-import { restoreArgs, ToolError, type PgTools, type ToolRun, type ToolTarget } from './pg-tools.js';
+import { ADOPTED_RESTORE_ARGS, restoreArgs, ToolError, type PgTools, type ToolRun, type ToolTarget } from './pg-tools.js';
 import { QueueStopped, type JobQueue } from './queue.js';
 import type { BackupRepo, BackupRow, RestoreJobRepo, RestoreJobRow, RestoreMode } from './repo.js';
 import { BackupBusy, type BackupService } from './service.js';
@@ -214,6 +216,7 @@ export interface RestoreServiceOptions {
   local?: LocalStore;
   /** Overridable so tests can replace a single admin function. */
   pgAdmin?: PgAdmin;
+  adoptedDb?: AdoptedDb;
   /** How often the disk is checked while pg_restore loads. Default: DISK_CHECK_MS. */
   diskCheckMs?: number;
   /** The first wait before repairing a restore left for recovery; it doubles up to REPAIR_MAX_MS. Default: REPAIR_FIRST_MS. */
@@ -229,11 +232,15 @@ export interface RestoreServiceOptions {
  * undo with `RESET ROLE`), and an archive's bytes are checked against the backup row's sha256 before pg_restore sees
  * any of them: a backup in the folder is hashed in a read of its own, and a cloud backup is downloaded into the folder
  * while hashing, and pg_restore reads that verified copy.
+ *
+ * Over an adopted project it goes differently (replaceAdopted): the owner's own superuser restores, since only that can
+ * put other roles' owners and grants back, and the app is paused by moving its database out of the way.
  */
 export class RestoreService {
   private readonly local: LocalStore;
   private readonly logger: HbaLogger;
   private readonly admin: PgAdmin;
+  private readonly adopted: AdoptedDb;
   /** Projects (queue keys) with a restore waiting to be repaired (scheduleRepair). */
   private readonly repairing = new Set<string>();
   private readonly repairTimers = new Set<NodeJS.Timeout>();
@@ -243,6 +250,7 @@ export class RestoreService {
     this.local = o.local ?? new LocalStore(o.config.localBackupDir);
     this.logger = o.logger;
     this.admin = o.pgAdmin ?? realPgAdmin;
+    this.adopted = o.adoptedDb ?? realAdoptedDb;
   }
 
   /**
@@ -282,7 +290,8 @@ export class RestoreService {
    * away gets its name back and takes connections again, and a leftover basalt_restore_<job> is dropped. Either way
    * the project's pause is lifted. A restore into new: a project that had loaded (`checking`) is kept and the job
    * finished as succeeded; otherwise the project it was loading is dropped. A downloaded copy is removed. The rest
-   * fail with "Interrupted by a restart". A job whose cleanup fails stays running, for the next start.
+   * fail with "Interrupted by a restart". A job whose cleanup fails stays running, for the next start; over an adopted
+   * project it is also tried again meanwhile, since after a reboot its server may simply come up after Basalt.
    */
   async recoverInterrupted(): Promise<void> {
     for (const job of await this.o.jobs.listRunning()) {
@@ -290,6 +299,8 @@ export class RestoreService {
         await this.settleLeftover(job, 'Interrupted by a restart', 'before a restart');
       } catch (e) {
         this.logger.error(`Could not clean up interrupted restore ${job.id} of ${job.targetName}; it stays running until the next start: ${reason(e)}`);
+        const project = job.targetProjectId === null ? null : await this.o.projectRepo.get(job.targetProjectId).catch(() => null);
+        if (job.mode === 'replace' && project?.source === 'adopted') this.scheduleRepair(job.id, project.name, this.o.repairEveryMs ?? REPAIR_FIRST_MS);
       }
     }
   }
@@ -357,13 +368,13 @@ export class RestoreService {
     const row = await this.o.repo.get(backupId);
     if (!row) throw new AppError(404, 'not_found', 'No such backup.');
     const refuse = (message: string) => new AppError(409, 'not_restorable', message);
-    if (row.kind === 'meta') throw refuse("This is a backup of Basalt's own data, which only `basalt restore-from-storage` restores.");
+    if (row.kind === 'meta') throw refuse("This is a backup of Basaltdb's own data, which only `basalt restore-from-storage` restores.");
     if (row.status === 'running') throw refuse('This backup is still running.');
     if (row.status === 'failed') throw refuse("This backup failed, so there's nothing to restore.");
     if (row.sha256 === null || row.projectName === null) throw refuse('This backup has no checksum to check it against.');
     const backup = row as SucceededBackup;
     const store = await this.o.backups.storeAt(backup.location);
-    if (!store) throw refuse("This backup is in previous storage, which Basalt can't reach any more.");
+    if (!store) throw refuse("This backup is in previous storage, which Basaltdb can't reach any more.");
     return req.mode === 'replace' ? this.planReplace(backup, store, req.confirmName) : this.planNew(backup, store, req.targetMajor);
   }
 
@@ -377,7 +388,7 @@ export class RestoreService {
     if (project.status !== 'ready') throw new AppError(409, 'busy', `${project.name} is being changed right now. Try again when that has finished.`);
     if (this.o.queue.busy(project.name)) throw new BackupBusy(project.name);
     this.refuseWhileRepairing(project.name);
-    const pool = await this.online(project.majorVersion);
+    const pool = await this.online(project.server, serverLabel(project));
     // The live database may have shrunk since the backup (a mass DELETE, say): the load needs room for what it holds.
     const live = await this.admin.databaseSize(pool, project.dbName);
     this.ensureRestoreRoom(Math.max(live, backup.dbSizeBytes ?? 0), `over ${project.name}`);
@@ -411,22 +422,22 @@ export class RestoreService {
       if (requested < from) {
         throw new AppError(400, 'invalid_input', `This backup is from Postgres ${from}, so it can only be restored onto Postgres ${from} or newer.`);
       }
-      await this.online(requested);
+      await this.online(requested, `Postgres ${requested}`);
       return requested;
     }
     const enabled = (await this.o.registry.listManaged()).filter((s) => s.status !== 'disabled' && s.majorVersion >= from);
     for (const s of enabled) {
-      if (await this.online(s.majorVersion).then(() => true, () => false)) return s.majorVersion;
+      if (await this.online(s.majorVersion, s.name).then(() => true, () => false)) return s.majorVersion;
     }
     throw new AppError(409, 'version_unavailable', `No Postgres ${from} or newer is running right now.`);
   }
 
-  /** The server's admin pool, when the version is enabled in Basalt and its server answers. */
-  private async online(major: number): Promise<pg.Pool> {
-    const unavailable = new AppError(409, 'version_unavailable', `Postgres ${major} isn’t running right now.`);
-    if (!(await this.o.registry.managedServer(major))) throw unavailable;
+  /** The server's admin pool, when Basalt uses the server and it answers. */
+  private async online(ref: ServerRef, label: string): Promise<pg.Pool> {
+    const unavailable = new AppError(409, 'version_unavailable', `${label} isn’t running right now.`);
+    if (!(await this.o.registry.inUse(ref))) throw unavailable;
     try {
-      const pool = this.o.pools.get(major);
+      const pool = this.o.pools.get(ref);
       await pool.query('select 1');
       return pool;
     } catch {
@@ -521,12 +532,13 @@ export class RestoreService {
     const project = await this.o.projectRepo.get(plan.project!.id);
     if (!project) throw new RestoreFailed(`${plan.targetName} was deleted before the restore could start.`);
     if (project.status !== 'ready') throw new RestoreFailed(`${plan.targetName} was being changed when the restore's turn came, so nothing was restored.`);
+    if (project.source === 'adopted') return this.replaceAdopted(job, plan, project);
     const password = await this.o.projectRepo.getPassword(project.id);
     if (password === null) throw new RestoreFailed(`${project.name} has no stored password to load the backup as its user, so nothing was restored.`);
 
     const tempDb = tempDbName(job.id);
     const oldDb = oldDbName(job.id);
-    const pool = this.o.pools.get(project.majorVersion);
+    const pool = this.o.pools.get(project.server);
     await this.o.jobs.setStep(job.id, 'creating', { tempDb });
     let paused = false;
     let swapping = false;
@@ -581,7 +593,73 @@ export class RestoreService {
   }
 
   /**
-   * After swapDatabase reported an error (`e`). True when its last rename landed all the same (the reply was lost,
+   * replace, over an adopted project. creating: basalt_restore_<job>, like the live database → loading, as the server's
+   * superuser → checking, then the live database's grants and settings go on it, all while the app keeps running →
+   * pre-backup: the live database is renamed to basalt_old_<job>, which is what pauses the app, and the "Before
+   * restore" backup is taken of it there → swapping: the loaded one takes the live name → done, the old one dropped.
+   * After any failure the live database is back under its name; if that fails, the job is left for recovery.
+   */
+  private async replaceAdopted(job: RestoreJobRow, plan: Plan, project: ProjectRow): Promise<void> {
+    const tempDb = tempDbName(job.id);
+    const oldDb = oldDbName(job.id);
+    const label = serverLabel(project);
+    const pool = this.o.pools.get(project.server);
+    await this.o.jobs.setStep(job.id, 'creating', { tempDb });
+    let away = false;
+    let swapping = false;
+    try {
+      await this.adopted.createLike(pool, { temp: tempDb, like: project.dbName });
+      await this.o.jobs.setStep(job.id, 'loading');
+      const source = await this.verified(job, plan);
+      const loaded = await loadArchive(
+        this.o.tools, source.from, this.o.pools.toolTarget(project.server, project.majorVersion, tempDb), [...ADOPTED_RESTORE_ARGS],
+        { every: this.o.diskCheckMs ?? DISK_CHECK_MS, stopIf: () => this.diskLow() },
+      );
+      await this.o.jobs.setStep(job.id, 'checking');
+      this.check(plan.backup, source.verified, loaded);
+      try {
+        await this.adopted.dressLike(pool, { temp: tempDb, like: project.dbName });
+      } catch (e) {
+        throw new RestoreFailed(`Couldn't copy ${project.dbName}'s grants and settings to the restored database, so nothing was changed: ${reason(e)}`);
+      }
+
+      // Recorded first: recovery then knows the live database may be under oldDb.
+      await this.o.jobs.setStep(job.id, 'pre-backup', { oldDb });
+      away = true;
+      try {
+        await this.adopted.moveAway(pool, { live: project.dbName, old: oldDb });
+      } catch (e) {
+        throw new RestoreFailed(`Couldn't pause ${project.name} for the backup before the restore, so nothing was changed: ${reason(e)}`);
+      }
+      let pre: BackupRow;
+      try {
+        pre = await this.o.backups.backupProject(project, 'pre-restore', { inQueue: true, database: oldDb });
+      } catch (e) {
+        throw new RestoreFailed(`The backup before the restore failed, so nothing was changed: ${reason(e)}`);
+      }
+      await this.o.jobs.setStep(job.id, 'swapping', { preBackupId: pre.id });
+      swapping = true;
+      await this.adopted.moveIn(pool, { incoming: tempDb, live: project.dbName });
+    } catch (e) {
+      if (!away || !(await this.landedAfterError(job, project, pool, e))) {
+        await this.admin.dropTempDatabase(pool, tempDb).catch((de: unknown) => {
+          this.logger.warn(`Restore ${job.id}: couldn't drop ${tempDb} on ${label}; drop it by hand: ${reason(de)}`);
+        });
+        throw swapping ? new RestoreFailed(`Couldn't swap in the restored database, so ${project.name} was left as it was: ${reason(e)}`) : e;
+      }
+    } finally {
+      await this.unstage(job.id);
+    }
+    await this.o.jobs.setStep(job.id, 'done').catch((e: unknown) => {
+      this.logger.warn(`Restore ${job.id}: couldn't record that ${project.dbName} is restored: ${reason(e)}`);
+    });
+    await this.admin.dropTempDatabase(pool, oldDb).catch((e: unknown) => {
+      this.logger.warn(`Restore ${job.id}: ${project.dbName} is restored, but the old copy ${oldDb} on ${label} couldn't be dropped; drop it by hand: ${reason(e)}`);
+    });
+  }
+
+  /**
+   * After swapDatabase, or a step of an adopted database's, reported an error (`e`). True when its last rename landed all the same (the reply was lost,
    * say). Otherwise the live database gets its name back and takes connections again, and it is false. Throws
    * LeftForRecovery when neither can be done.
    */
@@ -589,16 +667,20 @@ export class RestoreService {
     const names = { live: project.dbName, old: oldDbName(job.id), temp: tempDbName(job.id) };
     try {
       if (await swapLanded(this.admin, pool, names)) {
-        this.logger.warn(`Restore ${job.id}: the swap of ${project.dbName} on Postgres ${project.majorVersion} reported an error `
+        this.logger.warn(`Restore ${job.id}: the swap of ${project.dbName} on ${serverLabel(project)} reported an error `
           + `after its last rename had landed, so the restored database is live: ${reason(e)}`);
         return true;
       }
-      await putBack(this.admin, pool, names.live, names.old);
+      await this.putLiveBack(pool, project, names);
       return false;
     } catch (pe) {
-      throw new LeftForRecovery(`Restore ${job.id}: the swap of ${project.dbName} on Postgres ${project.majorVersion} failed `
+      throw new LeftForRecovery(`Restore ${job.id}: the swap of ${project.dbName} on ${serverLabel(project)} failed `
         + `(${reason(e)}) and checking or putting it back failed too (${reason(pe)}); startup recovery will put it back`);
     }
+  }
+
+  private putLiveBack(pool: pg.Pool, project: ProjectRow | null, names: { live: string; old: string }): Promise<void> {
+    return project?.source === 'adopted' ? this.adopted.putBackAdopted(pool, names) : putBack(this.admin, pool, names.live, names.old);
   }
 
   /**
@@ -694,7 +776,7 @@ export class RestoreService {
       // the rules up when it restarts (final review I4).
       if (e instanceof ToolError && HBA_REFUSED.test(e.message)) {
         throw new RestoreFailed(`Postgres ${target.major} refused the restore's login: its access rules are older than this `
-          + `version of Basalt. Run \`docker compose restart basalt-pg${target.major}\` once, at a quiet time (that version's `
+          + `version of Basaltdb. Run \`docker compose restart basalt-pg${target.major}\` once, at a quiet time (that version's `
           + 'apps reconnect within seconds), then restore again.');
       }
       if (e instanceof ToolError && PASSWORD_REFUSED.test(e.message)) throw new RestoreFailed(passwordRefusedMessage(subject));
@@ -745,16 +827,18 @@ export class RestoreService {
   private async recoverReplace(job: RestoreJobRow): Promise<boolean> {
     // Nothing is made on the server before `creating` is recorded.
     if (job.step === 'starting') return false;
-    const { major, db, project } = await this.liveOf(job);
-    const pool = this.o.pools.get(major);
+    const { server, label, db, project } = await this.liveOf(job);
+    const pool = this.o.pools.get(server);
+    const adopted = project?.source === 'adopted';
     const names = { live: db, old: oldDbName(job.id), temp: tempDbName(job.id) };
     let succeeded = job.step === 'done';
-    if (job.step === 'swapping') {
-      succeeded = await swapLanded(this.admin, pool, names);
+    // An adopted database is already away while the "Before restore" backup is taken.
+    if (job.step === 'swapping' || (adopted && job.step === 'pre-backup')) {
+      succeeded = job.step === 'swapping' && await swapLanded(this.admin, pool, names);
       if (!succeeded) {
-        await putBack(this.admin, pool, names.live, names.old);
+        await this.putLiveBack(pool, project, names);
         if (await this.admin.databaseExists(pool, names.old)) {
-          this.logger.warn(`Restore ${job.id}: ${names.old} on Postgres ${major} is not the database the restore replaced `
+          this.logger.warn(`Restore ${job.id}: ${names.old} on ${label} is not the database the restore replaced `
             + `(${names.temp} was still there); it is left as it is: look at it, then drop it by hand`);
         }
       }
@@ -762,7 +846,7 @@ export class RestoreService {
     // Nothing has written to the replaced copy since the "Before restore" backup (the app was paused).
     if (succeeded) await this.admin.dropTempDatabase(pool, names.old);
     await this.admin.dropTempDatabase(pool, names.temp);
-    if (project) await this.admin.setConnectionLimit(pool, { role: project.roleName, limit: project.connectionLimit });
+    if (project && !adopted) await this.admin.setConnectionLimit(pool, { role: project.roleName, limit: project.connectionLimit });
     return succeeded;
   }
 
@@ -772,7 +856,7 @@ export class RestoreService {
     if (!project) return false;
     // At `checking`, pg_restore had loaded every byte, and those were checked against the row's sha256 before it ran.
     if (job.step === 'checking' && project.status === 'ready'
-      && await this.admin.databaseExists(this.o.pools.get(project.majorVersion), project.dbName)) {
+      && await this.admin.databaseExists(this.o.pools.get(project.server), project.dbName)) {
       return true;
     }
     await this.o.projects.dropRestored(project);
@@ -780,11 +864,12 @@ export class RestoreService {
   }
 
   /** The server and name of the database a replace job was restoring over, and its project while that exists. */
-  private async liveOf(job: RestoreJobRow): Promise<{ major: number; db: string; project: ProjectRow | null }> {
+  private async liveOf(job: RestoreJobRow): Promise<{ server: ServerRef; label: string; db: string; project: ProjectRow | null }> {
     const project = job.targetProjectId === null ? null : await this.o.projectRepo.get(job.targetProjectId);
-    if (project) return { major: project.majorVersion, db: project.dbName, project };
+    if (project) return { server: project.server, label: serverLabel(project), db: project.dbName, project };
     const backup = await this.o.repo.get(job.backupId);
-    if (backup) return { major: backup.majorVersion, db: backup.dbName, project: null };
+    // An adopted project can't be removed while its restore is unfinished (ProjectService.forget), so this was Basalt's own.
+    if (backup) return { server: backup.majorVersion, label: `Postgres ${backup.majorVersion}`, db: backup.dbName, project: null };
     throw new Error('neither its project nor its backup is known any more');
   }
 }

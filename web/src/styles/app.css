@@ -37,6 +37,8 @@
   --color-modal-border: #262a33;
   --color-modal-foot: #0f1115;
 
+  --color-chart: #10b981;        /* a chart's line and area: the accent, a step darker to sit right on a panel */
+
   /* The SQL editor (mockup 05). */
   --color-gutter: #3f4654;
   --color-syntax-keyword: #a78bfa;

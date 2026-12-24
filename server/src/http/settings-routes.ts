@@ -12,7 +12,7 @@ const NUMERIC_LAST_LABEL = /(?:^|\.)[0-9]+$/;
 
 const publicHostBody = z.object({
   publicHost: z.string().nullable().transform((v) => (v === null ? null : v.trim().toLowerCase()))
-    .refine((v) => v === null || isIP(v) === 4 || (isIP(v) === 0 && HOSTNAME.test(v) && !NUMERIC_LAST_LABEL.test(v)), 'Use a hostname or an IPv4 address. Basalt’s database ports are IPv4-only for now.'),
+    .refine((v) => v === null || isIP(v) === 4 || (isIP(v) === 0 && HOSTNAME.test(v) && !NUMERIC_LAST_LABEL.test(v)), 'Use a hostname or an IPv4 address. Basaltdb’s database ports are IPv4-only for now.'),
 });
 
 const defaultsBody = z.object({

@@ -6,7 +6,7 @@ import { Button, Checkbox, CopyButton, Dialog, Field, Input } from '../../compon
 import { downloadBlob } from '../../lib/download';
 import { errorText } from './parts';
 
-const HEADER = 'Basalt recovery codes — each works once';
+const HEADER = 'Basaltdb recovery codes — each works once';
 
 const downloadText = (filename: string, text: string) => downloadBlob(filename, new Blob([text], { type: 'text/plain' }));
 

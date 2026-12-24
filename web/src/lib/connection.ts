@@ -26,7 +26,7 @@ export function buildConnection(
   const target = mode === 'vps' ? info.vps : info.elsewhere;
   if (target === null) return null;
   const pw = password === null ? MASK : encodeURIComponent(password);
-  const base = `postgresql://${encodeURIComponent(info.user)}:${pw}@${hostPart(target.host)}:${target.port}/${info.database}`;
+  const base = `postgresql://${encodeURIComponent(info.user)}:${pw}@${hostPart(target.host)}:${target.port}/${encodeURIComponent(info.database)}`;
   const url = mode === 'vps' ? base : `${base}?sslmode=require`;
   const nodeUrl = mode === 'vps' ? base : `${base}?sslmode=require&uselibpqcompat=true`;
   const head = `# .env\nDATABASE_URL="${nodeUrl}"\n\n`;

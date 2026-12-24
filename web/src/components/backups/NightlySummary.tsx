@@ -15,7 +15,7 @@ export function NightlySummary({ summary, storage }: { summary: Summary | undefi
     return (
       <div className="grid grid-cols-3 gap-3">
         <StatCard label="Last night" value={NO_VALUE} />
-        <StatCard label="Basalt’s own data" value={NO_VALUE} />
+        <StatCard label="Basaltdb’s own data" value={NO_VALUE} />
         <StatCard label="Recovery list" value={NO_VALUE} />
       </div>
     );
@@ -43,7 +43,7 @@ export function NightlySummary({ summary, storage }: { summary: Summary | undefi
         />
       ) : (
         <StatCard
-          label="Basalt’s own data"
+          label="Basaltdb’s own data"
           value={summary.metaOk === null ? NO_VALUE : summary.metaOk ? '✓ Backed up' : '✕ Failed'}
           tone={summary.metaOk === true ? 'ok' : summary.metaOk === false ? 'warn' : 'default'}
           sub="Accounts, settings, encrypted passwords"

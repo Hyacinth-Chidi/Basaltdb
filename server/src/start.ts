@@ -19,10 +19,15 @@ import { VpsSampler } from './health/vps.js';
 import { HbaManager } from './hba/manager.js';
 import { FileHbaStore } from './hba/store.js';
 import { buildApp } from './http/app.js';
+import { SampleRepo } from './monitoring/repo.js';
+import { MetricsSampler } from './monitoring/sampler.js';
+import { MonitoringService } from './monitoring/service.js';
+import { Adoption } from './projects/adopt.js';
 import { ProjectRepo } from './projects/repo.js';
 import { ProjectService } from './projects/service.js';
 import { ProjectStats } from './projects/stats.js';
 import { AdminPools } from './servers/admin-pools.js';
+import { ConnectedServers } from './servers/connected.js';
 import { ServerRegistry } from './servers/registry.js';
 import { SettingsRepo } from './settings/settings-repo.js';
 import { QueryHistoryRepo, SavedQueryRepo } from './sql/repo.js';
@@ -88,7 +93,9 @@ export async function startServer(
   let app: FastifyInstance | undefined;
   let projects: ProjectService | undefined;
   let runner: SqlRunner | undefined;
-  const pools = new AdminPools(config);
+  let metrics: MetricsSampler | undefined;
+  const connected: ConnectedServers = new ConnectedServers({ meta, config, pools: () => pools });
+  const pools: AdminPools = new AdminPools(config, connected);
   // Stopped at shutdown: a running pg_dump or pg_restore is killed and no job starts after it.
   const tools = new StoppablePgTools(opts.tools ?? new LocalPgTools(config));
   const queue = new JobQueue({ connectPrimary: primaryClient(config), logger: stderrLogger });
@@ -107,9 +114,10 @@ export async function startServer(
     });
     const registry = new ServerRegistry(meta, config, {
       onOnline: (m) => hba.ensureSynced(m).then(() => pools.prepare(m)),
-      logger: stderrLogger,
+      logger: stderrLogger, connected,
     });
     await registry.syncManaged();
+    await connected.load();
     const settings = new SettingsRepo(meta);
     const backupSettings = new BackupSettings(meta, config.secretKey);
     const backupRepo = new BackupRepo(meta);
@@ -120,9 +128,11 @@ export async function startServer(
       repo: backupRepo, projects: repo, settings: backupSettings, tools, queue, meta, config, registry, pools,
       logger: stderrLogger, local,
     });
+    const adoption = new Adoption({ meta, repo, pools, connected, settings, backupSettings });
     projects = new ProjectService({
       repo, settings, pools, hba, meta, config, registry, logger: stderrLogger, backupSettings,
-      backups: { service: backups, queue, repo: backupRepo },
+      backups: { service: backups, queue, repo: backupRepo }, adoption,
+      replacing: async (id) => (await restoreJobs.listRunning()).some((j) => j.mode === 'replace' && j.targetProjectId === id),
     });
     await projects.recoverInterrupted().catch((e: unknown) => {
       stderrLogger.error(`Startup recovery of interrupted projects failed: ${reason(e)}`);
@@ -154,18 +164,23 @@ export async function startServer(
     runner = sqlRunner;
     const sql = new SqlService({
       config, meta, projects, projectRepo: repo, runner: sqlRunner, backups: backupRepo, restores: restoreJobs,
-      saved: new SavedQueryRepo(meta), history: new QueryHistoryRepo(meta), logger: stderrLogger,
+      saved: new SavedQueryRepo(meta), history: new QueryHistoryRepo(meta), logger: stderrLogger, servers: pools,
     });
+    const stats = new ProjectStats({ pools, registry, vps, backups: { repo: backupRepo, settings: backupSettings } });
+    const samples = new SampleRepo(meta);
+    const sampling = new MetricsSampler({ projects: repo, figures: (rows) => stats.figures(rows), samples, logger: stderrLogger });
+    metrics = sampling;
     app = await buildApp({
       config, meta, admins: new AdminRepo(meta, config.secretKey), sessions: new SessionStore(meta),
-      throttle: new LoginThrottle(), servers: registry, vps,
-      projects, settings, stats: new ProjectStats({ pools, registry, vps, backups: { repo: backupRepo, settings: backupSettings } }),
+      throttle: new LoginThrottle(), servers: registry, connected, adoption, vps,
+      projects, settings, stats, monitoring: new MonitoringService({ meta, projects, stats, pools, samples }),
       backups: { service: backups, repo: backupRepo, queue, local },
       restores: { service: restores, jobs: restoreJobs },
       scheduler, backupSettings, sql,
       ...(opts.logger === undefined ? {} : { logger: opts.logger }),
     });
     await app.listen({ host: '0.0.0.0', port: config.httpPort });
+    sampling.start();
     // Not awaited: catching up a missed nightly run can take a while, and the dashboard is up meanwhile.
     scheduler.start().catch((e: unknown) => stderrLogger.error(`The backup scheduler failed to start: ${reason(e)}`));
     const address = app.server.address();
@@ -185,6 +200,7 @@ export async function startServer(
         await queue.shutdown();
         await schedulerStopped;
         sampler.stop();
+        await sampling.stop();
         svc.close();
         await sqlRunner.stop();   // editor queries are cancelled, not left running against a closing pool
         await server.close();
@@ -197,6 +213,7 @@ export async function startServer(
     tools.stop();
     await queue.shutdown().catch(() => {});
     vps?.stop();
+    await metrics?.stop();
     projects?.close();
     await app?.close().catch(() => {});
     await pools.closeAll().catch(() => {});

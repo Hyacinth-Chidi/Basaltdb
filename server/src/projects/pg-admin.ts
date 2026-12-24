@@ -10,6 +10,12 @@ function ident(name: string): string {
   return quoteIdent(name);
 }
 
+/** The name of something that is already there: an adopted database or its role can have any name Postgres allows. */
+function existing(name: string): string {
+  if (name === '' || name.includes('\0') || Buffer.byteLength(name) > 63) throw new Error(`invalid identifier: ${name}`);
+  return quoteIdent(name);
+}
+
 export async function dbOrRoleExists(pool: pg.Pool, db: string, role: string): Promise<boolean> {
   const { rows } = await pool.query<{ taken: boolean }>(
     'select exists (select 1 from pg_database where datname = $1) or exists (select 1 from pg_roles where rolname = $2) as taken',
@@ -109,13 +115,13 @@ export async function databaseSize(pool: pg.Pool, db: string): Promise<number> {
 
 /** `ALTER ROLE … PASSWORD '<verifier>'`: only a SCRAM verifier is ever interpolated. */
 export async function setRolePassword(pool: pg.Pool, p: { role: string; verifier: string }): Promise<void> {
-  const role = ident(p.role);
+  const role = existing(p.role);
   if (!SCRAM_VERIFIER_RE.test(p.verifier)) throw new Error('invalid SCRAM verifier');
   await pool.query(`ALTER ROLE ${role} PASSWORD '${p.verifier}'`);
 }
 
 export async function setConnectionLimit(pool: pg.Pool, p: { role: string; limit: number }): Promise<void> {
-  const role = ident(p.role);
+  const role = existing(p.role);
   if (!Number.isInteger(p.limit) || p.limit < -1) throw new Error('invalid connection limit');
   await pool.query(`ALTER ROLE ${role} CONNECTION LIMIT ${p.limit}`);
 }
@@ -210,11 +216,11 @@ export async function swapDatabase(pool: pg.Pool, p: { live: string; incoming: s
 /** `ALTER DATABASE … RENAME`, to or from a restore's temporary name (recovery puts a live database back with it). */
 export async function renameDatabase(pool: pg.Pool, from: string, to: string): Promise<void> {
   if (!TEMP_DB_RE.test(from) && !TEMP_DB_RE.test(to)) throw new Error(`refusing to rename ${from} to ${to}: neither is a temporary database`);
-  await pool.query(`ALTER DATABASE ${ident(from)} RENAME TO ${ident(to)}`);
+  await pool.query(`ALTER DATABASE ${existing(from)} RENAME TO ${existing(to)}`);
 }
 
 export async function allowConnections(pool: pg.Pool, db: string): Promise<void> {
-  await pool.query(`ALTER DATABASE ${ident(db)} WITH ALLOW_CONNECTIONS true`);
+  await pool.query(`ALTER DATABASE ${existing(db)} WITH ALLOW_CONNECTIONS true`);
 }
 
 /** Drops a restore's temporary database if it is there, ending its sessions. Never anything else. */

@@ -29,12 +29,15 @@ export interface ConnectionInfo {
 }
 export interface ProjectSummary {
   name: string; displayName: string; majorVersion: number; serverName: string;
+  /** −1: no limit (adopted projects only). */
   sizeBytes: number | null; connections: number | null; connectionLimit: number;
   internetAccess: boolean; backupsEnabled: boolean; source: 'created' | 'adopted'; createdAt: string; health: ProjectHealth;
   lastBackup: { at: string; status: BackupStatus } | null; nextBackupAt: string | null;
 }
 export interface ProjectDetail extends ProjectSummary {
   dbName: string; roleName: string; retentionDays: number; editorTimeoutSeconds: number; connection: ConnectionInfo;
+  /** Adopted projects: why Basalt won't change the login (null: it can), and whether its password was entered. */
+  limitedReason: LimitedReason | null; passwordKnown: boolean;
 }
 export interface CreateProjectResponse { project: ProjectDetail; password: string }
 export interface PasswordResponse { password: string }
@@ -133,3 +136,70 @@ export interface SqlSchema { tables: SqlSchemaTable[]; truncated: boolean }
 export interface SavedQuery { id: number; name: string; sql: string; createdAt: string; updatedAt: string }
 export interface SqlHistoryEntry { id: number; sql: string; sqlTruncated: boolean; readOnly: boolean; status: SqlRunStatus; rowCount: number | null; durationMs: number; error: string | null; ranAt: string }
 export interface SqlHistoryPage { entries: SqlHistoryEntry[]; nextBefore: number | null }
+
+// ---- M5: existing servers ----
+/** The login is a superuser, is the one Basalt itself uses on that server, or is used for other databases too. */
+export type LimitedReason = 'superuser' | 'basalt_admin' | 'shared';
+export interface ConnectServerRequest { name: string; host: string; port: number; user: string; password: string }
+/** What is left out stays as it is. */
+export type ChangeServerRequest = Partial<ConnectServerRequest>;
+export interface ServerTestResult { ok: boolean; message: string; majorVersion: number | null }
+export interface ConnectServerResponse { id: number }
+export interface AdoptableDatabase {
+  name: string; owner: string; ownerCanLogin: boolean; sizeBytes: number;
+  /** The project it already is, if any. */
+  project: string | null;
+  suggestedName: string; limitedReason: LimitedReason | null;   // for the owner's login
+  problem: string | null;   // why it can't be adopted
+}
+export interface AdoptableDatabases { databases: AdoptableDatabase[]; logins: string[] }
+export interface AdoptRequest { dbName: string; name: string; roleName: string }
+export interface EnterPasswordRequest { password: string }
+
+// ---- Tables (M6) ---------------------------------------------------------------------------------------------
+
+export type TableFilterOp = 'eq' | 'neq' | 'lt' | 'lte' | 'gt' | 'gte' | 'contains' | 'starts' | 'null' | 'notnull';
+/** `value` is ignored by `null` and `notnull`. */
+export interface TableFilter { column: string; op: TableFilterOp; value: string }
+export interface TableSort { column: string; desc: boolean }
+/** `page` counts from 1; every filter must match. */
+export interface TableRowsRequest { schema: string; name: string; page: number; sort: TableSort | null; filters: TableFilter[] }
+export interface TableColumn { name: string; type: string; primaryKey: boolean }
+export interface TableRowsResult {
+  columns: TableColumn[]; rows: Array<Array<string | null>>;
+  /** A value was longer than the page shows. */
+  cellsCut: boolean;
+  hasMore: boolean;
+  /** There are more rows, but no further page: use a filter. */
+  atLimit: boolean;
+  /** The primary key, which rows are ordered by after the chosen column. Empty: the order isn't fixed. */
+  keyColumns: string[];
+}
+
+// ---- Monitoring (M6) -----------------------------------------------------------------------------------------
+
+/** Five minutes of samples, from `at`. Minutes nothing could be sampled in have no point. */
+export interface ConnectionPoint { at: string; average: number; highest: number }
+/** `day`: YYYY-MM-DD, UTC. */
+export interface SizePoint { day: string; bytes: number }
+export interface SlowQuery { query: string; calls: number; meanMs: number; maxMs: number; rows: number }
+export interface ProjectMonitoring {
+  /** False: the server can't be asked now; what was recorded still shows. */
+  reachable: boolean;
+  connections: number | null;
+  /** −1: no limit. */
+  connectionLimit: number;
+  sizeBytes: number | null;
+  /** The last 24 hours. */
+  connectionPoints: ConnectionPoint[];
+  /** The last 30 days. */
+  sizePoints: SizePoint[];
+  /** 0–1; null before the database has read anything. */
+  cacheHitRatio: number | null;
+  /** The top 10 by mean time; null when the server doesn't keep them. */
+  slowQueries: SlowQuery[] | null;
+}
+export type RunningQueryState = 'running' | 'waiting' | 'open-transaction';
+/** `startedAt` with `pid` names this one query (seconds since 1970, as text). */
+export interface RunningQuery { pid: number; startedAt: string; role: string; application: string; durationMs: number; query: string; state: RunningQueryState }
+export interface CancelQueryRequest { pid: number; startedAt: string }

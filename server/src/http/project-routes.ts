@@ -5,6 +5,7 @@ import type {
   ProjectOverview, ProjectSummary, ServerStatus, VersionOption,
 } from '@basalt/shared';
 import type { ProjectRow } from '../projects/repo.js';
+import { isManaged } from '../servers/ref.js';
 import type { ProjectSummaryStats } from '../projects/stats.js';
 import type { RouteDeps } from './app.js';
 import { backupViewer } from './backup-routes.js';
@@ -61,16 +62,21 @@ export function registerProjectRoutes(app: FastifyInstance, deps: RouteDeps): vo
 
   /** The one row → DTO mapping behind list, detail, create and PATCH. */
   const detail = async (row: ProjectRow): Promise<ProjectDetail> => {
-    const s = (await stats.summaries([row])).get(row.id);
-    const port = config.pgPublishedPorts[row.majorVersion];
+    const [summaries, limitedReason] = await Promise.all([
+      stats.summaries([row]),
+      // Others may have started, or stopped, using an adopted project's login; a server that can't say keeps the last answer.
+      deps.adoption.refreshLimited(row).catch(() => row.limitedReason),
+    ]);
+    const s = summaries.get(row.id);
+    const port = isManaged(row.server) ? config.pgPublishedPorts[row.server] : undefined;
     const connection: ConnectionInfo = {
       database: row.dbName, user: row.roleName,
-      vps: { host: `basalt-pg${row.majorVersion}`, port: 5432 },
+      vps: isManaged(row.server) ? { host: `basalt-pg${row.server}`, port: 5432 } : deps.connected.get(row.server.connectedId).endpoint,
       elsewhere: row.internetAccess && port !== undefined ? { host: (await resolvePublicHost(deps)).publicHost, port } : null,
     };
     return {
       ...summary(row, s), dbName: row.dbName, roleName: row.roleName, retentionDays: row.retentionDays,
-      editorTimeoutSeconds: row.editorTimeoutSeconds, connection,
+      editorTimeoutSeconds: row.editorTimeoutSeconds, connection, limitedReason, passwordKnown: row.hasPassword,
     };
   };
 

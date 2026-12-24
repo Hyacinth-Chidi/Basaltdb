@@ -72,7 +72,7 @@ export function nightlyCard(n: NightlySummary): { value: string; tone: Tone; not
   const notes: string[] = [];
   if (n.firstBackupTonight.length === 1) notes.push(`${n.firstBackupTonight[0]}’s first backup runs tonight`);
   else if (n.firstBackupTonight.length > 1) notes.push(`${n.firstBackupTonight.length} projects’ first backups run tonight`);
-  if (n.metaOk === false) notes.push('Basalt’s own backup failed');
+  if (n.metaOk === false) notes.push('Basaltdb’s own backup failed');
   if (n.storage === 'vps') notes.push('Saved on this VPS only');
   const note = notes.length === 0 ? null : notes.join(' · ');
 

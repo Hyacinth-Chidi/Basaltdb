@@ -1,13 +1,22 @@
 import type pg from 'pg';
+import type { LimitedReason } from '@basalt/shared';
 import { AppError } from '../errors.js';
 import { open, seal } from '../crypto/secretbox.js';
+import type { ServerRef } from '../servers/ref.js';
 
 export type ProjectStatus = 'creating' | 'ready' | 'deleting';
 
 export interface ProjectRow {
   id: number; name: string; displayName: string; serverId: number; majorVersion: number; serverName: string;
   dbName: string; roleName: string; internetAccess: boolean; backupsEnabled: boolean; retentionDays: number;
+  /** −1: no limit (adopted projects only). */
   connectionLimit: number; editorTimeoutSeconds: number; source: 'created' | 'adopted'; status: ProjectStatus; createdAt: Date;
+  server: ServerRef; limitedReason: LimitedReason | null; hasPassword: boolean;
+}
+
+export interface NewAdopted {
+  name: string; serverId: number; dbName: string; roleName: string; connectionLimit: number;
+  editorTimeoutSeconds: number; retentionDays: number; limitedReason: LimitedReason | null;
 }
 
 export interface NewProject {
@@ -28,13 +37,14 @@ const PATCH_COLUMNS: Record<keyof ProjectPatch, string> = {
 const SELECT = `
   select p.id, p.name, p.display_name, p.server_id, s.major_version, s.name as server_name, p.db_name, p.role_name,
          p.internet_access, p.backups_enabled, p.retention_days, p.connection_limit, p.editor_timeout_seconds,
-         p.source, p.status, p.created_at
+         p.source, p.status, p.created_at, p.limited_reason, p.password_enc is not null as has_password, s.kind as server_kind
   from project p join server s on s.id = p.server_id`;
 
 interface Raw {
   id: number; name: string; display_name: string; server_id: number; major_version: number; server_name: string;
   db_name: string; role_name: string; internet_access: boolean; backups_enabled: boolean; retention_days: number;
   connection_limit: number; editor_timeout_seconds: number; source: 'created' | 'adopted'; status: ProjectStatus; created_at: Date;
+  limited_reason: LimitedReason | null; has_password: boolean; server_kind: 'managed' | 'connected';
 }
 
 const toRow = (r: Raw): ProjectRow => ({
@@ -42,6 +52,8 @@ const toRow = (r: Raw): ProjectRow => ({
   serverName: r.server_name, dbName: r.db_name, roleName: r.role_name, internetAccess: r.internet_access,
   backupsEnabled: r.backups_enabled, retentionDays: r.retention_days, connectionLimit: r.connection_limit,
   editorTimeoutSeconds: r.editor_timeout_seconds, source: r.source, status: r.status, createdAt: r.created_at,
+  server: r.server_kind === 'managed' ? r.major_version : { connectedId: r.server_id },
+  limitedReason: r.limited_reason, hasPassword: r.has_password,
 });
 
 export class ProjectRepo {
@@ -86,6 +98,50 @@ export class ProjectRepo {
       throw e;
     }
     return this.getById(id);
+  }
+
+  /** An adopted database's project: ready at once, its password unknown. */
+  async insertAdopted(i: NewAdopted): Promise<ProjectRow> {
+    try {
+      const { rows } = await this.meta.query<{ id: number }>(
+        `insert into project (name, display_name, server_id, db_name, role_name, connection_limit, editor_timeout_seconds,
+                              retention_days, limited_reason, source, status)
+         values ($1, $1, $2, $3, $4, $5, $6, $7, $8, 'adopted', 'ready') returning id`,
+        [i.name, i.serverId, i.dbName, i.roleName, i.connectionLimit, i.editorTimeoutSeconds, i.retentionDays, i.limitedReason],
+      );
+      return await this.getById(rows[0]!.id);
+    } catch (e) {
+      const err = e as { code?: string; constraint?: string };
+      if (err.code !== '23505') throw e;
+      if (err.constraint === 'project_name_key') throw new AppError(409, 'name_taken', `A project named “${i.name}” already exists.`);
+      throw new AppError(409, 'already_adopted', `${i.dbName} is already a project.`);
+    }
+  }
+
+  /** The projects on a server, whatever their status, by database name. */
+  async onServer(serverId: number): Promise<Array<{ id: number; name: string; dbName: string; roleName: string }>> {
+    const { rows } = await this.meta.query<{ id: number; name: string; db_name: string; role_name: string }>(
+      'select id, name, db_name, role_name from project where server_id = $1 order by db_name', [serverId],
+    );
+    return rows.map((r) => ({ id: r.id, name: r.name, dbName: r.db_name, roleName: r.role_name }));
+  }
+
+  async names(): Promise<string[]> {
+    return (await this.meta.query<{ name: string }>('select name from project')).rows.map((r) => r.name);
+  }
+
+  /** Whether another project on the same server logs in as the same role. */
+  async sharesRole(p: Pick<ProjectRow, 'id' | 'serverId' | 'roleName'>): Promise<boolean> {
+    const { rowCount } = await this.meta.query('select 1 from project where server_id = $1 and role_name = $2 and id <> $3', [p.serverId, p.roleName, p.id]);
+    return (rowCount ?? 0) > 0;
+  }
+
+  async setLimited(id: number, reason: LimitedReason | null): Promise<void> {
+    await this.meta.query('update project set limited_reason = $2 where id = $1', [id, reason]);
+  }
+
+  async clearPassword(id: number): Promise<void> {
+    await this.meta.query('update project set password_enc = null where id = $1', [id]);
   }
 
   async markReady(id: number, password: string): Promise<void> {

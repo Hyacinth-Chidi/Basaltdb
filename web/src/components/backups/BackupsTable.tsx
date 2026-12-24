@@ -84,7 +84,7 @@ export function BackupsTable({ entries, showProject = false, onRestore, restoreD
               <td className={`${CELL_P} whitespace-nowrap text-strong`}>{formatWhen(b.startedAt, now)}</td>
               {showProject && (
                 <td className={`${CELL_P} ${b.projectName === null ? 'text-muted' : 'font-semibold text-strong'}`}>
-                  <span className="whitespace-nowrap">{b.projectName ?? 'Basalt’s own data'}</span>
+                  <span className="whitespace-nowrap">{b.projectName ?? 'Basaltdb’s own data'}</span>
                   {b.projectDeleted && (
                     <span className="ml-1.5 whitespace-nowrap rounded-[6px] border border-border px-[7px] py-px text-2xs font-[550] text-muted">
                       {b.projectName !== null && deletedOn.has(b.projectName) ? `deleted ${day(deletedOn.get(b.projectName)!)}` : 'deleted'}
