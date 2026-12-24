@@ -558,13 +558,13 @@ describe('BackupService', () => {
     expect(q.idle()).toBe(true);
     const [a, b] = [await first, await second];
     expect(a).toBeInstanceOf(BackupFailed);
-    expect((a as BackupFailed).backup.error).toBe('pg_dump was stopped because Basalt is shutting down');
+    expect((a as BackupFailed).backup.error).toBe('pg_dump was stopped because Basaltdb is shutting down');
     expect(await exists(path.join(root, (a as BackupFailed).backup.storageKey))).toBe(false);
     expect(b).toBeInstanceOf(BackupFailed);
-    expect((b as BackupFailed).backup.error).toBe("Couldn't start the backup: Basalt is shutting down");
+    expect((b as BackupFailed).backup.error).toBe("Couldn't start the backup: Basaltdb is shutting down");
 
-    await expect(q.run(null, async () => 1)).rejects.toThrow('Basalt is shutting down');
-    expect(() => stoppable.run('pg_dump', { major: 18, database: 'shop' }, [])).toThrow('Basalt is shutting down');
+    await expect(q.run(null, async () => 1)).rejects.toThrow('Basaltdb is shutting down');
+    expect(() => stoppable.run('pg_dump', { major: 18, database: 'shop' }, [])).toThrow('Basaltdb is shutting down');
     expect(q.idle()).toBe(true);
   });
 
@@ -580,7 +580,7 @@ describe('BackupService', () => {
       const t0 = Date.now();
       await q.shutdown();
       expect(Date.now() - t0).toBeLessThan(5000);
-      await expect(waiting).rejects.toThrow('Basalt is shutting down');
+      await expect(waiting).rejects.toThrow('Basaltdb is shutting down');
       expect(ran).toBe(false);
       expect(q.busy('a')).toBe(false);
     } finally {

@@ -384,9 +384,17 @@ describe('project changes (plain Postgres)', () => {
     expect(errors).toHaveLength(1);
   });
 
-  it('pg-admin helpers refuse bad identifiers and verifiers', async () => {
+  it('pg-admin helpers quote any name, and refuse impossible ones and bad verifiers', async () => {
     const pool = w.pools.get(18);
-    await expect(pgAdmin.setRolePassword(pool, { role: 'x; drop', verifier: 'SCRAM-SHA-256$4096:a$b:c' })).rejects.toThrow('invalid identifier');
+    const verifier = 'SCRAM-SHA-256$4096:a$b:c';
+    // An adopted login can have any name Postgres allows, so a hostile one is quoted whole: Postgres looks for a role called that.
+    for (const role of ['x; drop', 'x" superuser; --']) {
+      await expect(pgAdmin.setRolePassword(pool, { role, verifier })).rejects.toThrow(`role "${role}" does not exist`);
+      await expect(pgAdmin.setConnectionLimit(pool, { role, limit: 5 })).rejects.toThrow(`role "${role}" does not exist`);
+    }
+    for (const role of ['', 'a\0b', 'é'.repeat(32)]) {
+      await expect(pgAdmin.setRolePassword(pool, { role, verifier })).rejects.toThrow('invalid identifier');
+    }
     await expect(pgAdmin.setRolePassword(pool, { role: 'limit_me', verifier: "x'; drop role" })).rejects.toThrow('invalid SCRAM verifier');
     await expect(pgAdmin.setConnectionLimit(pool, { role: 'limit_me', limit: 1.5 })).rejects.toThrow('invalid connection limit');
   });

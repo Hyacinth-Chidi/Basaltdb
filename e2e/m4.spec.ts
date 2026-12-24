@@ -3,11 +3,10 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, type BrowserContext, type Page } from '@playwright/test';
 import {
-  deleteProjects, expectStatus, openSettingsPage, psqlOnNet, revealedPassword, setUpAndSignIn, test, watchConsole, type ConsoleWatch,
+  CAN_PSQL, deleteProjects, expectStatus, openSettingsPage, psqlOnNet, revealedPassword, setUpAndSignIn, test, watchConsole, type ConsoleWatch,
 } from './helpers';
 
 // Every step needs the real stack: the editor logs in to Postgres as the project's own role.
-const COMPOSE = process.env.E2E_COMPOSE === '1';
 const USERNAME = 'owner';
 const PW = 'correct horse battery staple';
 
@@ -44,7 +43,7 @@ const outside = (sql: string): string =>
   psqlOnNet(`postgresql://${DB}:${encodeURIComponent(password)}@basalt-pg18:5432/${DB}`, sql).trim();
 
 test.describe.serial('M4: the SQL editor', () => {
-  test.skip(!COMPOSE, 'needs the Compose stack');
+  test.skip(!CAN_PSQL, 'needs the Compose stack, or E2E_PSQL and E2E_PG_ENDPOINT');
 
   test.beforeAll(async ({ browser }) => {
     context = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'], acceptDownloads: true });

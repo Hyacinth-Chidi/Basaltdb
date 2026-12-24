@@ -1,19 +1,23 @@
 import { execSync } from 'node:child_process';
+import { readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { CreateBucketCommand, ListObjectsV2Command, S3Client } from '@aws-sdk/client-s3';
 import { expect, type BrowserContext, type Page } from '@playwright/test';
 import {
-  compose, csrfToken, deleteProjects, openSettingsPage, psqlOnNet, revealedPassword, setUpAndSignIn, test, watchConsole,
+  CAN_PSQL, compose, csrfToken, deleteProjects, openSettingsPage, psqlOnNet, revealedPassword, setUpAndSignIn, test, watchConsole,
   type ConsoleWatch,
 } from './helpers';
 
 // Every step needs the real stack with the e2e override (MinIO on `edge`, see deploy/docker-compose.e2e.yml).
+// Without Docker: E2E_S3_URL, an S3 server with the same login, and E2E_BACKUP_DIR, the dashboard's backup folder.
 const COMPOSE = process.env.E2E_COMPOSE === '1';
+const BACKUP_DIR = process.env.E2E_BACKUP_DIR ?? '/var/lib/basalt/backups';
+const CAN_RUN = COMPOSE || (CAN_PSQL && process.env.E2E_S3_URL !== undefined && process.env.E2E_BACKUP_DIR !== undefined);
 const USERNAME = 'owner';
 const PW = 'correct horse battery staple';
 // The throwaway MinIO's dev credentials (deploy/docker-compose.e2e.yml).
-const MINIO = { user: 'basalt-e2e', secret: 'basalt-e2e-secret-0123456789', hostUrl: 'http://127.0.0.1:9000', appUrl: 'http://minio:9000' };
+const MINIO = { user: 'basalt-e2e', secret: 'basalt-e2e-secret-0123456789', hostUrl: process.env.E2E_S3_URL ?? 'http://127.0.0.1:9000', appUrl: process.env.E2E_S3_URL ?? 'http://minio:9000' };
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -56,7 +60,7 @@ async function backUpNow(p: Page, done: number): Promise<void> {
 }
 
 test.describe.serial('M3: backups, storage and restore', () => {
-  test.skip(!COMPOSE, 'needs the Compose stack with deploy/docker-compose.e2e.yml');
+  test.skip(!CAN_RUN, 'needs the Compose stack with deploy/docker-compose.e2e.yml');
 
   test.beforeAll(async ({ browser }) => {
     context = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'], acceptDownloads: true });
@@ -90,7 +94,7 @@ test.describe.serial('M3: backups, storage and restore', () => {
     await openSettingsPage(page, 'Backups');
     await expect(page.getByRole('radio', { name: 'This VPS' })).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByText('This VPS only').first()).toBeVisible();
-    await expect(page.getByLabel('Folder on the VPS')).toHaveValue('/var/lib/basalt/backups');
+    await expect(page.getByLabel('Folder on the VPS')).toHaveValue(BACKUP_DIR);
   });
 
   test('creates a project and puts rows in it', async () => {
@@ -112,7 +116,9 @@ test.describe.serial('M3: backups, storage and restore', () => {
     test.setTimeout(180_000);
     await openProjectPage(page, NAME, 'Backups');
     await backUpNow(page, 1);
-    const files = compose(['exec', '-T', 'basalt-app', 'ls', `/var/lib/basalt/backups/projects/${NAME}`]).split('\n').filter(Boolean);
+    const files = COMPOSE
+      ? compose(['exec', '-T', 'basalt-app', 'ls', `${BACKUP_DIR}/projects/${NAME}`]).split('\n').filter(Boolean)
+      : readdirSync(path.join(BACKUP_DIR, 'projects', NAME));
     expect(files).toHaveLength(1);
     expect(files[0]).toMatch(/\.dump$/);
   });
@@ -228,6 +234,7 @@ test.describe.serial('M3: backups, storage and restore', () => {
   });
 
   test('the app image carries pg_dump 19', () => {
+    test.skip(!COMPOSE, 'needs the Compose stack');
     expect(compose(['exec', '-T', 'basalt-app', 'pg_dump', '--version'])).toMatch(/\(PostgreSQL\) 19\./);
   });
 });

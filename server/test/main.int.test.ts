@@ -189,7 +189,7 @@ describe('startServer', () => {
       // Closing killed the running tool and waited for the catch-up to wind down: nothing is left running.
       expect(hung.killed()).toBe(true);
       expect((await meta.query('select status, error from backup where id = $1', [running.id])).rows[0]).toEqual({
-        status: 'failed', error: 'pg_dump was stopped because Basalt is shutting down',
+        status: 'failed', error: 'pg_dump was stopped because Basaltdb is shutting down',
       });
       expect((await meta.query("select count(*)::int n from backup where status = 'running'")).rows[0].n).toBe(0);
       expect((await meta.query('select count(*)::int n from nightly_run where finished_at is not null')).rows[0].n).toBe(1);

@@ -52,7 +52,7 @@ describe('auth primitives', () => {
   it('still throws on a corrupt secret instead of masking it', async () => {
     await expect(verifyTotp('', '123456', null, 1_800_000_000)).rejects.toThrow();
   });
-  it('builds an otpauth URI with the issuer', () => expect(totpUri(newTotpSecret(), 'owner')).toMatch(/^otpauth:\/\/totp\/.*issuer=Basalt/));
+  it('builds an otpauth URI with the issuer', () => expect(totpUri(newTotpSecret(), 'owner')).toMatch(/^otpauth:\/\/totp\/.*issuer=Basaltdb/));
   it('makes 10 unique well-formed recovery codes', () => { const c = generateRecoveryCodes(); expect(c).toHaveLength(10); expect(new Set(c).size).toBe(10); c.forEach(x => expect(x).toMatch(/^[a-hjkmnp-z2-9]{5}-[a-hjkmnp-z2-9]{5}$/)); });
   it('normalizes typed codes', () => { expect(normalizeRecoveryCode(' ABCDE FGHJK ')).toBe('abcde-fghjk'); });
   it('throttles per IP in a sliding window', () => {

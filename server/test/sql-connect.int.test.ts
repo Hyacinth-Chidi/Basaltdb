@@ -87,7 +87,7 @@ describe('login errors', () => {
     const e = await failure(connectAsProject(t.deps.config, { ...login, password: 'not-the-password' }, session));
     const msg = projectLoginMessage(e, subject());
     expect(msg).toBe(passwordRefusedMessage(subject()));
-    expect(msg).toBe(`Postgres refused ${project.roleName}'s stored password. If it was changed outside Basalt, use Reset password in sql-connect's Settings, then update your app's URL.`);
+    expect(msg).toBe(`Postgres refused ${project.roleName}'s stored password. If it was changed outside Basaltdb, use Reset password in sql-connect's Settings, then update your app's URL.`);
     expect(msg).not.toContain(login.password);
     expect(projectLoginMessage(new Error('something else'), subject())).toBeNull();
   });

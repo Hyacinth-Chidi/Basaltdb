@@ -21,10 +21,15 @@ import type { Config } from '../../src/config.js';
 import { createPool, ensureMetaDatabase, runMigrations } from '../../src/db/meta.js';
 import { HbaManager } from '../../src/hba/manager.js';
 import { buildApp, type AppDeps } from '../../src/http/app.js';
+import { Adoption } from '../../src/projects/adopt.js';
+import type { AdoptedDb } from '../../src/projects/adopted-db.js';
 import { ProjectRepo } from '../../src/projects/repo.js';
 import { ProjectService } from '../../src/projects/service.js';
 import { ProjectStats } from '../../src/projects/stats.js';
+import { SampleRepo } from '../../src/monitoring/repo.js';
+import { MonitoringService } from '../../src/monitoring/service.js';
 import { AdminPools } from '../../src/servers/admin-pools.js';
+import { ConnectedServers } from '../../src/servers/connected.js';
 import { ServerRegistry } from '../../src/servers/registry.js';
 import { SettingsRepo } from '../../src/settings/settings-repo.js';
 import { QueryHistoryRepo, SavedQueryRepo } from '../../src/sql/repo.js';
@@ -70,6 +75,8 @@ export interface TestApp {
   registry: ServerRegistry; projects: ProjectService;
   /** The backup folder (config.localBackupDir), a fresh temporary folder. */
   localDir: string;
+  /** The app's network, for another server its tools must reach. */
+  network: StartedNetwork;
   /** A fresh admin session (bypassing login), with the cookie and CSRF headers for requests. */
   adminSession(): Promise<AdminSession>;
   close(): Promise<void>;
@@ -81,7 +88,7 @@ export interface TestApp {
  * `await app.ready()`. `storeFor`: how BackupService reaches cloud storage (default: a real ObjectStore).
  */
 export async function makeTestApp(
-  opts: { staticDir?: string; trustProxy?: boolean; storeFor?: (c: RemoteConfig) => ObjectStore } = {},
+  opts: { staticDir?: string; trustProxy?: boolean; storeFor?: (c: RemoteConfig) => ObjectStore; adoptedDb?: AdoptedDb } = {},
 ): Promise<TestApp> {
   const network: StartedNetwork = await new Network().start();
   let container: TestPg | undefined;
@@ -101,10 +108,12 @@ export async function makeTestApp(
     const clock: TestClock = { now: () => t, advance: (ms) => { t += ms; } };
     const sessions = new SessionStore(pool, () => new Date(clock.now()));
     const vps = { latest: () => ({ cpuPercent: null, memTotalBytes: null, memUsedBytes: null, diskTotalBytes: null, diskUsedBytes: null, sampledAt: new Date(0).toISOString() }) };
-    const pools = new AdminPools(config);
+    const connected: ConnectedServers = new ConnectedServers({ meta: pool, config, pools: () => pools });
+    const pools: AdminPools = new AdminPools(config, connected);
     const repo = new ProjectRepo(pool, config.secretKey);
-    const registry = new ServerRegistry(pool, config);
+    const registry = new ServerRegistry(pool, config, { connected });
     await registry.syncManaged();
+    await connected.load();
     const settings = new SettingsRepo(pool);
     const hba = new HbaManager({ store: null, pools, listInternetProjects: (m) => repo.internetProjects(m), logger: quiet });
 
@@ -118,13 +127,15 @@ export async function makeTestApp(
       repo: backupRepo, projects: repo, settings: backupSettings, tools, queue, meta: pool, config, registry, pools,
       logger: quiet, local, ...(opts.storeFor ? { storeFor: opts.storeFor } : {}),
     });
+    const adoption = new Adoption({ meta: pool, repo, pools, connected, settings, backupSettings });
     const projects = new ProjectService({
       repo, settings, pools, hba, meta: pool, config, registry, backupSettings,
-      backups: { service: backupService, queue, repo: backupRepo },
+      backups: { service: backupService, queue, repo: backupRepo }, adoption,
+      replacing: async (id) => (await restoreJobs.listRunning()).some((j) => j.mode === 'replace' && j.targetProjectId === id),
     });
     const restoreService = new RestoreService({
       backups: backupService, repo: backupRepo, jobs: restoreJobs, projects, projectRepo: repo, tools, queue, pools,
-      registry, settings, vps, meta: pool, config, logger: quiet, local,
+      registry, settings, vps, meta: pool, config, logger: quiet, local, ...(opts.adoptedDb ? { adoptedDb: opts.adoptedDb } : {}),
     });
     const scheduler = new BackupScheduler({
       backups: backupService, repo: backupRepo, runs: new NightlyRunRepo(pool), projects: repo, settings: backupSettings,
@@ -133,13 +144,14 @@ export async function makeTestApp(
     const runner = new SqlRunner({ config, pools });
     const sql = new SqlService({
       config, meta: pool, projects, projectRepo: repo, runner, backups: backupRepo, restores: restoreJobs,
-      saved: new SavedQueryRepo(pool), history: new QueryHistoryRepo(pool), logger: quiet,
+      saved: new SavedQueryRepo(pool), history: new QueryHistoryRepo(pool), logger: quiet, servers: pools,
     });
+    const stats = new ProjectStats({ pools, registry, vps, backups: { repo: backupRepo, settings: backupSettings } });
     const deps: AppDeps = {
       config, meta: pool, admins: new AdminRepo(pool, config.secretKey), sessions,
       throttle: new LoginThrottle(),
-      servers: registry, vps, projects, settings,
-      stats: new ProjectStats({ pools, registry, vps, backups: { repo: backupRepo, settings: backupSettings } }),
+      servers: registry, connected, adoption, vps, projects, settings,
+      stats, monitoring: new MonitoringService({ meta: pool, projects, stats, pools, samples: new SampleRepo(pool) }),
       backups: { service: backupService, repo: backupRepo, queue, local },
       restores: { service: restoreService, jobs: restoreJobs },
       scheduler, backupSettings, sql,
@@ -151,7 +163,7 @@ export async function makeTestApp(
     const c = container;
     const dir = localDir;
     return {
-      app, deps, pg: container, clock, registry, projects, localDir,
+      app, deps, pg: container, clock, registry, projects, localDir, network,
       adminSession: async () => {
         const { token, session } = await sessions.create('admin', { ip: '127.0.0.1', userAgent: 'test' });
         const cookie = `basalt_session=${token}`;

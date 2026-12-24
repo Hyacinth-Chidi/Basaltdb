@@ -692,7 +692,7 @@ describe('RestoreService', { timeout: 300_000 }, () => {
       const done = await settle((await svc.start(backup.id, req, ctx)).id, svc);
       expect(done, req.mode).toMatchObject({ status: 'failed', step: 'loading' });
       expect(done.error, req.mode).toBe(
-        "Postgres 18 refused the restore's login: its access rules are older than this version of Basalt. Run "
+        "Postgres 18 refused the restore's login: its access rules are older than this version of Basaltdb. Run "
         + '`docker compose restart basalt-pg18` once, at a quiet time (that version\'s apps reconnect within seconds), then restore again.');
       expect(await tempDatabases(18), req.mode).toEqual([]);
       expect(await contents(18, 'shop'), req.mode).toEqual(atStart);
@@ -706,7 +706,7 @@ describe('RestoreService', { timeout: 300_000 }, () => {
     try {
       const done = await settle((await restores.start(backup.id, REPLACE_SHOP, ctx)).id);
       expect(done).toMatchObject({ status: 'failed', step: 'loading' });
-      expect(done.error).toBe("Postgres refused shop's stored password. If it was changed outside Basalt, use Reset password in shop's Settings, "
+      expect(done.error).toBe("Postgres refused shop's stored password. If it was changed outside Basaltdb, use Reset password in shop's Settings, "
         + "then update your app's URL.");
     } finally {
       await asAdmin(18, 'postgres', `alter role shop password '${shopPassword}'`);

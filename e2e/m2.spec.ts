@@ -2,7 +2,7 @@ import { execSync } from 'node:child_process';
 import path from 'node:path';
 import { expect, type BrowserContext, type Page } from '@playwright/test';
 import { Client } from 'pg';
-import { deleteProjects, openSettingsPage, psqlOnNet, revealedPassword, setUpAndSignIn, test, watchConsole, type ConsoleWatch } from './helpers';
+import { CAN_PSQL, deleteProjects, openSettingsPage, psqlOnNet, revealedPassword, setUpAndSignIn, test, watchConsole, type ConsoleWatch } from './helpers';
 
 // The Compose-only tests need the real stack: Docker, the published Postgres ports and basalt_net.
 const COMPOSE = process.env.E2E_COMPOSE === '1';
@@ -118,7 +118,7 @@ test.describe.serial('M2: projects, access rules and audit', () => {
   });
 
   test('a container on basalt_net connects with the VPS URL', async () => {
-    test.skip(!COMPOSE, 'needs the Compose stack');
+    test.skip(!CAN_PSQL, 'needs the Compose stack, or E2E_PSQL and E2E_PG_ENDPOINT');
     test.setTimeout(120_000);
     expect(psqlOnNet(urlFor(password, 'basalt-pg18:5432'), 'select current_user')).toBe(ROLE);
   });
@@ -178,7 +178,7 @@ test.describe.serial('M2: projects, access rules and audit', () => {
     expect(newPassword).not.toBe(password);
     await dialog.getByRole('button', { name: 'Done' }).click();
 
-    if (COMPOSE) {
+    if (CAN_PSQL) {
       expect(() => psqlOnNet(urlFor(password, 'basalt-pg18:5432'), 'select 1')).toThrow(/password authentication failed/);
       expect(psqlOnNet(urlFor(newPassword, 'basalt-pg18:5432'), 'select current_user')).toBe(ROLE);
     }
@@ -209,7 +209,7 @@ test.describe.serial('M2: projects, access rules and audit', () => {
 
     await expect(page).toHaveURL(/\/projects$/);
     await expect(page.getByRole('link', { name: NAME, exact: true })).toHaveCount(0);
-    if (COMPOSE) {
+    if (CAN_PSQL) {
       // The role went with the database, so the login is refused.
       expect(() => psqlOnNet(urlFor(newPassword, 'basalt-pg18:5432'), 'select 1')).toThrow(/authentication failed|does not exist/);
     }

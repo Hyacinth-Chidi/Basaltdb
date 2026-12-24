@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -16,7 +17,7 @@ import { MANIFEST_KEY } from '../src/backups/keys.js';
 import { LocalStore } from '../src/backups/local-store.js';
 import { signManifest, type Manifest, type SignedManifest } from '../src/backups/manifest.js';
 import { ObjectStore } from '../src/backups/object-store.js';
-import type { PgTool, PgTools } from '../src/backups/pg-tools.js';
+import { DUMP_ARGS, type PgTool, type PgTools } from '../src/backups/pg-tools.js';
 import { JOB_LOCK, JobQueue, primaryClient } from '../src/backups/queue.js';
 import { BackupRepo, NightlyRunRepo, RestoreJobRepo, type BackupRow } from '../src/backups/repo.js';
 import { BackupScheduler } from '../src/backups/scheduler.js';
@@ -24,6 +25,7 @@ import { BackupService } from '../src/backups/service.js';
 import { BackupSettings, type RemoteConfig } from '../src/backups/settings.js';
 import { readAll, StorageError, type PutResult } from '../src/backups/store.js';
 import type { Config } from '../src/config.js';
+import { seal } from '../src/crypto/secretbox.js';
 import { createPool, ensureMetaDatabase, quoteIdent, runMigrations } from '../src/db/meta.js';
 import { HbaManager } from '../src/hba/manager.js';
 import { ProjectRepo, type ProjectRow } from '../src/projects/repo.js';
@@ -47,7 +49,7 @@ const OTHER_KEY = Buffer.alloc(32, 9);
 const ADMIN_PASSWORD = 'correct horse battery staple';
 const OLD_PREFIX = 'old/';
 
-const LOCK_HELD = 'Basalt is running a backup; try again in a minute';
+const LOCK_HELD = 'Basaltdb is running a backup; try again in a minute';
 const NOT_FRESH = 'This install already has an account or projects; restore-from-storage only runs on a fresh install';
 const NO_MANIFEST = 'No recovery list in this bucket. Disaster recovery needs backups in cloud storage.';
 const PARTWAY = /^Recovery stopped partway: .+\. Run the same restore-from-storage command again to continue; finished projects are kept\.$/;
@@ -310,6 +312,35 @@ async function signedCopy(prefix: string, edit: (body: Manifest) => Manifest, mi
   await to.putJson(MANIFEST_KEY, signManifest(KEY, edit(body)));
 }
 
+/**
+ * A copy of the old install's storage under `prefix`, with an adopted project `zine` in Basalt's own data: on a server the
+ * owner connected, its database and user named as shop's are. The old install itself is left as it was.
+ */
+async function copyWithAdopted(prefix: string): Promise<{ id: number; serverId: number }> {
+  const { rows: [server] } = await oldMeta.query<{ id: number }>(
+    `insert into server (name, kind, major_version, host, port, admin_credentials_enc, system_identifier)
+     values ('old-app', 'connected', 18, 'old-app', 5432, $1, '1') returning id`,
+    [seal(KEY, JSON.stringify({ user: 'postgres', password: 'their-admin-pw' }))],
+  );
+  try {
+    const repo = new ProjectRepo(oldMeta, KEY);
+    const zine = await repo.insertAdopted({
+      name: 'zine', serverId: server!.id, dbName: shop.dbName, roleName: shop.roleName, connectionLimit: -1, editorTimeoutSeconds: 60,
+      retentionDays: 7, limitedReason: null,
+    });
+    await repo.setPassword(zine.id, 'zine-app-pw');
+    const dump = new DockerPgTools(network, (major) => `old${major}`, password).run('pg_dump', { major: 18, database: 'basalt' }, [...DUMP_ARGS]);
+    const [bytes] = await Promise.all([readAll(dump.stdout), dump.done]);
+    const key = 'basalt/with-adopted.dump';
+    await signedCopy(prefix, (body) => ({ ...body, meta: { ...body.meta!, key, sha256: createHash('sha256').update(bytes).digest('hex') } }));
+    await new ObjectStore({ ...minio.remote, prefix }).put(key, Readable.from([bytes]));
+    return { id: zine.id, serverId: server!.id };
+  } finally {
+    await oldMeta.query('delete from project where server_id = $1', [server!.id]);
+    await oldMeta.query('delete from server where id = $1', [server!.id]);
+  }
+}
+
 const dbOid = async (server: TestPg, db: string): Promise<unknown> =>
   (await query<{ oid: unknown }>(server, 'postgres', 'select oid from pg_catalog.pg_database where datname = $1', [db]))[0]?.oid;
 
@@ -566,6 +597,31 @@ describe('restoreFromStorage', { timeout: 300_000 }, () => {
     const storage = await new BackupSettings(meta, OTHER_KEY).getStorage();
     expect(storage).toMatchObject({ mode: 's3', remote: { bucket: minio.remote.bucket, prefix: OLD_PREFIX, secretAccessKey: minio.remote.secretAccessKey } });
     expect(await projectRoles(new18)).toEqual([{ rolname: 'shop', rolsuper: false }]);
+    expectNoSecrets(lines);
+  });
+
+  it('an adopted project stays in the list, and nothing is made or refused for it', async () => {
+    const zine = await copyWithAdopted('adopted/');
+    const { tools, runs } = recordingTools();
+    const { lines, done } = recover({ prefix: 'adopted/', tools });
+    expect(await done).toMatchObject({ restored: ['legacy', 'shop'], empty: [], skipped: [], passwords: 'original' });
+    expect(runs.map((r) => r.database)).toEqual(['basalt_incoming', 'legacy', 'shop']);
+    expect(lines.join('\n')).toContain('Not restored, as they are on servers you connected and not on Basaltdb\'s own: zine.');
+    const repo = new ProjectRepo(newMeta(), KEY);
+    expect(await repo.getReady('zine')).toMatchObject({ id: zine.id, source: 'adopted', server: { connectedId: zine.serverId }, dbName: shop.dbName });
+    expect(await repo.getPassword(zine.id)).toBe('zine-app-pw');
+    expect(await contents('new', shop)).toEqual(oldShop);
+    expect(await databases(new18)).toEqual(['basalt', 'shop']);
+  });
+
+  it('without the key, an adopted project and its server need their passwords entered again', async () => {
+    await freshInstall(OTHER_KEY);
+    const zine = await copyWithAdopted('adopted-no-key/');
+    const { lines, done } = recover({ config: newConfig({ secretKey: OTHER_KEY }), prefix: 'adopted-no-key/', withoutKey: true });
+    expect(await done).toMatchObject({ restored: ['legacy', 'shop'], passwords: 'new' });
+    const meta = newMeta();
+    expect(await new ProjectRepo(meta, OTHER_KEY).getReady('zine')).toMatchObject({ hasPassword: false });
+    expect((await meta.query('select admin_credentials_enc as c from server where id = $1', [zine.serverId])).rows).toEqual([{ c: null }]);
     expectNoSecrets(lines);
   });
 

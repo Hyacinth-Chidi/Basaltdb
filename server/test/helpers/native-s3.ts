@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 
 /**
  * An in-memory S3 for tests on a machine without Docker (BASALT_TEST_PG_HOME), in place of MinIO. It answers only what
- * ObjectStore and the tests send (put, get, delete, multipart, create bucket), and checks each SigV4 signature, so a
+ * ObjectStore and the tests send (put, get, delete, list, multipart, create bucket), and checks each SigV4 signature, so a
  * wrong key or secret is refused as MinIO refuses it.
  */
 export interface NativeS3 { url: string; addUser(accessKeyId: string, secret: string): void; stop(): Promise<void> }
@@ -55,6 +55,11 @@ export async function startNativeS3(accessKeyId: string, secret: string): Promis
     if (key === '' && q.has('uploads')) {
       const open = [...uploads].filter(([, u]) => u.bucket === name).map(([id, u]) => `<Upload><Key>${u.key}</Key><UploadId>${id}</UploadId></Upload>`);
       return xml(res, 200, `<ListMultipartUploadsResult>${open.join('')}</ListMultipartUploadsResult>`);
+    }
+    if (key === '' && req.method === 'GET') {
+      const keys = [...bucket].filter(([k]) => k.startsWith(q.get('prefix') ?? '')).sort(([a], [b]) => (a < b ? -1 : 1));
+      const contents = keys.map(([k, v]) => `<Contents><Key>${k}</Key><Size>${v.length}</Size></Contents>`).join('');
+      return xml(res, 200, `<ListBucketResult><Name>${name}</Name><KeyCount>${keys.length}</KeyCount><IsTruncated>false</IsTruncated>${contents}</ListBucketResult>`);
     }
     const etag = `"${createHash('md5').update(body).digest('hex')}"`;
     const upload = uploads.get(q.get('uploadId') ?? '');

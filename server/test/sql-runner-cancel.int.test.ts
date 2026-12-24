@@ -149,6 +149,6 @@ describe('limits', () => {
     await until(async () => (await runningSleeps()) === 1);
     await r.stop();
     expect((await result).status).toBe('cancelled');
-    await expect(start(r, 'select 1').then((x) => x.result)).rejects.toMatchObject({ status: 503, message: 'Basalt is shutting down.' });
+    await expect(start(r, 'select 1').then((x) => x.result)).rejects.toMatchObject({ status: 503, message: 'Basaltdb is shutting down.' });
   });
 });

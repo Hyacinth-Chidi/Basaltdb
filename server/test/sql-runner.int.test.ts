@@ -159,7 +159,7 @@ describe('errors', () => {
       const r = await run('select * from t', false, quick);
       expect(Date.now() - started).toBeLessThan(5000);
       expect(r.error).toMatchObject({ code: '55P03' });
-      expect(r.error!.hint).toBe("Another session holds a lock on this table. Basalt gives up after 10 s so your app isn't kept waiting; try again at a quieter time.");
+      expect(r.error!.hint).toBe("Another session holds a lock on this table. Basaltdb gives up after 10 s so your app isn't kept waiting; try again at a quieter time.");
     } finally {
       await holder.query('rollback');
       await holder.end();
