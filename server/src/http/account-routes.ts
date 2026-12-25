@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import type { RecoveryCodesResponse, TotpEnrolment } from '@basalt/shared';
+import type { RecoveryCodesResponse, TotpConfirmResponse, TotpEnrolment } from '@basalt/shared';
 import { hashPassword, validateNewPassword, verifyPassword } from '../auth/passwords.js';
 import { qrSvg } from '../auth/qr.js';
 import { generateRecoveryCodes } from '../auth/recovery-codes.js';
@@ -55,11 +55,12 @@ export function registerAccountRoutes(app: FastifyInstance, deps: RouteDeps): vo
     const admin = await admins.get();
     const secret = newTotpSecret();
     await admins.setPendingTotp(secret, req.session!.idHash, new Date(deps.clock()));
-    const uri = totpUri(secret, admin!.username);
+    const uri = totpUri(secret, admin!.email);
     return { totpUri: uri, totpSecret: secret, qrSvg: await qrSvg(uri) };
   });
 
-  app.post('/api/account/totp/confirm', { preHandler: requireAdmin }, async (req, reply): Promise<FastifyReply> => {
+  /** Turns two-factor authentication on, with fresh recovery codes; or, when it is on already, replaces the authenticator. */
+  app.post('/api/account/totp/confirm', { preHandler: requireAdmin }, async (req, reply): Promise<TotpConfirmResponse | FastifyReply> => {
     const { code } = confirmBody.parse(req.body);
     const noPending = (): FastifyReply =>
       reply.code(409).send({ error: 'no_pending_enrolment', message: 'Start 2FA pairing again.' });
@@ -76,19 +77,33 @@ export function registerAccountRoutes(app: FastifyInstance, deps: RouteDeps): vo
     throttle.recordFailure(ip);
     const result = await verifyTotp(pending.secret, code, null, Math.floor(now / 1000));
     if (!result.ok) return reply.code(400).send({ error: 'invalid_code', message: 'That code is not valid' });
+    const turnsOn = !(await admins.get())!.totpEnabled;
     const promoted = await admins.confirmPendingTotp({
       step: result.timeStep, sealedSecret: pending.sealed, sessionIdHash: pending.sessionIdHash, cutoff,
     });
     if (!promoted) return noPending();
     throttle.reset(ip);
+    const recoveryCodes = turnsOn ? generateRecoveryCodes() : null;
+    if (recoveryCodes) await admins.setRecoveryCodes(recoveryCodes);
     const revoked = await sessions.revokeAllExcept(req.sessionToken!);
-    await audit(meta, { action: 'account.totp_reenrolled', ip: req.ip, detail: { revokedSessions: revoked } });
+    await audit(meta, { action: turnsOn ? 'account.totp_enabled' : 'account.totp_reenrolled', ip: req.ip, detail: { revokedSessions: revoked } });
+    return { recoveryCodes };
+  });
+
+  app.post('/api/account/totp/disable', { preHandler: requireAdmin }, async (req, reply): Promise<FastifyReply> => {
+    const body = reauthBody.parse(req.body);
+    if (!(await reauth(req, reply, body.currentPassword))) return reply;
+    await admins.disableTotp();
+    await audit(meta, { action: 'account.totp_disabled', ip: req.ip });
     return reply.code(204).send();
   });
 
   app.post('/api/account/recovery-codes', { preHandler: requireAdmin }, async (req, reply): Promise<RecoveryCodesResponse | FastifyReply> => {
     const body = reauthBody.parse(req.body);
     if (!(await reauth(req, reply, body.currentPassword))) return reply;
+    if (!(await admins.get())!.totpEnabled) {
+      return reply.code(409).send({ error: 'two_factor_off', message: 'Turn on two-factor authentication first.' });
+    }
     const recoveryCodes = generateRecoveryCodes();
     await admins.setRecoveryCodes(recoveryCodes);
     await audit(meta, { action: 'account.recovery_codes_regenerated', ip: req.ip });

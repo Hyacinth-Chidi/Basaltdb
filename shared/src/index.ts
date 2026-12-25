@@ -1,10 +1,13 @@
 export type SetupState = 'needed' | 'in-progress' | 'done';
-export interface SessionInfo { setupState: SetupState; authenticated: boolean; username: string | null; csrfToken: string | null }
-export interface SetupStartRequest { setupToken: string; username: string; password: string }
+/** `email`: what the admin signs in with (a username, on an install from before emails). `twoFactor`: whether login asks for a code. */
+export interface SessionInfo { setupState: SetupState; authenticated: boolean; email: string | null; twoFactor: boolean; csrfToken: string | null }
+export interface SetupStartRequest { setupToken: string; email: string; password: string }
 export interface SetupStartResponse { totpUri: string; totpSecret: string; qrSvg: string }
 export interface SetupVerifyResponse { recoveryCodes: string[] }
 export interface RecoveryKit { secretKey: string; generatedFor: string }
-export interface LoginRequest { username: string; password: string; code: string }
+/** `code`: left out at first; the server asks for it (`codeNeeded`) when the password is right and two-factor authentication is on. */
+export interface LoginRequest { email: string; password: string; code?: string }
+export type LoginResponse = CsrfResponse | { codeNeeded: true }
 export interface CsrfResponse { csrfToken: string }
 export type ServerStatus = 'online' | 'offline' | 'version-mismatch' | 'disabled';
 export interface ServerView {
@@ -62,6 +65,8 @@ export interface ReauthRequest { currentPassword: string }
 export type TotpEnrolment = SetupStartResponse;
 export interface TotpConfirmRequest { code: string }
 export interface RecoveryCodesResponse { recoveryCodes: string[] }
+/** The codes when this turned two-factor authentication on; null when it only replaced the authenticator. */
+export interface TotpConfirmResponse { recoveryCodes: string[] | null }
 
 export type BackupKind = 'scheduled' | 'manual' | 'pre-restore' | 'pre-delete' | 'meta';
 export type BackupStatus = 'running' | 'succeeded' | 'failed';

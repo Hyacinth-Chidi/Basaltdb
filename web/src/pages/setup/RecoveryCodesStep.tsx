@@ -1,13 +1,11 @@
 import { Download } from 'lucide-react';
-import { useState } from 'react';
 import { AuthCardBody, AuthCardFooter, AuthCardHeader } from '../../components/shell/AuthLayout';
-import { Button, Checkbox, CopyButton } from '../../components/ui';
+import { Button, CopyButton } from '../../components/ui';
 import { downloadBlob } from '../../lib/download';
 
 const downloadText = (filename: string, text: string) => downloadBlob(filename, new Blob([text], { type: 'text/plain' }));
 
 export function RecoveryCodesStep({ codes, onDone }: { codes: string[]; onDone: () => void }) {
-  const [saved, setSaved] = useState(false);
   const text = `${codes.join('\n')}\n`;
 
   return (
@@ -31,10 +29,9 @@ export function RecoveryCodesStep({ codes, onDone }: { codes: string[]; onDone: 
             Download .txt
           </Button>
         </div>
-        <Checkbox checked={saved} onChange={setSaved} label="I saved these codes somewhere safe" />
       </AuthCardBody>
       <AuthCardFooter>
-        <Button variant="primary" disabled={!saved} onClick={onDone}>
+        <Button variant="primary" onClick={onDone}>
           Continue
         </Button>
       </AuthCardFooter>

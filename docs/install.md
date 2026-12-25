@@ -30,8 +30,10 @@ There is one thing to deploy. The server and the web pages are built into one co
 4. **Paste the settings** into the **Environment** tab and save. Leave **Create .env file** on. Before the first deploy, choose your Postgres versions (see "Choose Postgres versions").
 5. **Add the domain** under **Settings → Networking → Domains**: service `basalt-app`, your domain, port `8080`, HTTPS on with a Let's Encrypt certificate. It must be the domain you gave `init.sh`.
 6. Click **Deploy**. The first build takes a few minutes.
-7. Open `https://<your domain>`. Enter the setup token (`BASALT_SETUP_TOKEN` in the Environment tab), then create the admin account (a password of at least 12 characters) and enrol 2FA by scanning the QR code with an authenticator app.
-8. Save the **recovery kit** (next section), tick "I saved it", and finish setup.
+7. Open `https://<your domain>`. Enter the setup token (`BASALT_SETUP_TOKEN` in the Environment tab), your email and a password of at least 12 characters. You sign in with that email; Basaltdb never sends anything to it.
+8. The other steps are optional. **Skip for now** passes the authenticator, which you can add later in **Settings → Account**. Then copy the **recovery kit** (see "Save the recovery kit") and finish setup.
+
+**Two-factor authentication is worth turning on.** The dashboard is on the internet and can read and delete every database. Without an authenticator, your password is all that protects them, so make it long and use it nowhere else.
 
 Already running Postgres, in Dokploy or in other containers? See "Connecting the Postgres you already run" once you're set up.
 
@@ -54,12 +56,12 @@ Work through this once, in order. Live apps move onto Basaltdb only at the end, 
 
 ## Save the recovery kit
 
-The kit is `BASALT_SECRET_KEY`. Setup shows it with a copy button and will not finish until you confirm you saved it.
+The kit is `BASALT_SECRET_KEY`. Setup shows it with a copy button.
 
 - Put it **off the VPS**, for example in a password manager.
 - It is also in Dokploy's Environment tab and in `/root/basaltdb/.env`, but a lost VPS takes both with it.
 - Without it, the stored 2FA secrets and project passwords cannot be decrypted. Every secret would have to be reset from the dashboard.
-- Also store the 10 one-time recovery codes the setup page shows. Each works once, in place of a 6-digit code.
+- If you set up an authenticator, also store the 10 recovery codes you are shown. Each works once, in place of a 6-digit code.
 
 ## Choose Postgres versions
 
@@ -359,7 +361,7 @@ On a new VPS:
 
    For other S3 services, use `--endpoint <https://…>` and `--region <region>` instead of `--account-id`. Add `--prefix <folder/>` if you set a folder.
 6. Restart the dashboard: `docker restart $(docker ps -qf label=com.docker.compose.service=basalt-app)`.
-7. Sign in with your old password and authenticator.
+7. Sign in as before, with your old password (and authenticator, if you had one).
 8. Point your apps (or their DNS) at the new VPS. Projects keep their names, users and passwords, so only the host changes.
 
 What to expect:
@@ -403,7 +405,7 @@ The private network uses a fixed subnet (`10.213.47.0/28`). If another network o
 
 ## Locked out?
 
-Lost your password or authenticator? `reset-admin` removes the admin account so first-run setup can be repeated (you enter the setup token from the Environment tab again and enrol a new password and 2FA). On the service's **Containers** tab in Dokploy, open a **Terminal** on `basalt-app` and run:
+Lost your password or authenticator? `reset-admin` removes the admin account so first-run setup can be repeated (you enter the setup token from the Environment tab again and choose a new email and password). There is no reset by email. On the service's **Containers** tab in Dokploy, open a **Terminal** on `basalt-app` and run:
 
 ```
 basalt reset-admin

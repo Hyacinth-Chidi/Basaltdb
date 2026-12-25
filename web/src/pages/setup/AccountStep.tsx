@@ -11,7 +11,7 @@ const TOKEN_HELP = "That setup token doesn't match. Find BASALT_SETUP_TOKEN in D
 export function AccountStep({ onDone }: { onDone: (start: SetupStartResponse) => void }) {
   const queryClient = useQueryClient();
   const [setupToken, setSetupToken] = useState('');
-  const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [confirmError, setConfirmError] = useState<string | null>(null);
@@ -33,7 +33,7 @@ export function AccountStep({ onDone }: { onDone: (start: SetupStartResponse) =>
       return;
     }
     setConfirmError(null);
-    start.mutate({ setupToken, username, password });
+    start.mutate({ setupToken, email, password });
   }
 
   const apiError = start.error instanceof ApiError ? start.error : null;
@@ -49,8 +49,8 @@ export function AccountStep({ onDone }: { onDone: (start: SetupStartResponse) =>
         <Field label="Setup token" error={tokenError}>
           <Input mono value={setupToken} onChange={(e) => setSetupToken(e.target.value)} autoComplete="off" required />
         </Field>
-        <Field label="Username">
-          <Input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" required />
+        <Field label="Email" hint="You sign in with it. Basaltdb never sends email.">
+          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required />
         </Field>
         <Field label="Password" hint="At least 12 characters.">
           <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" required />

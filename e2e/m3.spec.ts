@@ -14,7 +14,7 @@ import {
 const COMPOSE = process.env.E2E_COMPOSE === '1';
 const BACKUP_DIR = process.env.E2E_BACKUP_DIR ?? '/var/lib/basalt/backups';
 const CAN_RUN = COMPOSE || (CAN_PSQL && process.env.E2E_S3_URL !== undefined && process.env.E2E_BACKUP_DIR !== undefined);
-const USERNAME = 'owner';
+const EMAIL = 'owner@example.com';
 const PW = 'correct horse battery staple';
 // The throwaway MinIO's dev credentials (deploy/docker-compose.e2e.yml).
 const MINIO = { user: 'basalt-e2e', secret: 'basalt-e2e-secret-0123456789', hostUrl: process.env.E2E_S3_URL ?? 'http://127.0.0.1:9000', appUrl: process.env.E2E_S3_URL ?? 'http://minio:9000' };
@@ -84,9 +84,9 @@ test.describe.serial('M3: backups, storage and restore', () => {
   });
 
   test('signs in; Settings → Backups shows This VPS with nothing to set up, and there is no top menu', async () => {
-    test.setTimeout(120_000); // setup waits for a fresh 30 s TOTP step
+    test.setTimeout(120_000);
     execSync(process.env.E2E_RESET_CMD ?? 'npm run cli -w server -- reset-admin', { cwd: path.resolve(__dirname, '..'), stdio: 'inherit' });
-    await setUpAndSignIn(page, { username: USERNAME, password: PW });
+    await setUpAndSignIn(page, { email: EMAIL, password: PW });
 
     // No top menu: the bar above the page holds only the breadcrumb, with no other menu and no buttons.
     await expect(page.locator('header nav:not([aria-label="Breadcrumb"])')).toHaveCount(0);

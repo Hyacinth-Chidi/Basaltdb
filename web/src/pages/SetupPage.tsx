@@ -7,19 +7,19 @@ import { AuthenticatorStep } from './setup/AuthenticatorStep';
 import { RecoveryCodesStep } from './setup/RecoveryCodesStep';
 import { RecoveryKitStep } from './setup/RecoveryKitStep';
 
-const STEPS = ['Account', 'Authenticator', 'Recovery codes', 'Recovery kit'];
+type Step = 'Account' | 'Authenticator' | 'Recovery codes' | 'Recovery kit';
 
-function StepIndicator({ current }: { current: number }) {
+function StepIndicator({ steps, current }: { steps: Step[]; current: Step }) {
   return (
     <ol aria-label="Setup progress" className="flex items-center gap-1.5 border-b border-border px-5 py-3 text-xs">
-      {STEPS.map((name, i) => (
+      {steps.map((name, i) => (
         <li
           key={name}
-          aria-current={i === current ? 'step' : undefined}
-          className={cx('flex items-center gap-1.5', i === current ? 'font-[650] text-strong' : 'text-faint')}
+          aria-current={name === current ? 'step' : undefined}
+          className={cx('flex items-center gap-1.5', name === current ? 'font-[650] text-strong' : 'text-faint')}
         >
           {i > 0 && <span aria-hidden="true">·</span>}
-          <span className={i === current ? 'text-ok' : undefined}>{i + 1}</span>
+          <span className={name === current ? 'text-ok' : undefined}>{i + 1}</span>
           {name}
         </li>
       ))}
@@ -27,34 +27,40 @@ function StepIndicator({ current }: { current: number }) {
   );
 }
 
-/** First-run wizard: account → authenticator → recovery codes → recovery kit. State lives here, so a reload starts over. */
+/**
+ * First-run wizard: account → authenticator → recovery codes → recovery kit. Only the account is required: skipping the
+ * authenticator also skips its recovery codes. State lives here, so a reload starts over.
+ */
 export function SetupPage() {
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState<Step>('Account');
   const [start, setStart] = useState<SetupStartResponse | null>(null);
   const [codes, setCodes] = useState<string[]>([]);
+  // The recovery codes belong to the authenticator, so they join the steps once it is set up.
+  const steps: Step[] = codes.length > 0 ? ['Account', 'Authenticator', 'Recovery codes', 'Recovery kit'] : ['Account', 'Authenticator', 'Recovery kit'];
 
   return (
     <AuthLayout>
-      <StepIndicator current={step} />
-      {step === 0 && (
+      <StepIndicator steps={steps} current={step} />
+      {step === 'Account' && (
         <AccountStep
           onDone={(res) => {
             setStart(res);
-            setStep(1);
+            setStep('Authenticator');
           }}
         />
       )}
-      {step === 1 && start && (
+      {step === 'Authenticator' && start && (
         <AuthenticatorStep
           start={start}
           onDone={(recoveryCodes) => {
             setCodes(recoveryCodes);
-            setStep(2);
+            setStep('Recovery codes');
           }}
+          onSkip={() => setStep('Recovery kit')}
         />
       )}
-      {step === 2 && <RecoveryCodesStep codes={codes} onDone={() => setStep(3)} />}
-      {step === 3 && <RecoveryKitStep />}
+      {step === 'Recovery codes' && <RecoveryCodesStep codes={codes} onDone={() => setStep('Recovery kit')} />}
+      {step === 'Recovery kit' && <RecoveryKitStep />}
     </AuthLayout>
   );
 }

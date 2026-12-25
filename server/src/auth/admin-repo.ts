@@ -6,8 +6,12 @@ import { sha256Hex } from '../crypto/tokens.js';
 import { normalizeRecoveryCode } from './recovery-codes.js';
 
 export interface AdminRow {
-  username: string;
+  /** What the admin signs in with. An install from before emails keeps its username here. */
+  email: string;
   passwordHash: string;
+  /** Whether login asks for a code. */
+  totpEnabled: boolean;
+  /** Always there, even with 2FA off (then no authenticator is known to have it): the key check at startup may need it. */
   totpSecret: string;
   totpLastStep: number | null;
   setupCompletedAt: Date | null;
@@ -33,13 +37,14 @@ export class AdminRepo {
 
   async get(): Promise<AdminRow | null> {
     const r = await this.pool.query(
-      'select username, password_hash, totp_secret_enc, totp_last_step, setup_completed_at from admin_user where id = 1',
+      'select email, password_hash, totp_enabled, totp_secret_enc, totp_last_step, setup_completed_at from admin_user where id = 1',
     );
     if (r.rowCount === 0) return null;
     const row = r.rows[0];
     return {
-      username: row.username,
+      email: row.email,
       passwordHash: row.password_hash,
+      totpEnabled: row.totp_enabled,
       totpSecret: open(this.key, row.totp_secret_enc),
       totpLastStep: row.totp_last_step === null ? null : Number(row.totp_last_step),
       setupCompletedAt: row.setup_completed_at,
@@ -54,7 +59,7 @@ export class AdminRepo {
 
   /** `inTx` runs inside the same transaction, after the upsert holds the admin_user row lock (serialises concurrent starts). */
   async startSetup(
-    username: string, passwordHash: string, totpSecret: string,
+    email: string, passwordHash: string, totpSecret: string,
     inTx?: (client: pg.PoolClient) => Promise<void>,
   ): Promise<void> {
     const enc = seal(this.key, totpSecret);
@@ -63,14 +68,14 @@ export class AdminRepo {
       await client.query('begin');
       // The WHERE makes the upsert a no-op (zero rows) once setup is complete, atomically.
       const r = await client.query(
-        `insert into admin_user (id, username, password_hash, totp_secret_enc)
+        `insert into admin_user (id, email, password_hash, totp_secret_enc)
          values (1, $1, $2, $3)
          on conflict (id) do update
-           set username = excluded.username, password_hash = excluded.password_hash,
-               totp_secret_enc = excluded.totp_secret_enc, totp_last_step = null
+           set email = excluded.email, password_hash = excluded.password_hash,
+               totp_secret_enc = excluded.totp_secret_enc, totp_last_step = null, totp_enabled = false
            where admin_user.setup_completed_at is null
          returning id`,
-        [username, passwordHash, enc],
+        [email, passwordHash, enc],
       );
       if (r.rowCount === 0) throw new SetupAlreadyDoneError();
       await client.query('delete from recovery_code');
@@ -104,9 +109,28 @@ export class AdminRepo {
     }
   }
 
-  async hasRecoveryCodes(): Promise<boolean> {
-    const r = await this.pool.query('select 1 from recovery_code limit 1');
-    return (r.rowCount ?? 0) > 0;
+  /** Setup's authenticator was verified with the code of `step`: from now on login asks for one. Not if setup started over since. */
+  async enableTotp(step: number): Promise<void> {
+    await this.pool.query('update admin_user set totp_enabled = true where id = 1 and totp_last_step = $1', [step]);
+  }
+
+  /** Login stops asking for a code. A pairing under way is dropped, and so are the recovery codes, which stood in for the code. */
+  async disableTotp(): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('begin');
+      await client.query(
+        `update admin_user set totp_enabled = false,
+           totp_pending_enc = null, totp_pending_at = null, totp_pending_session = null where id = 1`,
+      );
+      await client.query('delete from recovery_code');
+      await client.query('commit');
+    } catch (e) {
+      await client.query('rollback').catch(() => undefined);
+      throw e;
+    } finally {
+      client.release();
+    }
   }
 
   async completeSetup(): Promise<void> {
@@ -140,12 +164,12 @@ export class AdminRepo {
 
   /**
    * One statement, conditional on exactly what was verified (same ciphertext, same starting session, still inside the
-   * window), so a racing start or a second confirm updates 0 rows.
+   * window), so a racing start or a second confirm updates 0 rows. Two-factor authentication is on from here.
    */
   async confirmPendingTotp(p: { step: number; sealedSecret: Buffer; sessionIdHash: string; cutoff: Date }): Promise<boolean> {
     const r = await this.pool.query(
       `update admin_user
-         set totp_secret_enc = totp_pending_enc, totp_last_step = $1,
+         set totp_secret_enc = totp_pending_enc, totp_last_step = $1, totp_enabled = true,
              totp_pending_enc = null, totp_pending_at = null, totp_pending_session = null
        where id = 1 and totp_pending_enc = $2 and totp_pending_session = $3 and totp_pending_at > $4
        returning id`,

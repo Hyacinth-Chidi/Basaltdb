@@ -38,9 +38,9 @@ test.describe.serial('M6: tables, monitoring, Ctrl K', () => {
   });
 
   test('signs in and makes a project with tables', async () => {
-    test.setTimeout(120_000); // setup waits for a fresh 30 s TOTP step
+    test.setTimeout(120_000);
     execSync(process.env.E2E_RESET_CMD ?? 'npm run cli -w server -- reset-admin', { cwd: path.resolve(__dirname, '..'), stdio: 'inherit' });
-    await setUpAndSignIn(page, { username: 'owner', password: 'correct horse battery staple' });
+    await setUpAndSignIn(page, { email: 'owner@example.com', password: 'correct horse battery staple' });
     await page.getByRole('complementary').getByRole('button', { name: 'New project' }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByLabel('Project name').fill(NAME);

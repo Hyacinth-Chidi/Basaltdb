@@ -7,7 +7,7 @@ import {
 } from './helpers';
 
 // Every step needs the real stack: the editor logs in to Postgres as the project's own role.
-const USERNAME = 'owner';
+const EMAIL = 'owner@example.com';
 const PW = 'correct horse battery staple';
 
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -64,9 +64,9 @@ test.describe.serial('M4: the SQL editor', () => {
   });
 
   test('signs in and creates a project with a table in it', async () => {
-    test.setTimeout(120_000); // setup waits for a fresh 30 s TOTP step
+    test.setTimeout(120_000);
     execSync(process.env.E2E_RESET_CMD ?? 'npm run cli -w server -- reset-admin', { cwd: path.resolve(__dirname, '..'), stdio: 'inherit' });
-    await setUpAndSignIn(page, { username: USERNAME, password: PW });
+    await setUpAndSignIn(page, { email: EMAIL, password: PW });
     await page.getByRole('complementary').getByRole('button', { name: 'New project' }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByLabel('Project name').fill(NAME);

@@ -5,8 +5,8 @@ export function newTotpSecret(): string {
   return generateSecret();
 }
 
-export function totpUri(secret: string, username: string): string {
-  return generateURI({ issuer: APP_NAME, label: username, secret });
+export function totpUri(secret: string, email: string): string {
+  return generateURI({ issuer: APP_NAME, label: email, secret });
 }
 
 export type TotpResult = { ok: true; timeStep: number } | { ok: false };

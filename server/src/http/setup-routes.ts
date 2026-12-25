@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { CsrfResponse, RecoveryKit, SetupStartResponse, SetupVerifyResponse } from '@basalt/shared';
 import { SetupAlreadyDoneError } from '../auth/admin-repo.js';
-import { hashPassword, validateNewPassword, validateUsername } from '../auth/passwords.js';
+import { hashPassword, normalizeEmail, validateEmail, validateNewPassword } from '../auth/passwords.js';
 import { qrSvg } from '../auth/qr.js';
 import { generateRecoveryCodes } from '../auth/recovery-codes.js';
 import { newTotpSecret, totpUri, verifyTotp } from '../auth/totp.js';
@@ -11,15 +11,13 @@ import { safeEqual } from '../crypto/tokens.js';
 import type { RouteDeps } from './app.js';
 import { requireSetupSession, setSessionCookie } from './security.js';
 
-const startBody = z.object({ setupToken: z.string().max(256), username: z.string().max(64), password: z.string().max(1024) });
+const startBody = z.object({ setupToken: z.string().max(256), email: z.string().max(320), password: z.string().max(1024) });
 const verifyBody = z.object({ code: z.string().max(16) });
-const finishBody = z.object({ savedRecoveryKit: z.unknown().optional() });
 
 const setupDone = (reply: FastifyReply): FastifyReply =>
   reply.code(409).send({ error: 'setup_done', message: 'Setup is already complete' });
-const codesFirst = (reply: FastifyReply): FastifyReply =>
-  reply.code(409).send({ error: 'codes_first', message: 'Verify your authenticator code first' });
 
+/** Only `start` is required before `finish`: the authenticator, its recovery codes and the recovery kit are offered, not demanded. */
 export function registerSetupRoutes(app: FastifyInstance, deps: RouteDeps): void {
   const { config, admins, sessions, meta } = deps;
 
@@ -35,14 +33,15 @@ export function registerSetupRoutes(app: FastifyInstance, deps: RouteDeps): void
     if (!safeEqual(body.setupToken, config.setupToken)) {
       return reply.code(403).send({ error: 'setup_token', message: 'Setup token is incorrect' });
     }
-    const invalid = validateUsername(body.username) ?? validateNewPassword(body.password);
+    const email = normalizeEmail(body.email);
+    const invalid = validateEmail(email) ?? validateNewPassword(body.password);
     if (invalid) return reply.code(400).send({ error: 'invalid_input', message: invalid });
 
     const secret = newTotpSecret();
     let token = '';
     try {
       // One transaction: the upsert's row lock serialises concurrent starts, so exactly one setup session survives.
-      await admins.startSetup(body.username, await hashPassword(body.password), secret, async (client) => {
+      await admins.startSetup(email, await hashPassword(body.password), secret, async (client) => {
         ({ token } = await sessions.replaceAllWithin(client, 'setup', { ip: req.ip, userAgent: req.headers['user-agent'] ?? '' }));
       });
     } catch (e) {
@@ -50,7 +49,7 @@ export function registerSetupRoutes(app: FastifyInstance, deps: RouteDeps): void
       throw e;
     }
     setSessionCookie(reply, token, config.cookieSecure);
-    const uri = totpUri(secret, body.username);
+    const uri = totpUri(secret, email);
     return { totpUri: uri, totpSecret: secret, qrSvg: await qrSvg(uri) };
   });
 
@@ -66,23 +65,18 @@ export function registerSetupRoutes(app: FastifyInstance, deps: RouteDeps): void
     }
     const recoveryCodes = generateRecoveryCodes();
     await admins.setRecoveryCodes(recoveryCodes);
+    await admins.enableTotp(result.timeStep);
     return { recoveryCodes };
   });
 
-  app.get('/api/setup/recovery-kit', { preHandler: guarded }, async (_req, reply): Promise<RecoveryKit | FastifyReply> => {
-    if (!(await admins.hasRecoveryCodes())) return codesFirst(reply);
-    return { secretKey: config.secretKey.toString('base64'), generatedFor: config.publicOrigin };
-  });
+  app.get('/api/setup/recovery-kit', { preHandler: guarded }, async (): Promise<RecoveryKit> => (
+    { secretKey: config.secretKey.toString('base64'), generatedFor: config.publicOrigin }
+  ));
 
-  app.post('/api/setup/finish', { preHandler: guarded }, async (req, reply): Promise<CsrfResponse | FastifyReply> => {
-    const { savedRecoveryKit } = finishBody.parse(req.body);
-    if (savedRecoveryKit !== true) {
-      return reply.code(400).send({ error: 'confirm_kit', message: 'Confirm that you saved the recovery kit' });
-    }
-    if (!(await admins.hasRecoveryCodes())) return codesFirst(reply);
+  app.post('/api/setup/finish', { preHandler: guarded }, async (req): Promise<CsrfResponse> => {
     await admins.completeSetup();
     await sessions.promote(req.sessionToken!);
-    await audit(meta, { action: 'setup.completed', ip: req.ip });
+    await audit(meta, { action: 'setup.completed', ip: req.ip, detail: { twoFactor: (await admins.get())?.totpEnabled ?? false } });
     return { csrfToken: req.session!.csrfToken };
   });
 }

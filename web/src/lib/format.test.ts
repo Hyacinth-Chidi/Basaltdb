@@ -103,6 +103,10 @@ describe('initials', () => {
     expect(initials('mary-jane_watson')).toBe('MJ');
     expect(initials('Ada Lovelace')).toBe('AL');
   });
+  it('ignores what follows the @', () => {
+    expect(initials('owner@example.com')).toBe('OW');
+    expect(initials('john.doe@example.com')).toBe('JD');
+  });
   it('is empty for no name', () => {
     expect(initials(null)).toBe('');
     expect(initials('')).toBe('');

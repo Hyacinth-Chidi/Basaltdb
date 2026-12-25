@@ -1,3 +1,6 @@
+import { copyFile, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { createPool, ensureMetaDatabase, runMigrations } from '../src/db/meta.js';
@@ -20,7 +23,7 @@ it('creates the meta database idempotently', async () => {
 it('applies migrations once, even when run concurrently', async () => {
   const pool = createPool(pg.endpoint, pg.user, pg.password, 'basalt');
   const [a, b] = await Promise.all([runMigrations(pool, MIGRATIONS_DIR), runMigrations(pool, MIGRATIONS_DIR)]);
-  expect([...a, ...b]).toEqual(['001_init.sql', '002_projects.sql', '003_totp_pending_session.sql', '004_backups.sql', '005_backup_db_size.sql', '006_sql_editor.sql', '007_connected_servers.sql', '008_monitoring.sql']);
+  expect([...a, ...b]).toEqual(['001_init.sql', '002_projects.sql', '003_totp_pending_session.sql', '004_backups.sql', '005_backup_db_size.sql', '006_sql_editor.sql', '007_connected_servers.sql', '008_monitoring.sql', '009_email_login.sql']);
   expect(await runMigrations(pool, MIGRATIONS_DIR)).toEqual([]);
   const t = await pool.query("select table_name from information_schema.tables where table_schema='public' order by 1");
   expect(t.rows.map(r => r.table_name)).toEqual(['admin_user','audit_log','backup','basalt_migration','connection_sample','nightly_run','project','query_history','recovery_code','restore_job','saved_query','server','session','setting','size_sample']);
@@ -54,6 +57,22 @@ it('survives an idle client being terminated (pool error does not crash the proc
   } finally {
     warn.mockRestore();
     await pool.end(); await admin.end();
+  }
+});
+
+it('migration 009 keeps the sign-in of an account made before it: the username, and 2FA on', async () => {
+  await ensureMetaDatabase(pg.endpoint, pg.user, pg.password, 'before_emails');
+  const pool = createPool(pg.endpoint, pg.user, pg.password, 'before_emails');
+  const before = await mkdtemp(path.join(tmpdir(), 'basalt-migrations-'));
+  try {
+    for (const f of await readdir(MIGRATIONS_DIR)) if (f < '009') await copyFile(path.join(MIGRATIONS_DIR, f), path.join(before, f));
+    await runMigrations(pool, before);
+    await pool.query("insert into admin_user (username, password_hash, totp_secret_enc, setup_completed_at) values ('owner', 'h', '\\x00', now())");
+    expect(await runMigrations(pool, MIGRATIONS_DIR)).toEqual(['009_email_login.sql']);
+    expect((await pool.query('select email, totp_enabled from admin_user')).rows).toEqual([{ email: 'owner', totp_enabled: true }]);
+  } finally {
+    await pool.end();
+    await rm(before, { recursive: true, force: true });
   }
 });
 

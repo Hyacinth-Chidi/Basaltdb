@@ -53,9 +53,9 @@ test.describe.serial('M5: a Postgres you already run', () => {
   });
 
   test('connects the server, and says so when the login is wrong', async () => {
-    test.setTimeout(120_000); // setup waits for a fresh 30 s TOTP step
+    test.setTimeout(120_000);
     execSync(process.env.E2E_RESET_CMD ?? 'npm run cli -w server -- reset-admin', { cwd: path.resolve(__dirname, '..'), stdio: 'inherit' });
-    await setUpAndSignIn(page, { username: 'owner', password: 'correct horse battery staple' });
+    await setUpAndSignIn(page, { email: 'owner@example.com', password: 'correct horse battery staple' });
     await forgetLeftovers();
     await page.getByRole('navigation', { name: 'Server' }).getByRole('link', { name: 'Server health' }).click();
     await page.getByRole('button', { name: 'Connect existing server' }).click();

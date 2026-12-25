@@ -40,7 +40,7 @@ describe('api', () => {
   });
 
   it('throws ApiError with the server code', async () => {
-    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'invalid_credentials', message: 'Wrong username, password or code.' }), { status: 401 }));
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'invalid_credentials', message: 'Wrong email, password or code.' }), { status: 401 }));
     await expect(api('/api/auth/login', { method: 'POST' })).rejects.toMatchObject({ status: 401, code: 'invalid_credentials' });
   });
 

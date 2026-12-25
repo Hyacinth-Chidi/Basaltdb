@@ -7,7 +7,7 @@ import { Button, Field, Input } from '../../components/ui';
 
 const CODE_HELP = "That code didn't work. Check your phone's time and try the newest code.";
 
-export function AuthenticatorStep({ start, onDone }: { start: SetupStartResponse; onDone: (codes: string[]) => void }) {
+export function AuthenticatorStep({ start, onDone, onSkip }: { start: SetupStartResponse; onDone: (codes: string[]) => void; onSkip: () => void }) {
   const [code, setCode] = useState('');
   const verify = useMutation({
     mutationFn: (value: string) => api<SetupVerifyResponse>('/api/setup/verify-totp', { method: 'POST', body: { code: value } }),
@@ -31,10 +31,11 @@ export function AuthenticatorStep({ start, onDone }: { start: SetupStartResponse
   return (
     <form onSubmit={submit}>
       <AuthCardHeader
-        title="Set up your authenticator"
-        description="Scan the QR code with an authenticator app, then enter the 6-digit code it shows."
+        title="Add an authenticator (optional)"
+        description="With one, signing in also takes a 6-digit code from your phone. Without one, your password is all that protects your databases. You can add it later in Settings → Account."
       />
       <AuthCardBody>
+        <p className="text-md text-muted">Scan the QR code with an authenticator app, then enter the code it shows.</p>
         <div className="flex justify-center">
           <img
             alt="QR code for your authenticator app"
@@ -64,6 +65,9 @@ export function AuthenticatorStep({ start, onDone }: { start: SetupStartResponse
         </Field>
       </AuthCardBody>
       <AuthCardFooter>
+        <Button variant="ghost" onClick={onSkip} disabled={verify.isPending}>
+          Skip for now
+        </Button>
         <Button type="submit" variant="primary" loading={verify.isPending}>
           Verify
         </Button>

@@ -1,15 +1,13 @@
 import type { CsrfResponse, RecoveryKit } from '@basalt/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { useState } from 'react';
 import { api, setCsrfToken } from '../../api/client';
 import { AuthCardBody, AuthCardFooter, AuthCardHeader } from '../../components/shell/AuthLayout';
-import { Button, Checkbox, CopyButton, Field } from '../../components/ui';
+import { Button, CopyButton, Field } from '../../components/ui';
 
 export function RecoveryKitStep() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const [saved, setSaved] = useState(false);
 
   // The key is a secret: don't keep it in the query cache once this step unmounts.
   const kit = useQuery({
@@ -20,7 +18,7 @@ export function RecoveryKitStep() {
   });
 
   const finish = useMutation({
-    mutationFn: () => api<CsrfResponse>('/api/setup/finish', { method: 'POST', body: { savedRecoveryKit: true } }),
+    mutationFn: () => api<CsrfResponse>('/api/setup/finish', { method: 'POST' }),
     onSuccess: async (res) => {
       setCsrfToken(res.csrfToken);
       await queryClient.invalidateQueries({ queryKey: ['session'] });
@@ -32,7 +30,7 @@ export function RecoveryKitStep() {
     <div>
       <AuthCardHeader
         title="Save your recovery kit"
-        description="Save this key off this server (e.g. in your password manager). If the VPS is ever lost, it lets you restore every project with the same passwords."
+        description="Keep this key off this server, for example in a password manager. If the VPS is ever lost, it lets you restore every project with the same passwords. Until then it is also in Dokploy, on Basaltdb’s Environment tab, as BASALT_SECRET_KEY."
       />
       <AuthCardBody>
         <Field label="Recovery key" error={kit.error ? kit.error.message : finish.error?.message}>
@@ -46,10 +44,9 @@ export function RecoveryKitStep() {
             {kit.data && <CopyButton text={kit.data.secretKey} />}
           </div>
         </Field>
-        <Checkbox checked={saved} onChange={setSaved} label="I saved the recovery kit" />
       </AuthCardBody>
       <AuthCardFooter>
-        <Button variant="primary" disabled={!saved || !kit.data} loading={finish.isPending} onClick={() => finish.mutate()}>
+        <Button variant="primary" loading={finish.isPending} onClick={() => finish.mutate()}>
           Finish setup
         </Button>
       </AuthCardFooter>

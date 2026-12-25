@@ -7,7 +7,7 @@ import { CAN_PSQL, deleteProjects, openSettingsPage, psqlOnNet, revealedPassword
 // The Compose-only tests need the real stack: Docker, the published Postgres ports and dokploy-network.
 const COMPOSE = process.env.E2E_COMPOSE === '1';
 const PG_PORT = 5418;
-const USERNAME = 'owner';
+const EMAIL = 'owner@example.com';
 const PW = 'correct horse battery staple';
 
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -75,10 +75,10 @@ test.describe.serial('M2: projects, access rules and audit', () => {
   });
 
   test('signs in and sets the public host to 127.0.0.1', async () => {
-    test.setTimeout(120_000); // setup waits for a fresh 30 s TOTP step
+    test.setTimeout(120_000);
     // An earlier spec (M1) leaves the admin account behind; start from first-run setup again.
     execSync(process.env.E2E_RESET_CMD ?? 'npm run cli -w server -- reset-admin', { cwd: path.resolve(__dirname, '..'), stdio: 'inherit' });
-    await setUpAndSignIn(page, { username: USERNAME, password: PW });
+    await setUpAndSignIn(page, { email: EMAIL, password: PW });
 
     await openSettingsPage(page, 'Public address');
     await page.getByLabel('Public host').fill('127.0.0.1');

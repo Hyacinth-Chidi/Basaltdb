@@ -94,7 +94,7 @@ describe('performLogout', () => {
 });
 
 describe('the session query', () => {
-  const session = (authenticated: boolean): SessionInfo => ({ setupState: 'done', authenticated, username: authenticated ? 'owner' : null, csrfToken: authenticated ? 'tok' : null });
+  const session = (authenticated: boolean): SessionInfo => ({ setupState: 'done', authenticated, email: authenticated ? 'owner@example.com' : null, twoFactor: false, csrfToken: authenticated ? 'tok' : null });
   const fetchSession = () => client.fetchQuery({ ...sessionQuery, staleTime: 0 });
 
   it('re-arms the 401 handler only when it finds a signed-in session', async () => {

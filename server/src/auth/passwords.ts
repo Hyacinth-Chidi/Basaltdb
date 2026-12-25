@@ -2,12 +2,16 @@ import argon2 from 'argon2';
 
 export const MIN_PASSWORD_LENGTH = 12;
 const MAX_PASSWORD_LENGTH = 256;
-const USERNAME_RE = /^[A-Za-z0-9._-]{3,32}$/;
+export const MAX_EMAIL_LENGTH = 254;
 
-export function validateUsername(u: string): string | null {
-  return USERNAME_RE.test(u)
+/** How an email is stored and compared: no spaces around it, and no difference between capitals and small letters. */
+export const normalizeEmail = (email: string): string => email.trim().toLowerCase();
+
+/** Only its shape: nothing is ever sent to it. */
+export function validateEmail(email: string): string | null {
+  return email.length <= MAX_EMAIL_LENGTH && /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(email)
     ? null
-    : 'Username must be 3–32 characters: letters, digits, dot, underscore or dash.';
+    : 'Enter an email address, such as you@example.com.';
 }
 
 export function validateNewPassword(pw: string): string | null {

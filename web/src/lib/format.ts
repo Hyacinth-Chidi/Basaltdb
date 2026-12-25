@@ -53,10 +53,10 @@ export function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 
-/** Up to two capital letters for the avatar: "owner" → "OW", "john.doe" → "JD". */
-export function initials(username: string | null): string {
-  if (!username) return '';
-  const parts = username.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+/** Up to two capital letters for the avatar, from what is before the @: "owner@example.com" → "OW", "john.doe@example.com" → "JD". */
+export function initials(email: string | null): string {
+  if (!email) return '';
+  const parts = email.split('@')[0]!.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   const letters = parts.length >= 2 ? `${parts[0]![0]}${parts[1]![0]}` : (parts[0] ?? '').slice(0, 2);
   return letters.toUpperCase();
 }

@@ -41,7 +41,7 @@ describe('checkSecretKey', () => {
     // An M1 install has an admin but no check value yet.
     await meta.query("delete from setting where key = 'key_check'");
     await meta.query(
-      "insert into admin_user (id, username, password_hash, totp_secret_enc, setup_completed_at) values (1, 'owner', 'h', $1, now())",
+      "insert into admin_user (id, email, password_hash, totp_secret_enc, setup_completed_at) values (1, 'owner', 'h', $1, now())",
       [seal(keyA, 'JBSWY3DPEHPK3PXP')],
     );
     try {

@@ -2,7 +2,7 @@ import type { SessionInfo } from '@basalt/shared';
 import { expect, it } from 'vitest';
 import { resolveGate } from './gate';
 
-const s = (o: Partial<SessionInfo>): SessionInfo => ({ setupState: 'done', authenticated: false, username: null, csrfToken: null, ...o });
+const s = (o: Partial<SessionInfo>): SessionInfo => ({ setupState: 'done', authenticated: false, email: null, twoFactor: false, csrfToken: null, ...o });
 
 it.each([
   [s({ setupState: 'needed' }), '/projects', '/setup'],

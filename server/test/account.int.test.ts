@@ -13,7 +13,7 @@ let codes: string[];
 async function completeSetup(a: TestApp): Promise<{ secret: string; codes: string[] }> {
   const s = await a.app.inject({
     method: 'POST', url: '/api/setup/start',
-    payload: { setupToken: a.deps.config.setupToken, username: 'owner', password: PW },
+    payload: { setupToken: a.deps.config.setupToken, email: 'owner@example.com', password: PW },
   });
   const cookie = cookieFrom(s);
   const info = (await a.app.inject({ method: 'GET', url: '/api/auth/session', headers: { cookie } })).json();
@@ -21,14 +21,14 @@ async function completeSetup(a: TestApp): Promise<{ secret: string; codes: strin
   const totpSecret = s.json().totpSecret as string;
   const code = await generate({ secret: totpSecret, epoch: Math.floor(a.clock.now() / 1000) });
   const v = await a.app.inject({ method: 'POST', url: '/api/setup/verify-totp', headers: h, payload: { code } });
-  await a.app.inject({ method: 'POST', url: '/api/setup/finish', headers: h, payload: { savedRecoveryKit: true } });
+  await a.app.inject({ method: 'POST', url: '/api/setup/finish', headers: h });
   return { secret: totpSecret, codes: v.json().recoveryCodes };
 }
 
 const post = (url: string, headers: Record<string, string>, payload: unknown, ip = '9.9.9.9') =>
   t.app.inject({ method: 'POST', url, headers, payload: payload as object, remoteAddress: ip });
 const login = (code: string, password = PW, ip = '8.8.8.8') =>
-  t.app.inject({ method: 'POST', url: '/api/auth/login', remoteAddress: ip, payload: { username: 'owner', password, code } });
+  t.app.inject({ method: 'POST', url: '/api/auth/login', remoteAddress: ip, payload: { email: 'owner@example.com', password, code } });
 const codeFor = async (s: string) => { t.clock.advance(30_000); return generate({ secret: s, epoch: Math.floor(t.clock.now() / 1000) }); };
 const sessionOk = async (h: Record<string, string>) =>
   (await t.app.inject({ method: 'GET', url: '/api/auth/session', headers: h })).json().authenticated as boolean;
@@ -92,7 +92,8 @@ describe('account', () => {
 
     const code = await codeFor(totpSecret);
     const ok = await post('/api/account/totp/confirm', a.headers, { code });
-    expect(ok.statusCode).toBe(204);
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toEqual({ recoveryCodes: null }); // the codes it has stay
     expect(await sessionOk(a.headers)).toBe(true);
     expect(await sessionOk(other.headers)).toBe(false);
 
@@ -124,7 +125,7 @@ describe('account', () => {
     const first = (await post('/api/account/totp/start', a.headers, { currentPassword: PW })).json().totpSecret as string;
     t.clock.advance(9 * 60_000);
     const ok = await post('/api/account/totp/confirm', a.headers, { code: await generate({ secret: first, epoch: Math.floor(t.clock.now() / 1000) }) });
-    expect(ok.statusCode).toBe(204);
+    expect(ok.statusCode).toBe(200);
     secret = first;
 
     const second = (await post('/api/account/totp/start', a.headers, { currentPassword: PW })).json().totpSecret as string;
@@ -142,7 +143,7 @@ describe('account', () => {
     const stolen = await post('/api/account/totp/confirm', other.headers, { code });
     expect(stolen.statusCode).toBe(409);
     expect(stolen.json().error).toBe('no_pending_enrolment');
-    expect((await post('/api/account/totp/confirm', a.headers, { code })).statusCode).toBe(204);
+    expect((await post('/api/account/totp/confirm', a.headers, { code })).statusCode).toBe(200);
     secret = pending;
   });
 
@@ -159,7 +160,7 @@ describe('account', () => {
     expect(sixth.statusCode).toBe(429);
     expect(sixth.json().error).toBe('too_many_attempts');
     // Clean up: confirm from another IP so the live secret is known again.
-    expect((await post('/api/account/totp/confirm', a.headers, { code: await codeFor(pending) })).statusCode).toBe(204);
+    expect((await post('/api/account/totp/confirm', a.headers, { code: await codeFor(pending) })).statusCode).toBe(200);
     secret = pending;
   });
 
@@ -170,7 +171,7 @@ describe('account', () => {
     const sealed1 = (await t.deps.admins.getPendingTotp())!;
     await post('/api/account/totp/start', a.headers, { currentPassword: PW }); // S2 overwrites S1
     const r = await post('/api/account/totp/confirm', a.headers, { code: code1 });
-    expect(r.statusCode).not.toBe(204);
+    expect(r.statusCode).toBe(400);
     expect((await login(await codeFor(secret))).statusCode).toBe(200); // the live secret is unchanged
     // The repo itself refuses a confirm meant for the overwritten secret (the true read/update race).
     const cur = (await t.deps.admins.getPendingTotp())!;
@@ -192,11 +193,42 @@ describe('account', () => {
     codes = fresh;
   });
 
+  it('turns 2FA off with the password, and on again with new recovery codes', async () => {
+    const a = await t.adminSession();
+    const info = async () => (await t.app.inject({ method: 'GET', url: '/api/auth/session', headers: a.headers })).json();
+    const passwordOnly = () => t.app.inject({ method: 'POST', url: '/api/auth/login', remoteAddress: '1.1.1.1', payload: { email: 'owner@example.com', password: PW } });
+    expect((await info()).twoFactor).toBe(true);
+    expect((await post('/api/account/totp/disable', a.headers, { currentPassword: 'nope nope nope nope' }, '1.1.1.2')).json().error).toBe('wrong_password');
+    expect((await passwordOnly()).json()).toEqual({ codeNeeded: true });
+
+    // A pairing under way doesn't outlive it.
+    await post('/api/account/totp/start', a.headers, { currentPassword: PW });
+    expect((await post('/api/account/totp/disable', a.headers, { currentPassword: PW })).statusCode).toBe(204);
+    expect(await t.deps.admins.getPendingTotp()).toBeNull();
+    expect((await info()).twoFactor).toBe(false);
+    expect((await passwordOnly()).json().csrfToken).toEqual(expect.any(String));
+    expect((await t.deps.meta.query('select 1 from recovery_code')).rowCount).toBe(0);
+    expect((await post('/api/account/recovery-codes', a.headers, { currentPassword: PW })).json().error).toBe('two_factor_off');
+
+    const { totpSecret } = (await post('/api/account/totp/start', a.headers, { currentPassword: PW })).json();
+    expect((await passwordOnly()).json().csrfToken).toEqual(expect.any(String)); // not on until it is confirmed
+    const on = await post('/api/account/totp/confirm', a.headers, { code: await codeFor(totpSecret) });
+    expect(on.statusCode).toBe(200);
+    expect(on.json().recoveryCodes).toHaveLength(10);
+    expect((await info()).twoFactor).toBe(true);
+    expect((await passwordOnly()).json()).toEqual({ codeNeeded: true });
+    expect((await login(on.json().recoveryCodes[0], PW, '1.1.1.3')).statusCode).toBe(200);
+    expect((await login(await codeFor(secret), PW, '1.1.1.3')).statusCode).toBe(401); // the old authenticator
+    expect((await login(await codeFor(totpSecret), PW, '1.1.1.3')).statusCode).toBe(200);
+    secret = totpSecret;
+    codes = on.json().recoveryCodes;
+  });
+
   it('audit rows carry no codes or secrets', async () => {
     const rows = (await t.deps.meta.query<{ action: string; detail: unknown }>(
       "select action, detail from audit_log where action like 'account.%'")).rows;
     expect(new Set(rows.map((r) => r.action))).toEqual(new Set([
-      'account.password_changed', 'account.totp_reenrolled', 'account.recovery_codes_regenerated',
+      'account.password_changed', 'account.totp_reenrolled', 'account.recovery_codes_regenerated', 'account.totp_disabled', 'account.totp_enabled',
     ]));
     const blob = JSON.stringify(rows);
     for (const secretish of [PW, NEW_PW, secret, ...codes, 'otpauth', '<svg']) expect(blob).not.toContain(secretish);

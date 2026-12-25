@@ -35,7 +35,7 @@ it('moves through setup states and refuses a second setup', async () => {
   await admins.startSetup('owner', 'h', 'JBSWY3DPEHPK3PXP');
   expect(await admins.setupState()).toBe('in-progress');
   await admins.startSetup('owner2', 'h2', 'JBSWY3DPEHPK3PXQ');          // restart allowed while incomplete
-  expect((await admins.get())!.username).toBe('owner2');
+  expect((await admins.get())!.email).toBe('owner2');
   await admins.completeSetup();
   expect(await admins.setupState()).toBe('done');
   await expect(admins.startSetup('x', 'h', 's')).rejects.toThrow(SetupAlreadyDoneError);

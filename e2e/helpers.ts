@@ -87,51 +87,39 @@ export const test = base.extend({
   },
 });
 
-/** Signs in on /login with username, password and a fresh TOTP code, then waits for /projects. */
+/** Signs in on /login with email and password, then the fresh TOTP code it asks for, and waits for /projects. */
 export async function loginWithTotp(
   page: Page,
-  { username, password, secret }: { username: string; password: string; secret: string },
+  { email, password, secret }: { email: string; password: string; secret: string },
 ): Promise<void> {
   await page.goto('/login');
-  await page.getByLabel('Username').fill(username);
+  await page.getByLabel('Email').fill(email);
   await page.getByLabel('Password').fill(password);
+  await page.getByRole('button', { name: 'Sign in' }).click();
   await page.getByLabel('Code').fill(await nextTotpCode(secret));
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page).toHaveURL(/\/projects$/);
 }
 
-export interface Credentials {
-  username: string;
-  password: string;
-  secret: string;
-}
-
-/**
- * Runs first-run setup (the stack must be at first-run state) and leaves the page signed in on /projects.
- * Returns the credentials, including the TOTP secret, so later tests can sign in again.
- */
-export async function setUpAndSignIn(
-  page: Page,
-  account: { username: string; password: string },
-): Promise<Credentials> {
+/** Fills in setup's first step and goes on to the authenticator. */
+export async function createAccount(page: Page, account: { email: string; password: string }): Promise<void> {
   await page.goto('/setup');
   await page.getByLabel('Setup token').fill(SETUP_TOKEN);
-  await page.getByLabel('Username').fill(account.username);
+  await page.getByLabel('Email').fill(account.email);
   await page.getByLabel('Password', { exact: true }).fill(account.password);
   await page.getByLabel('Confirm password').fill(account.password);
   await page.getByRole('button', { name: 'Continue' }).click();
+}
 
-  const secret = (await page.getByTestId('totp-secret').innerText()).replace(/\s/g, '');
-  await page.getByLabel('6-digit code').fill(await nextTotpCode(secret));
-  await page.getByRole('button', { name: 'Verify' }).click();
-
-  await expect(page.getByTestId('recovery-code')).toHaveCount(10);
-  await page.getByLabel('I saved these codes somewhere safe').check();
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await page.getByLabel('I saved the recovery kit').check();
+/**
+ * Runs first-run setup with only an email and a password (the stack must be at first-run state) and leaves the page
+ * signed in on /projects. The authenticator is m1.spec.ts's to test.
+ */
+export async function setUpAndSignIn(page: Page, account: { email: string; password: string }): Promise<void> {
+  await createAccount(page, account);
+  await page.getByRole('button', { name: 'Skip for now' }).click();
   await page.getByRole('button', { name: 'Finish setup' }).click();
   await expect(page).toHaveURL(/\/projects$/);
-  return { ...account, secret };
 }
 
 /**

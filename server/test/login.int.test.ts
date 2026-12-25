@@ -15,7 +15,7 @@ let proxiedSecret: string;
 async function completeSetup(a: TestApp): Promise<{ secret: string; codes: string[] }> {
   const s = await a.app.inject({
     method: 'POST', url: '/api/setup/start',
-    payload: { setupToken: a.deps.config.setupToken, username: 'owner', password: PW },
+    payload: { setupToken: a.deps.config.setupToken, email: 'owner@example.com', password: PW },
   });
   const cookie = cookieFrom(s);
   const info = (await a.app.inject({ method: 'GET', url: '/api/auth/session', headers: { cookie } })).json();
@@ -23,7 +23,7 @@ async function completeSetup(a: TestApp): Promise<{ secret: string; codes: strin
   const totpSecret = s.json().totpSecret as string;
   const code = await generate({ secret: totpSecret, epoch: Math.floor(a.clock.now() / 1000) });
   const v = await a.app.inject({ method: 'POST', url: '/api/setup/verify-totp', headers: h, payload: { code } });
-  await a.app.inject({ method: 'POST', url: '/api/setup/finish', headers: h, payload: { savedRecoveryKit: true } });
+  await a.app.inject({ method: 'POST', url: '/api/setup/finish', headers: h });
   return { secret: totpSecret, codes: v.json().recoveryCodes };
 }
 
@@ -40,9 +40,9 @@ async function freshCode(a: TestApp, s: string): Promise<string> {
   a.clock.advance(30_000);
   return generate({ secret: s, epoch: Math.floor(a.clock.now() / 1000) });
 }
-const login = (code: string, ip = '9.9.9.9', password = PW, username = 'owner') =>
-  t.app.inject({ method: 'POST', url: '/api/auth/login', remoteAddress: ip, payload: { username, password, code } });
-const GENERIC = { error: 'invalid_credentials', message: 'Wrong username, password or code.' };
+const login = (code: string, ip = '9.9.9.9', password = PW, email = 'owner@example.com') =>
+  t.app.inject({ method: 'POST', url: '/api/auth/login', remoteAddress: ip, payload: { email, password, code } });
+const GENERIC = { error: 'invalid_credentials', message: 'Wrong email, password or code.' };
 
 describe('background requests', () => {
   it('a background request does not move last_seen_at', async () => {
@@ -64,7 +64,7 @@ describe('login', () => {
     const early = await makeTestApp();
     try {
       await early.app.ready();
-      const r = await early.app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'owner', password: PW, code: '123456' } });
+      const r = await early.app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'owner@example.com', password: PW, code: '123456' } });
       expect(r.statusCode).toBe(409);
       expect(r.json().error).toBe('setup_needed');
     } finally { await early.close(); }
@@ -116,6 +116,44 @@ describe('login', () => {
     }
   });
 
+  it('asks for the code once the password is right, and opens no session before it', async () => {
+    const ask = (password: string, code?: string) => t.app.inject({
+      method: 'POST', url: '/api/auth/login', remoteAddress: '2.2.2.1', payload: { email: 'owner@example.com', password, ...(code === undefined ? {} : { code }) },
+    });
+    const wrong = await ask('wrong password!!');
+    expect(wrong.statusCode).toBe(401);
+    expect(wrong.json()).toEqual({ error: 'invalid_credentials', message: 'Wrong email or password.' });
+    for (const code of [undefined, '', '  ']) {
+      const r = await ask(PW, code);
+      expect(r.statusCode).toBe(200);
+      expect(r.json()).toEqual({ codeNeeded: true });
+      expect(r.cookies).toEqual([]);
+    }
+    expect((await ask(PW, await freshCode(t, secret))).json().csrfToken).toEqual(expect.any(String));
+  });
+
+  it('being asked for the code does not clear the throttle', async () => {
+    const ask = (code?: string) => t.app.inject({
+      method: 'POST', url: '/api/auth/login', remoteAddress: '2.2.2.2', payload: { email: 'owner@example.com', password: PW, ...(code ? { code } : {}) },
+    });
+    const statuses: number[] = [];
+    for (let i = 0; i < 3; i++) { statuses.push((await ask()).statusCode); statuses.push((await ask('000000')).statusCode); }
+    expect(statuses).toEqual([200, 401, 200, 401, 200, 429]);
+  });
+
+  it('takes the email in any capitals, with spaces around it', async () => {
+    expect((await login(await freshCode(t, secret), '2.2.2.3', PW, ' Owner@Example.COM ')).statusCode).toBe(200);
+  });
+
+  it('an account from before emails still signs in with its username', async () => {
+    await t.deps.meta.query("update admin_user set email = 'Owner.1' where id = 1");
+    try {
+      expect((await login(await freshCode(t, secret), '2.2.2.4', PW, 'Owner.1')).statusCode).toBe(200);
+    } finally {
+      await t.deps.meta.query("update admin_user set email = 'owner@example.com' where id = 1");
+    }
+  });
+
   it('accepts each recovery code once', async () => {
     expect((await login(codes[0].toUpperCase(), '7.7.7.7')).statusCode).toBe(200);
     expect((await login(codes[0], '7.7.7.6')).statusCode).toBe(401);
@@ -126,7 +164,7 @@ describe('login', () => {
     const old = cookieFrom(first);
     const second = await t.app.inject({
       method: 'POST', url: '/api/auth/login', remoteAddress: '5.5.5.1', headers: { cookie: old, 'x-csrf-token': first.json().csrfToken },
-      payload: { username: 'owner', password: PW, code: codes[4] },
+      payload: { email: 'owner@example.com', password: PW, code: codes[4] },
     });
     expect(second.statusCode).toBe(200);
     const info = (c: string) => t.app.inject({ method: 'GET', url: '/api/auth/session', headers: { cookie: c } });
@@ -150,7 +188,7 @@ describe('login', () => {
   it('throttle keys on forwarded client IP', async () => {
     const send = (xff: string, code: string) => proxied.app.inject({
       method: 'POST', url: '/api/auth/login', remoteAddress: '172.18.0.5', headers: { 'x-forwarded-for': xff },
-      payload: { username: 'owner', password: PW, code },
+      payload: { email: 'owner@example.com', password: PW, code },
     });
     for (let i = 0; i < 5; i++) await send('203.0.113.1', '000000');
     expect((await send('203.0.113.1', await freshCode(proxied, proxiedSecret))).statusCode).toBe(429);
@@ -163,7 +201,7 @@ describe('login', () => {
       await completeSetup(named);
       const send = (from: string, xff: string) => named.app.inject({
         method: 'POST', url: '/api/auth/login', remoteAddress: from, headers: { 'x-forwarded-for': xff },
-        payload: { username: 'owner', password: 'not the password', code: '000000' },
+        payload: { email: 'owner@example.com', password: 'not the password', code: '000000' },
       });
       // An app: a new address every time, but one throttle.
       const codes: number[] = [];
@@ -181,7 +219,7 @@ describe('login', () => {
   it('trusts exactly one proxy hop: a spoofed leftmost X-Forwarded-For entry does not escape the throttle', async () => {
     const send = (xff: string, code: string) => proxied.app.inject({
       method: 'POST', url: '/api/auth/login', remoteAddress: '172.18.0.5', headers: { 'x-forwarded-for': xff },
-      payload: { username: 'owner', password: PW, code },
+      payload: { email: 'owner@example.com', password: PW, code },
     });
     // The proxy appends the real client IP (rightmost); whatever the client put to its left is attacker-controlled.
     for (let i = 0; i < 5; i++) await send(`spoof${i}.a.a.a, 203.0.113.9`, '000000');
@@ -224,7 +262,7 @@ describe('audit', () => {
     expect(all).not.toContain('wrong password!!');
     expect(all).not.toContain(secret);
     for (const c of codes) expect(all).not.toContain(c);
-    expect(rows.find((r) => r.action === 'auth.login_failed')!.d).toContain('"username"');
+    expect(rows.find((r) => r.action === 'auth.login_failed')!.d).toContain('"email"');
     expect(rows.filter((r) => r.action === 'auth.login').map((r) => r.d)).toContain('{"method": "recovery_code"}');
   });
 });

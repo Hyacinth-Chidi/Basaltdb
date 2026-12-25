@@ -1,19 +1,24 @@
-import type { TotpEnrolment } from '@basalt/shared';
+import type { TotpConfirmResponse, TotpEnrolment } from '@basalt/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { useId, useState, type FormEvent } from 'react';
 import { ApiError, api } from '../../api/client';
 import { Button, Dialog, Field, Input, toast } from '../../components/ui';
+import { RecoveryCodesShown } from './RecoveryCodesShown';
 import { errorText } from './parts';
 
 const EXPIRED = 'That pairing expired. Start again.';
 
-/** Re-pair the authenticator. The secret lives in this component's state only and goes when the dialog closes. */
-export function RepairDialog({ onClose }: { onClose: () => void }) {
+/**
+ * Turn two-factor authentication on (`first`), which ends with its recovery codes, or replace the authenticator. The secret
+ * and the codes live in this component's state only and go when the dialog closes.
+ */
+export function RepairDialog({ first, onClose }: { first: boolean; onClose: () => void }) {
   const queryClient = useQueryClient();
   const formId = useId();
   const [password, setPassword] = useState('');
   const [enrolment, setEnrolment] = useState<TotpEnrolment | null>(null);
   const [code, setCode] = useState('');
+  const [codes, setCodes] = useState<string[] | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -25,8 +30,9 @@ export function RepairDialog({ onClose }: { onClose: () => void }) {
   }
 
   async function confirm(): Promise<void> {
+    let res: TotpConfirmResponse;
     try {
-      await api<void>('/api/account/totp/confirm', { method: 'POST', body: { code: code.trim() } });
+      res = await api<TotpConfirmResponse>('/api/account/totp/confirm', { method: 'POST', body: { code: code.trim() } });
     } catch (err) {
       if (err instanceof ApiError && err.code === 'no_pending_enrolment') {
         setEnrolment(null);
@@ -34,9 +40,10 @@ export function RepairDialog({ onClose }: { onClose: () => void }) {
       }
       throw err;
     }
-    toast('Authenticator re-paired. Other sessions were signed out.');
+    toast(`${res.recoveryCodes ? 'Two-factor authentication is on' : 'Authenticator re-paired'}. Other sessions were signed out.`);
     void queryClient.invalidateQueries({ queryKey: ['session'] });
-    onClose();
+    if (res.recoveryCodes) setCodes(res.recoveryCodes);
+    else onClose();
   }
 
   async function submit(e: FormEvent): Promise<void> {
@@ -52,11 +59,13 @@ export function RepairDialog({ onClose }: { onClose: () => void }) {
     }
   }
 
+  if (codes) return <RecoveryCodesShown codes={codes} title="Save your recovery codes" onClose={onClose} />;
+
   return (
     <Dialog
       open
       onClose={onClose}
-      title="Re-pair authenticator"
+      title={first ? 'Turn on two-factor authentication' : 'Re-pair authenticator'}
       dismissable={!pending}
       footer={
         <>
@@ -72,7 +81,7 @@ export function RepairDialog({ onClose }: { onClose: () => void }) {
       <form id={formId} onSubmit={(e) => void submit(e)} className="flex flex-col gap-3.5">
         {enrolment ? (
           <>
-            <p className="text-md text-muted">Scan the new QR code with your authenticator app, then enter the 6-digit code it shows.</p>
+            <p className="text-md text-muted">Scan the QR code with your authenticator app, then enter the 6-digit code it shows.</p>
             <div className="flex justify-center">
               <img
                 alt="QR code for your authenticator app"
@@ -104,7 +113,11 @@ export function RepairDialog({ onClose }: { onClose: () => void }) {
           </>
         ) : (
           <>
-            <p className="text-md text-muted">Enter your password to pair a new authenticator. The old one stops working once you confirm.</p>
+            <p className="text-md text-muted">
+              {first
+                ? 'Signing in will also take a 6-digit code from an authenticator app on your phone. Enter your password to start.'
+                : 'Enter your password to pair a new authenticator. The old one stops working once you confirm.'}
+            </p>
             <Field label="Current password" error={error}>
               <Input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required data-autofocus />
             </Field>

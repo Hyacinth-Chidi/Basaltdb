@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
-import type { CsrfResponse, SessionInfo } from '@basalt/shared';
-import { hashPassword, verifyPassword } from '../auth/passwords.js';
+import type { LoginResponse, SessionInfo } from '@basalt/shared';
+import { hashPassword, MAX_EMAIL_LENGTH, normalizeEmail, verifyPassword } from '../auth/passwords.js';
 import { verifyTotp } from '../auth/totp.js';
 import { audit } from '../audit/audit.js';
 import { safeEqual } from '../crypto/tokens.js';
@@ -9,10 +9,10 @@ import type { RouteDeps } from './app.js';
 import { clearSessionCookie, requireAdmin, setSessionCookie } from './security.js';
 
 const loginBody = z.object({
-  username: z.string().max(64), password: z.string().max(1024), code: z.string().max(64),
+  email: z.string().max(320), password: z.string().max(1024), code: z.string().max(64).optional(),
 });
 
-/** Verified when the username is wrong, so response time doesn't reveal which usernames exist. */
+/** Verified when the email is wrong, so response time doesn't reveal which one is right. */
 let dummyHash: Promise<string> | undefined;
 const getDummyHash = (): Promise<string> => (dummyHash ??= hashPassword('basalt-dummy-password-for-timing'));
 
@@ -23,12 +23,13 @@ export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void 
     const setupState = await admins.setupState();
     const session = req.session;
     const authenticated = session?.kind === 'admin';
-    const username = authenticated ? ((await admins.get())?.username ?? null) : null;
-    return { setupState, authenticated, username, csrfToken: session?.csrfToken ?? null };
+    const admin = authenticated ? await admins.get() : null;
+    return { setupState, authenticated, email: admin?.email ?? null, twoFactor: admin?.totpEnabled ?? false, csrfToken: session?.csrfToken ?? null };
   });
 
-  app.post('/api/auth/login', async (req, reply): Promise<CsrfResponse | FastifyReply> => {
+  app.post('/api/auth/login', async (req, reply): Promise<LoginResponse | FastifyReply> => {
     const body = loginBody.parse(req.body);
+    const code = body.code?.trim() ?? '';
     if ((await admins.setupState()) !== 'done') {
       return reply.code(409).send({ error: 'setup_needed', message: 'Finish setup first' });
     }
@@ -40,23 +41,30 @@ export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void 
     throttle.recordFailure(ip);
 
     const admin = await admins.get();
-    const userOk = admin !== null && safeEqual(body.username, admin.username);
-    const passwordOk = await verifyPassword(userOk ? admin.passwordHash : await getDummyHash(), body.password);
+    const emailOk = admin !== null && safeEqual(normalizeEmail(body.email), normalizeEmail(admin.email));
+    const passwordOk = await verifyPassword(emailOk ? admin.passwordHash : await getDummyHash(), body.password);
 
-    let method: 'totp' | 'recovery_code' | null = null;
-    if (admin && userOk && passwordOk) {
-      if (/^\d{6}$/.test(body.code)) {
-        const r = await verifyTotp(admin.totpSecret, body.code, admin.totpLastStep, Math.floor(deps.clock() / 1000));
+    let method: 'password' | 'totp' | 'recovery_code' | null = null;
+    if (admin && emailOk && passwordOk) {
+      if (!admin.totpEnabled) {
+        method = 'password';
+      } else if (code === '') {
+        // Still counted by the throttle: only a full sign-in clears it, so knowing the password buys no extra guesses at the code.
+        return { codeNeeded: true };
+      } else if (/^\d{6}$/.test(code)) {
+        const r = await verifyTotp(admin.totpSecret, code, admin.totpLastStep, Math.floor(deps.clock() / 1000));
         // The atomic claim is the replay guard: a concurrent use of the same code loses here.
         if (r.ok && (await admins.claimTotpStep(r.timeStep))) method = 'totp';
-      } else if (await admins.consumeRecoveryCode(body.code)) {
+      } else if (await admins.consumeRecoveryCode(code)) {
         method = 'recovery_code';
       }
     }
 
     if (method === null) {
-      await audit(meta, { action: 'auth.login_failed', ip, detail: { username: body.username.slice(0, 64) } });
-      return reply.code(401).send({ error: 'invalid_credentials', message: 'Wrong username, password or code.' });
+      await audit(meta, { action: 'auth.login_failed', ip, detail: { email: body.email.slice(0, MAX_EMAIL_LENGTH) } });
+      return reply.code(401).send({
+        error: 'invalid_credentials', message: code === '' ? 'Wrong email or password.' : 'Wrong email, password or code.',
+      });
     }
 
     throttle.reset(ip);

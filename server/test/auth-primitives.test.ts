@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { generate } from 'otplib';
-import { validateNewPassword, validateUsername, hashPassword, verifyPassword } from '../src/auth/passwords.js';
+import { validateNewPassword, normalizeEmail, validateEmail, hashPassword, verifyPassword } from '../src/auth/passwords.js';
 import { newTotpSecret, totpUri, verifyTotp } from '../src/auth/totp.js';
 import { generateRecoveryCodes, normalizeRecoveryCode } from '../src/auth/recovery-codes.js';
 import { LoginThrottle } from '../src/auth/throttle.js';
@@ -13,12 +13,13 @@ describe('auth primitives', () => {
     expect(validateNewPassword('a'.repeat(257))).toMatch(/256/);
     expect(validateNewPassword('😀'.repeat(256))).toBeNull();
   });
-  it('validates usernames', () => {
-    expect(validateUsername('ab')).not.toBeNull();
-    expect(validateUsername('owner.1')).toBeNull();
-    expect(validateUsername('a b c')).not.toBeNull();
-    expect(validateUsername('a'.repeat(33))).not.toBeNull();
+  it('validates emails', () => {
+    for (const ok of ['you@example.com', 'first.last+db@mail.example.co.uk', 'ọ@example.com']) expect(validateEmail(ok)).toBeNull();
+    for (const bad of ['', 'owner', 'a b@example.com', 'you@example', '@example.com', 'you@', 'you@example..com', 'a@b@example.com', `${'a'.repeat(250)}@example.com`]) {
+      expect(validateEmail(bad), bad).toMatch(/you@example\.com/);
+    }
   });
+  it('compares emails without capitals or spaces around them', () => expect(normalizeEmail(' You@Example.com ')).toBe('you@example.com'));
   it('hashes and verifies', async () => {
     const h = await hashPassword('correct horse');
     expect(h).toMatch(/^\$argon2id\$/);

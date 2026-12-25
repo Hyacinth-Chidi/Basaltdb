@@ -170,6 +170,9 @@ The structure has **two levels**, as in the mockups:
 - **Project pages** use a left sidebar: project switcher, **Overview · SQL Editor · Tables · Backups · Monitoring · Settings**, then **All projects · Server health**.
 
 ### 8.1 First run and login
+
+> **Changed on 2026-12-25 (owner's decision):** the admin signs in with an **email** instead of a username, and only the setup token, email and password are required. The authenticator, its recovery codes and the recovery kit are offered at setup and can be skipped; two-factor authentication is turned on and off in Settings → Account. Login asks for the code after the password, and only when it is on. See [the sign-in decisions](../plans/2026-12-25-basalt-sign-in-decisions.md).
+
 - **First-run setup.** The setup page is reachable only while no admin exists. It creates the single admin (username plus a password of at least 12 characters) and **requires TOTP 2FA enrolment** via QR code. It shows **10 one-time recovery codes**.
 - **Recovery kit.** The setup also gives a **recovery kit**: `BASALT_SECRET_KEY` plus the backup storage details, to be saved **off the VPS** (e.g. in a password manager). Setup can't be finished until the owner ticks "I saved it". Without the kit, a lost VPS means every project password has to be reset (§8.7, disaster recovery).
 - **Login.** Password plus a 6-digit code (or a recovery code). Rate limit: 5 failed attempts per 15 minutes per IP. Error messages are generic.

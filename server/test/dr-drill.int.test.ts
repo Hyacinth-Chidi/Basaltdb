@@ -489,7 +489,7 @@ describe('restoreFromStorage', { timeout: 300_000 }, () => {
 
     // AdminRepo verifies the old password and 2FA secret.
     const admin = await new AdminRepo(meta, KEY).get();
-    expect(admin?.username).toBe('owner');
+    expect(admin?.email).toBe('owner');
     expect(await verifyPassword(admin!.passwordHash, ADMIN_PASSWORD)).toBe(true);
     expect(admin!.totpSecret).toBe(totpSecret);
     expect(admin!.setupCompletedAt).not.toBeNull();
@@ -551,7 +551,7 @@ describe('restoreFromStorage', { timeout: 300_000 }, () => {
     const meta = newMeta();
     await new AdminRepo(meta, KEY).startSetup('someone', await hashPassword('another long password'), newTotpSecret());
     await expect(recover().done).rejects.toThrow(NOT_FRESH);
-    expect((await new AdminRepo(meta, KEY).get())?.username).toBe('someone');
+    expect((await new AdminRepo(meta, KEY).get())?.email).toBe('someone');
     expect(await databases(new18)).toEqual(['basalt']);
     expect(await projectRoles(new17)).toEqual([]);
   });
