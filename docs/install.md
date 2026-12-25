@@ -8,21 +8,25 @@ Basaltdb is a self-hosted Postgres dashboard that runs on your VPS as a Docker C
 - A domain for the dashboard whose DNS **A record** points at the VPS.
   - Add an A record only, **no AAAA record**: IPv6 connections would all look like one visitor to the login throttle.
   - Don't put a proxying CDN in front of it (in Cloudflare, set the record to "DNS only"): every visitor would look like the CDN, and one throttle would cover them all.
-- This repo on GitHub, and a copy of it on your computer.
+- This repo on GitHub.
 
 ## Install
 
-1. **Let Dokploy read the repo.** In Dokploy, **Settings → Git → Add provider → GitHub**, create the app, then **Install GitHub App** and choose this repo.
-2. **Make the settings.** On your computer, in this repo's folder, with your VPS's address and your domain:
+There is one thing to deploy. The server and the web pages are built into one container, `basalt-app`, which serves both on the same domain; the Postgres servers start beside it.
+
+1. **Make the settings.** On the VPS, as root, with Dokploy installed and your own domain in the last line:
 
    ```
-   ssh root@<VPS address> mkdir -p /root/basaltdb
-   scp deploy/init.sh root@<VPS address>:/root/basaltdb/
-   ssh root@<VPS address> bash /root/basaltdb/init.sh db.example.com
+   mkdir -p /root/basaltdb && cd /root/basaltdb
+   curl -fsSLO https://raw.githubusercontent.com/Hyacinth-Chidi/Basaltdb/main/deploy/init.sh
+   bash init.sh db.example.com
    ```
 
    It makes the passwords and keys, reads the addresses of Dokploy's network, and prints a block of settings. It also installs a small service that starts Basaltdb's databases after a reboot (see "After a reboot"). You can run it again safely: it keeps every value it made, in `/root/basaltdb/.env`.
-3. **Create the service.** In a Dokploy project, add a **Docker Compose** service (not Stack). In its **Settings → Source**, choose GitHub, this repo and the branch `main`, set the **Compose Path** to `./deploy/docker-compose.yml`, and turn **Autodeploy** off, so a push doesn't change a running install by itself.
+
+   Don't paste a `deploy/.env` made on your own computer instead: it has that computer's address and network, so logins and the databases would refuse to work.
+2. **Create the service.** In a Dokploy project, add a **Docker Compose** service (not Stack).
+3. **Connect the repo.** In the service's **Settings → Source**, choose **Git**, with the URL `https://github.com/Hyacinth-Chidi/Basaltdb.git` and the branch `main`. Set the **Compose Path** to `./deploy/docker-compose.yml`, and turn **Autodeploy** off, so a push doesn't change a running install by itself. (If you make the repo private, connect it with Dokploy's GitHub provider instead, and copy `init.sh` to the VPS yourself.)
 4. **Paste the settings** into the **Environment** tab and save. Leave **Create .env file** on. Before the first deploy, choose your Postgres versions (see "Choose Postgres versions").
 5. **Add the domain** under **Settings → Networking → Domains**: service `basalt-app`, your domain, port `8080`, HTTPS on with a Let's Encrypt certificate. It must be the domain you gave `init.sh`.
 6. Click **Deploy**. The first build takes a few minutes.
