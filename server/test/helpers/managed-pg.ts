@@ -42,7 +42,7 @@ export interface ManagedPg {
 
 const run = promisify(execFile);
 
-/** First IPv4 subnet and gateway of Docker's default bridge network, read the way init.sh reads basalt_net's. */
+/** First IPv4 subnet and gateway of Docker's default bridge network, read the way init.sh reads dokploy-network's. */
 async function bridgeNetwork(): Promise<{ subnet: string; gateway: string }> {
   const { stdout } = await run('docker', [
     'network', 'inspect', 'bridge', '--format', '{{range .IPAM.Config}}{{.Subnet}} {{.Gateway}}{{"\\n"}}{{end}}',
@@ -120,7 +120,7 @@ export async function startManagedPg(
       POSTGRES_PASSWORD: adminPassword,
       PGDATA: `/var/lib/postgresql/${major}/docker`,
       // The test process reaches the published port through the gateway, so it plays the dashboard for rule 1
-      // and a client outside basalt_net for every other rule.
+      // and a client outside dokploy-network for every other rule.
       BASALT_APP_INTERNAL_IP: gateway,
       BASALT_NET_GATEWAY: gateway,
       BASALT_NET_SUBNET: subnet,

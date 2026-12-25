@@ -23,6 +23,13 @@ describe('loadConfig', () => {
     expect(c.secretKey.length).toBe(32);
     expect(c.staticDir).toBeNull();
   });
+  it('BASALT_TRUST_PROXY is a switch, or names the proxies', () => {
+    expect(loadConfig({ ...base, BASALT_TRUST_PROXY: 'true' }).trustProxy).toBe(true);
+    expect(loadConfig({ ...base, BASALT_TRUST_PROXY: 'dokploy-traefik' }).trustProxy).toEqual(['dokploy-traefik']);
+    expect(loadConfig({ ...base, BASALT_TRUST_PROXY: 'a, tasks.b' }).trustProxy).toEqual(['a', 'tasks.b']);
+    for (const bad of ['a b', 'http://a', ',', 'a,']) expect(() => loadConfig({ ...base, BASALT_TRUST_PROXY: bad }), bad).toThrow(/BASALT_TRUST_PROXY/);
+  });
+
   it('oldPgToolsDir is only what BASALT_OLD_PG_TOOLS_DIR says', () => {
     expect(loadConfig(base).oldPgToolsDir).toBeNull();
     expect(loadConfig({ ...base, BASALT_OLD_PG_TOOLS_DIR: '/usr/lib/postgresql/16/bin' }).oldPgToolsDir).toBe('/usr/lib/postgresql/16/bin');
@@ -84,7 +91,7 @@ describe('loadConfig', () => {
     ['172.16.0.0/12', '172.16.0.1'],
     ['192.168.0.0/16', '192.168.0.1'],
     ['172.31.255.252/30', '172.31.255.253'],
-  ])('accepts the private basalt_net %s with gateway %s', (subnet, gateway) => {
+  ])('accepts the private network %s with gateway %s', (subnet, gateway) => {
     const c = loadConfig({ ...base, BASALT_NET_SUBNET: subnet, BASALT_NET_GATEWAY: gateway });
     expect([c.netSubnet, c.netGateway]).toEqual([subnet, gateway]);
   });

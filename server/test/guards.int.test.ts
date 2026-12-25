@@ -78,7 +78,7 @@ describe('checkPrimaryVersion', () => {
   it('refuses when another enabled server holds the basalt database', async () => {
     await ensureMetaDatabase(c17.endpoint, c17.user, c17.password, 'basalt');
     await expect(checkPrimaryVersion(cfg(18))).rejects.toThrow(
-      'The basalt database is on Postgres 17, but BASALT_PG_PRIMARY_VERSION is 18. Set BASALT_PG_PRIMARY_VERSION=17 in deploy/.env, then start again.',
+      'The basalt database is on Postgres 17, but BASALT_PG_PRIMARY_VERSION is 18. Set BASALT_PG_PRIMARY_VERSION=17 in Dokploy (Environment), then deploy again.',
     );
   });
   it('passes when the primary has the database', async () => {
@@ -133,11 +133,11 @@ describe('checkRemovedVersions', () => {
     await expect(p).rejects.toBeInstanceOf(StartupError);
     await expect(p).rejects.toThrow(
       'Postgres 17 still has 2 projects, but BASALT_PG_VERSIONS doesn’t list it. Add 17 back to BASALT_PG_VERSIONS ' +
-      '(and pg17 to COMPOSE_PROFILES) in deploy/.env, then start again. A version can be turned off only when it has no projects (including unfinished creates or deletes).',
+      '(and pg17 to COMPOSE_PROFILES) in Dokploy (Environment), then deploy again. A version can be turned off only when it has no projects (including unfinished creates or deletes).',
     );
     await expect(checkRemovedVersions(meta, versions(18))).rejects.toThrow(
       'Postgres 16 still has 1 project and Postgres 17 still has 2 projects, but BASALT_PG_VERSIONS doesn’t list them. ' +
-      'Add 16 and 17 back to BASALT_PG_VERSIONS (and pg16 and pg17 to COMPOSE_PROFILES) in deploy/.env, then start again. ' +
+      'Add 16 and 17 back to BASALT_PG_VERSIONS (and pg16 and pg17 to COMPOSE_PROFILES) in Dokploy (Environment), then deploy again. ' +
       'A version can be turned off only when it has no projects (including unfinished creates or deletes).',
     );
     await checkRemovedVersions(meta, versions(16, 17, 18));

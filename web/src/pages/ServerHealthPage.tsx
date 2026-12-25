@@ -151,7 +151,7 @@ export function ServerHealthPage() {
               servers.data.length > 0 ? (
                 servers.data.map((server) => <ServerRow key={server.id} server={server} onAction={onAction} />)
               ) : (
-                <MessageRow>No Postgres servers are set up. Check BASALT_PG_VERSIONS in deploy/.env.</MessageRow>
+                <MessageRow>No Postgres servers are set up. Check BASALT_PG_VERSIONS in Dokploy (Environment).</MessageRow>
               )
             ) : servers.isError ? (
               <MessageRow>

@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs';
 
 export interface PgEndpoint { host: string; port: number }
 export interface Config {
-  httpPort: number; publicOrigin: string; cookieSecure: boolean; trustProxy: boolean;
+  httpPort: number; publicOrigin: string; cookieSecure: boolean;
+  /** Whose X-Forwarded-For is believed: nobody's, whoever connects (only for a network that has just the proxy), or these containers'. */
+  trustProxy: boolean | string[];
   secretKey: Buffer; setupToken: string; pgAdminUser: string; pgAdminPassword: string;
   pgVersions: number[]; pgPrimaryVersion: number; pgEndpoints: Record<number, PgEndpoint>;
   pgPublishedPorts: Record<number, number>; hbaDir: string | null; netSubnet: string | null; netGateway: string | null;
@@ -78,7 +80,16 @@ export function loadConfig(
       'BASALT_COOKIE_SECURE=true needs an https:// BASALT_PUBLIC_ORIGIN (set BASALT_COOKIE_SECURE=false only for local development)',
     );
   }
-  const trustProxy = bool('BASALT_TRUST_PROXY', false);
+  const proxies = optional('BASALT_TRUST_PROXY');
+  let trustProxy: boolean | string[];
+  if (proxies === undefined || proxies === 'true' || proxies === 'false') {
+    trustProxy = proxies === 'true';
+  } else {
+    trustProxy = proxies.split(',').map((s) => s.trim());
+    if (!trustProxy.every((h) => /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(h))) {
+      throw new ConfigError('BASALT_TRUST_PROXY must be "true", "false" or the proxy’s container name (more than one: comma-separated)');
+    }
+  }
 
   const keyB64 = required('BASALT_SECRET_KEY', secret('BASALT_SECRET_KEY'));
   const secretKey = Buffer.from(keyB64, 'base64');
@@ -125,7 +136,7 @@ export function loadConfig(
     pgPublishedPorts[m] = v === undefined ? 5400 + m : port(name, v, 'value');
   }
 
-  // basalt_net checks: the same rules as deploy/pg/entrypoint.sh, because pg_hba.conf's sameuser rule admits the
+  // dokploy-network checks: the same rules as deploy/pg/entrypoint.sh, because pg_hba.conf's sameuser rule admits the
   // whole subnet. Octets with a leading zero are refused (they could be read as octal).
   const ipv4 = (v: string): number | null => {
     const parts = v.split('.');

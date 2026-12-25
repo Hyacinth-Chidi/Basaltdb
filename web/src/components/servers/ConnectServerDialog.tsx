@@ -104,15 +104,15 @@ export function ConnectServerDialog({ server, onClose, onConnected }: ConnectSer
       >
         {!server && (
           <p className="text-md text-muted">
-            First let its container join the <span className="font-mono text-code-text">basalt_internal</span> network; the install guide shows the two lines. Nothing on the
-            server changes when you connect it.
+            For a database made in Dokploy, copy what its page shows under Internal connection. Any other container first has to join the{' '}
+            <span className="font-mono text-code-text">dokploy-network</span> network; the install guide shows how. Nothing on the server changes when you connect it.
           </p>
         )}
         <Field label="Name" hint="What Basaltdb calls this server.">
           <Input data-autofocus value={form.name} maxLength={40} placeholder="old-app" onChange={(e) => set({ name: e.target.value })} />
         </Field>
         <div className="grid grid-cols-[1fr_110px] gap-3">
-          <Field label="Host" hint="The container’s own name, as docker ps shows it.">
+          <Field label="Host" hint="The Host in Dokploy, or the container’s own name.">
             <Input mono autoComplete="off" spellCheck={false} value={form.host} onChange={(e) => set({ host: e.target.value })} />
           </Field>
           <Field label="Port" error={port === null && form.port !== '' ? '1–65535' : undefined}>

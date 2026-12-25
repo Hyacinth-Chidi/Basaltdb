@@ -1,5 +1,7 @@
 # Basalt: a self-hosted, Neon-style dashboard for Postgres
 
+> **Changed on 2026-12-25:** Basalt runs in Dokploy, and Dokploy's Traefik replaces Caddy. Where this document says Caddy, `basalt_net` or a hand-run Compose stack, see [the Dokploy decisions](../plans/2026-12-25-basalt-dokploy-decisions.md).
+
 - **Date:** 2026-12-19
 - **Status:** approved by the owner on 2026-12-19, with the version picker included
 - **Name:** "Basalt" is a working name and can be changed at any time.

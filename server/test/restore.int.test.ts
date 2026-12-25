@@ -692,8 +692,8 @@ describe('RestoreService', { timeout: 300_000 }, () => {
       const done = await settle((await svc.start(backup.id, req, ctx)).id, svc);
       expect(done, req.mode).toMatchObject({ status: 'failed', step: 'loading' });
       expect(done.error, req.mode).toBe(
-        "Postgres 18 refused the restore's login: its access rules are older than this version of Basaltdb. Run "
-        + '`docker compose restart basalt-pg18` once, at a quiet time (that version\'s apps reconnect within seconds), then restore again.');
+        "Postgres 18 refused the restore's login: its access rules are older than this version of Basaltdb. "
+        + 'Restart the container basalt-pg18 once, at a quiet time (that version\'s apps reconnect within seconds), then restore again.');
       expect(await tempDatabases(18), req.mode).toEqual([]);
       expect(await contents(18, 'shop'), req.mode).toEqual(atStart);
     }
@@ -1271,7 +1271,7 @@ describe('Postgres helpers', () => {
 
 // The pg_hba.conf deploy/pg/entrypoint.sh writes, with the test process in the dashboard's place: Postgres sees it, and
 // the tools (run on the Docker host's own network), arrive from the bridge gateway, which is BASALT_APP_INTERNAL_IP
-// here. basalt_net gets a range of its own, as in production, where basalt-app isn't on it.
+// here. dokploy-network's stand-in gets a range of its own.
 describe('restore through the real pg_hba.conf', { timeout: 300_000 }, () => {
   let managed: ManagedPg;
   let hMeta: pg.Pool;

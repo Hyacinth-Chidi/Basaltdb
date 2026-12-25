@@ -17,7 +17,7 @@ One fresh reviewer read M5 and M6 together and said they weren't ready to merge.
 
 ## Where this differs from the design
 
-1. **Your container joins Basalt's private network, instead of Basalt joining your apps' network.** Any app on a network the dashboard is on could reach its port without going through Caddy, and get around the login throttle. *Cost if wrong:* two lines in your container's Compose file instead of in Basalt's.
+1. *(Replaced on 2026-12-25 by [the Dokploy decisions](2026-12-25-basalt-dokploy-decisions.md): both are on `dokploy-network` now.)* **Your container joins Basalt's private network, instead of Basalt joining your apps' network.** Any app on a network the dashboard is on could reach its port without going through Caddy, and get around the login throttle. *Cost if wrong:* two lines in your container's Compose file instead of in Basalt's.
 2. **"Shared login" means the login is really used for another database:** it owns one, was given access to one by name, or is connected to one now. Postgres lets every user connect to every database unless told otherwise, so taking the design literally would have limited every project. *Cost:* a shared login that shows none of these signs isn't noticed. Basalt looks again right before it changes a password or a limit.
 
 ## Decisions
@@ -46,7 +46,6 @@ One fresh reviewer read M5 and M6 together and said they weren't ready to merge.
 
 ## Left for later
 
-- **A container of yours could take the dashboard's fixed address** on the private network, if it starts while the dashboard is stopped and about eight others are on that network. The dashboard then doesn't start until that container is restarted. Reserving the address means recreating the network on installs that already exist.
 - **"Give this app its own login" as a button.** The install guide has the steps; their SQL was run on Postgres 17 and 18.
 - **Moving such a database onto one of Basalt's own servers in one click.** Today: back it up, then **Restore as new**.
 
@@ -59,4 +58,4 @@ The numbers are at the end of [the M6 decisions](2026-12-24-basalt-m6-decisions.
 - the tests of the containers themselves: access rules (`pg-access`, `hba-manager`, parts of `project-changes` and `restore`) and `init-script`
 - one check in `pg-tools` that a stopped backup leaves no container behind
 - the browser tests of internet access, and the one that looks inside the app image (`npm run e2e`)
-- connecting a real container over `basalt_internal`, as the install guide describes
+- connecting a real container over `dokploy-network`, as the install guide describes

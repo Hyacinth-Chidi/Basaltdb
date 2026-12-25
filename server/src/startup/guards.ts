@@ -13,7 +13,7 @@ export class StartupError extends Error {
 const KEY_CHECK_PLAINTEXT = 'basalt-key-check';
 
 const wrongKey = (): StartupError => new StartupError(
-  'BASALT_SECRET_KEY does not match the key this install was set up with. Put back the key from your recovery kit in deploy/.env, then start again.',
+  'BASALT_SECRET_KEY does not match the key this install was set up with. Put back the key from your recovery kit in Dokploy (Environment), then deploy again.',
 );
 
 /** Whether `key` opens what is already sealed with the install's key (an M1 install's 2FA secret); true if nothing is. */
@@ -73,7 +73,7 @@ export async function checkPrimaryVersion(config: Config): Promise<void> {
     if (major === config.pgPrimaryVersion) continue;
     if (await has(major)) {
       throw new StartupError(
-        `The basalt database is on Postgres ${major}, but BASALT_PG_PRIMARY_VERSION is ${config.pgPrimaryVersion}. Set BASALT_PG_PRIMARY_VERSION=${major} in deploy/.env, then start again.`,
+        `The basalt database is on Postgres ${major}, but BASALT_PG_PRIMARY_VERSION is ${config.pgPrimaryVersion}. Set BASALT_PG_PRIMARY_VERSION=${major} in Dokploy (Environment), then deploy again.`,
       );
     }
   }
@@ -98,7 +98,7 @@ export async function checkRemovedVersions(meta: pg.Pool, config: Config): Promi
   const counts = rows.map((r) => `Postgres ${r.major} still has ${Number(r.n)} ${Number(r.n) === 1 ? 'project' : 'projects'}`);
   throw new StartupError(
     `${andList(counts)}, but BASALT_PG_VERSIONS doesn’t list ${rows.length === 1 ? 'it' : 'them'}. ` +
-    `Add ${andList(majors)} back to BASALT_PG_VERSIONS (and ${andList(majors.map((m) => `pg${m}`))} to COMPOSE_PROFILES) in deploy/.env, then start again. ` +
+    `Add ${andList(majors)} back to BASALT_PG_VERSIONS (and ${andList(majors.map((m) => `pg${m}`))} to COMPOSE_PROFILES) in Dokploy (Environment), then deploy again. ` +
     'A version can be turned off only when it has no projects (including unfinished creates or deletes).',
   );
 }

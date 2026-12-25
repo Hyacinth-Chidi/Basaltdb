@@ -1,4 +1,0 @@
-{$BASALT_DOMAIN} {
-	encode zstd gzip
-	reverse_proxy basalt-app:8080
-}

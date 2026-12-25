@@ -6,7 +6,7 @@ import { sessionQuery } from '../../api/queries';
 import { AuthCardBody, AuthCardFooter, AuthCardHeader } from '../../components/shell/AuthLayout';
 import { Button, Field, Input } from '../../components/ui';
 
-const TOKEN_HELP = "That setup token doesn't match. Find BASALT_SETUP_TOKEN in deploy/.env on your server.";
+const TOKEN_HELP = "That setup token doesn't match. Find BASALT_SETUP_TOKEN in Dokploy, on Basaltdb’s Environment tab.";
 
 export function AccountStep({ onDone }: { onDone: (start: SetupStartResponse) => void }) {
   const queryClient = useQueryClient();

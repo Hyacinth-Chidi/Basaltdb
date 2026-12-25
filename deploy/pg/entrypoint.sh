@@ -79,8 +79,7 @@ invalid() {
 # A well-formed subnet that isn't private: init.sh copies it from Docker, so re-running it alone won't help.
 not_private() {
   echo "basalt: BASALT_NET_SUBNET ($1) is not a private range from /8 to /30 (inside 10.0.0.0/8, 172.16.0.0/12" \
-    "or 192.168.0.0/16). Run deploy/init.sh again; if it reports this subnet for basalt_net, recreate that network" \
-    "with a private --subnet as it explains" >&2
+    "or 192.168.0.0/16). It must be the subnet of dokploy-network: run init.sh again" >&2
   exit 1
 }
 

@@ -819,7 +819,7 @@ export class RestoreService {
       // the rules up when it restarts (final review I4).
       if (e instanceof ToolError && HBA_REFUSED.test(e.message)) {
         throw new RestoreFailed(`Postgres ${target.major} refused the restore's login: its access rules are older than this `
-          + `version of Basaltdb. Run \`docker compose restart basalt-pg${target.major}\` once, at a quiet time (that version's `
+          + `version of Basaltdb. Restart the container basalt-pg${target.major} once, at a quiet time (that version's `
           + 'apps reconnect within seconds), then restore again.');
       }
       if (e instanceof ToolError && PASSWORD_REFUSED.test(e.message)) throw new RestoreFailed(passwordRefusedMessage(subject));

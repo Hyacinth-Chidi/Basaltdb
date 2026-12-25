@@ -31,6 +31,7 @@ import { registerBackupRoutes } from './backup-routes.js';
 import { registerConnectedRoutes } from './connected-routes.js';
 import { registerMonitoringRoutes } from './monitoring-routes.js';
 import { registerProjectRoutes } from './project-routes.js';
+import { ProxyTrust, type ProxyLookup } from './proxies.js';
 import { SESSION_COOKIE, isSameOrigin } from './security.js';
 import { registerServerRoutes } from './server-routes.js';
 import { registerSettingsRoutes } from './settings-routes.js';
@@ -58,6 +59,8 @@ export interface AppDeps {
   /** Epoch milliseconds; routes use Math.floor(clock() / 1000) for TOTP. Defaults to Date.now. */
   clock?: () => number;
   logger?: FastifyServerOptions['logger'];
+  /** Finds the proxies' addresses (config.trustProxy). Default: the system's resolver. */
+  proxyLookup?: ProxyLookup;
 }
 
 const CSP_DIRECTIVES = {
@@ -84,9 +87,16 @@ const isApiPath = (url: string): boolean => /^\/api(?:[/?]|$)/.test(url);
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const { config } = deps;
   const routeDeps: RouteDeps = { ...deps, clock: deps.clock ?? Date.now };
-  // Trust exactly one hop (Caddy, which overwrites client-sent X-Forwarded-For and appends the real client IP);
-  // `true` would believe the leftmost, client-controlled entry and let a spoofed header dodge the login throttle.
-  const app = Fastify({ trustProxy: config.trustProxy ? trustOneHop : false, logger: deps.logger ?? true });
+  // Trust exactly one hop (Traefik, which drops a client-sent X-Forwarded-For and writes the real client IP); `true` would
+  // believe the leftmost, client-controlled entry and let a spoofed header dodge the login throttle.
+  const proxies = Array.isArray(config.trustProxy)
+    ? new ProxyTrust(config.trustProxy, deps.proxyLookup ? { lookup: deps.proxyLookup } : {}) : null;
+  const app = Fastify({
+    trustProxy: proxies ? (addr, hop) => hop < 1 && proxies.has(addr) : config.trustProxy === true ? trustOneHop : false,
+    logger: deps.logger ?? true,
+  });
+  // First of all hooks: from here on, req.ip is the visitor's.
+  if (proxies) app.addHook('onRequest', async (req) => { await proxies.check(req.socket.remoteAddress); });
 
   await app.register(fastifyHelmet, {
     contentSecurityPolicy: { useDefaults: false, directives: CSP_DIRECTIVES },

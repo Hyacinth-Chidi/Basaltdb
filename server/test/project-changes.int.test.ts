@@ -462,7 +462,7 @@ describe('internet access (managed Postgres, pg_hba)', () => {
     expect(rows.map((r) => r.action)).toEqual(['project.created', 'project.internet_on']);
   });
 
-  it('turning internet off ends sessions from outside basalt_net', async () => {
+  it('turning internet off ends sessions from outside the apps’ network', async () => {
     const { password } = await w.service.create(req('net-off', true), ctx);
     const old = await connectEventually('net_off', password, 'net_off');
     await old.query('select 1');

@@ -151,17 +151,17 @@ export const PSQL_IMAGE = 'postgres:18.7';
 
 /**
  * A stack without Docker: the psql program to use, and the host:port its Postgres 18 really has.
- * Together they stand in for basalt_net, where that server is basalt-pg18:5432.
+ * Together they stand in for dokploy-network, where that server is basalt-pg18:5432.
  */
 const NATIVE = process.env.E2E_PSQL && process.env.E2E_PG_ENDPOINT ? { psql: process.env.E2E_PSQL, endpoint: process.env.E2E_PG_ENDPOINT } : null;
 /** Whether psqlOnNet can reach the stack's Postgres. */
 export const CAN_PSQL = process.env.E2E_COMPOSE === '1' || NATIVE !== null;
 
-/** Runs psql in a throwaway container on basalt_net. Resolves the output, or rejects with psql's stderr. No shell: the URL holds a password. */
+/** Runs psql in a throwaway container on dokploy-network. Resolves the output, or rejects with psql's stderr. No shell: the URL holds a password. */
 export function psqlOnNet(url: string, sql: string): string {
   const [program, args]: [string, string[]] = NATIVE
     ? [NATIVE.psql, [url.replace('@basalt-pg18:5432/', `@${NATIVE.endpoint}/`)]]
-    : ['docker', ['run', '--rm', '--network', 'basalt_net', PSQL_IMAGE, 'psql', url]];
+    : ['docker', ['run', '--rm', '--network', 'dokploy-network', PSQL_IMAGE, 'psql', url]];
   try {
     return execFileSync(program, [...args, '-tAc', sql], {
       encoding: 'utf8',

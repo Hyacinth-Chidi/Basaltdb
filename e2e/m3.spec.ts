@@ -9,7 +9,7 @@ import {
   type ConsoleWatch,
 } from './helpers';
 
-// Every step needs the real stack with the e2e override (MinIO on `edge`, see deploy/docker-compose.e2e.yml).
+// Every step needs the real stack with the e2e override (MinIO, see deploy/docker-compose.e2e.yml).
 // Without Docker: E2E_S3_URL, an S3 server with the same login, and E2E_BACKUP_DIR, the dashboard's backup folder.
 const COMPOSE = process.env.E2E_COMPOSE === '1';
 const BACKUP_DIR = process.env.E2E_BACKUP_DIR ?? '/var/lib/basalt/backups';

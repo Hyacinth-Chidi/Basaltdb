@@ -7,11 +7,11 @@ import { OLD_CLIENT } from '../src/backups/pg-tools.js';
 import { MINIO_IMAGE, PG_IMAGES } from './helpers/images.js';
 import { MANAGED_PG_COMMAND } from './helpers/managed-pg.js';
 
-type Networks = string[] | Record<string, { ipv4_address?: string } | null>;
+type Networks = string[] | Record<string, { ipv4_address?: string; aliases?: string[] } | null>;
 interface Service {
   image?: string; profiles?: string[]; entrypoint?: string[] | string; command?: string[] | string; ports?: string[];
   environment?: Record<string, string>; volumes?: string[]; networks?: Networks; healthcheck?: { test: string[] };
-  depends_on?: unknown; restart?: string;
+  configs?: { source: string; target: string }[]; depends_on?: unknown; restart?: string; labels?: Record<string, string>;
 }
 const compose = parse(
   readFileSync(fileURLToPath(new URL('../../deploy/docker-compose.yml', import.meta.url)), 'utf8'),
@@ -19,6 +19,7 @@ const compose = parse(
   services: Record<string, Service>;
   networks: Record<string, { external?: boolean; name?: string; ipam?: { config?: { subnet?: string }[] } } | null>;
   volumes: Record<string, unknown>;
+  configs: Record<string, { content?: string }>;
 };
 
 const dockerfile = readFileSync(fileURLToPath(new URL('../../Dockerfile', import.meta.url)), 'utf8');
@@ -51,7 +52,7 @@ describe('deploy/docker-compose.yml drift guard', () => {
       expect(svc.environment?.POSTGRES_USER, name).toBe('basalt_admin');
       expect(svc.healthcheck?.test.join(' '), name).toContain('pg_isready -U basalt_admin -d postgres');
       expect(svc.depends_on, name).toBeUndefined();
-      expect(networkNames(svc), name).toEqual(['basalt_net', 'internal']);
+      expect(networkNames(svc), name).toEqual(['dokploy-network', 'internal']);
     }
   });
 
@@ -72,14 +73,23 @@ describe('deploy/docker-compose.yml drift guard', () => {
       expect(svc.volumes, name).toEqual([
         `pg${major}_data:/var/lib/postgresql`,
         `pg${major}_hba:/etc/basalt/hba`,
-        './pg/entrypoint.sh:/basalt/pg-entrypoint.sh:ro',
       ]);
+      expect(svc.configs, name).toEqual([{ source: 'pg-entrypoint', target: '/basalt/pg-entrypoint.sh' }]);
       expect(svc.environment, name).toMatchObject({
         BASALT_APP_INTERNAL_IP: '${BASALT_APP_INTERNAL_IP:-10.213.47.10}',
         BASALT_NET_SUBNET: '${BASALT_NET_SUBNET:?run init.sh first}',
         BASALT_NET_GATEWAY: '${BASALT_NET_GATEWAY:?run init.sh first}',
       });
     }
+  });
+
+  it('carries deploy/pg/entrypoint.sh word for word (npm run inline-entrypoint -w server), and mounts nothing from the repo', () => {
+    const script = readFileSync(fileURLToPath(new URL('../../deploy/pg/entrypoint.sh', import.meta.url)), 'utf8');
+    const inlined = compose.configs['pg-entrypoint']!.content!;
+    // Compose turns `$$` into `$`, and would replace a single one.
+    expect(inlined.replaceAll('$$', '')).not.toContain('$');
+    expect(inlined.replaceAll('$$', '$')).toBe(script);
+    for (const [name, svc] of Object.entries(compose.services)) for (const v of svc.volumes ?? []) expect(v, name).not.toMatch(/^[./]/);
   });
 
   it('writes rule 1 of pg_hba.conf for the address the dashboard actually gets', () => {
@@ -97,27 +107,35 @@ describe('deploy/docker-compose.yml drift guard', () => {
     }
   });
 
-  it('keeps the dashboard off basalt_net and behind Caddy, and never mounts the Docker socket', () => {
-    expect(networkNames(app)).toEqual(['edge', 'internal']);
-    expect(compose.services.caddy.networks).toEqual(['edge']);
-    expect(compose.networks.basalt_net).toMatchObject({ external: true, name: 'basalt_net' });
+  it('has no proxy of its own: Dokploy’s Traefik reaches the dashboard, which publishes no port', () => {
+    expect(Object.keys(compose.services).sort()).toEqual([...pgServices.map((s) => s.name), 'basalt-app'].sort());
+    expect(networkNames(app)).toEqual(['dokploy-network', 'internal']);
+    expect(app.ports).toBeUndefined();
+    // Dokploy's own network, under the name Dokploy gives it when it adds the domain.
+    expect(compose.networks['dokploy-network']).toEqual({ external: true });
     expect(JSON.stringify(compose)).not.toContain('docker.sock');
   });
 
-  it('publishes Caddy on IPv4 only, so the client address Caddy sees is the real one', () => {
-    expect(compose.services.caddy.ports).toEqual(['0.0.0.0:80:80', '0.0.0.0:443:443', '0.0.0.0:443:443/udp']);
+  it('reaches Postgres by a name that exists on the private network only: basalt_admin is refused from the shared one', () => {
+    for (const { major, name, svc } of pgServices) {
+      const networks = svc.networks as Record<string, { aliases?: string[] }>;
+      expect(app.environment?.[`BASALT_PG_ENDPOINT_${major}`], name).toBe(`basalt-pg${major}-internal:5432`);
+      expect(networks.internal?.aliases, name).toEqual([`basalt-pg${major}-internal`]);
+      expect(networks['dokploy-network'], name).toEqual({});
+    }
   });
 
-  it('pins the Caddy image to a full version tag', () => {
-    expect(compose.services.caddy.image).toMatch(/^caddy:2\.\d+\.\d+$/);
+  it('labels every service, so the boot service of init.sh finds it after a reboot', () => {
+    for (const [name, svc] of Object.entries(compose.services)) expect(svc.labels, name).toEqual({ 'basalt.stack': '1' });
+    expect(readFileSync(fileURLToPath(new URL('../../deploy/init.sh', import.meta.url)), 'utf8')).toContain('--filter label=basalt.stack ');
   });
 
-  it('trusts the proxy hop and mounts the primary data volume read-only for the disk card', () => {
-    expect(app.environment?.BASALT_TRUST_PROXY).toBe('true');
+  it('believes only Dokploy’s Traefik about visitors, and mounts the primary data volume read-only for the disk card', () => {
+    expect(app.environment?.BASALT_TRUST_PROXY).toBe('${BASALT_TRUST_PROXY:-dokploy-traefik}');
     expect(app.volumes?.[0]).toBe('pg${BASALT_PG_PRIMARY_VERSION}_data:/pgdata-probe:ro');
   });
 
-  it("gives the dashboard every server's rules directory, published port and basalt_net values", () => {
+  it("gives the dashboard every server's rules directory, published port and dokploy-network’s values", () => {
     expect(app.environment).toMatchObject({
       BASALT_HBA_DIR: '/basalt/hba',
       BASALT_NET_SUBNET: '${BASALT_NET_SUBNET:?run init.sh first}',
@@ -151,11 +169,18 @@ describe('deploy/docker-compose.e2e.yml', () => {
     readFileSync(fileURLToPath(new URL('../../deploy/docker-compose.e2e.yml', import.meta.url)), 'utf8'),
   ) as { services: Record<string, Service> };
 
-  it('adds only a MinIO pinned to the tag the integration tests use, reachable from the dashboard and from this host only', () => {
-    expect(Object.keys(e2e.services)).toEqual(['minio']);
+  it('opens the dashboard on this computer only, with no proxy in front', () => {
+    expect(Object.keys(e2e.services)).toEqual(['basalt-app', 'minio']);
+    expect(e2e.services['basalt-app']?.ports).toEqual(['127.0.0.1:8080:8080']);
+    expect(e2e.services['basalt-app']?.environment).toEqual({
+      BASALT_PUBLIC_ORIGIN: 'http://localhost:8080', BASALT_COOKIE_SECURE: 'false', BASALT_TRUST_PROXY: 'false',
+    });
+  });
+
+  it('adds a MinIO pinned to the tag the integration tests use, reachable from the dashboard and from this host only', () => {
     const minio = e2e.services.minio;
     expect(minio.image).toBe(MINIO_IMAGE);
-    expect(networkNames(minio)).toEqual(['edge']);
+    expect(networkNames(minio)).toEqual(['internal']);
     expect(minio.ports).toEqual(['127.0.0.1:9000:9000']);
   });
 });

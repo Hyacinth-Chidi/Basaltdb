@@ -4,7 +4,7 @@ import { expect, type BrowserContext, type Page } from '@playwright/test';
 import { Client } from 'pg';
 import { CAN_PSQL, deleteProjects, openSettingsPage, psqlOnNet, revealedPassword, setUpAndSignIn, test, watchConsole, type ConsoleWatch } from './helpers';
 
-// The Compose-only tests need the real stack: Docker, the published Postgres ports and basalt_net.
+// The Compose-only tests need the real stack: Docker, the published Postgres ports and dokploy-network.
 const COMPOSE = process.env.E2E_COMPOSE === '1';
 const PG_PORT = 5418;
 const USERNAME = 'owner';
@@ -117,7 +117,7 @@ test.describe.serial('M2: projects, access rules and audit', () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(urlFor(password, 'basalt-pg18:5432'));
   });
 
-  test('a container on basalt_net connects with the VPS URL', async () => {
+  test('a container on dokploy-network connects with the VPS URL', async () => {
     test.skip(!CAN_PSQL, 'needs the Compose stack, or E2E_PSQL and E2E_PG_ENDPOINT');
     test.setTimeout(120_000);
     expect(psqlOnNet(urlFor(password, 'basalt-pg18:5432'), 'select current_user')).toBe(ROLE);

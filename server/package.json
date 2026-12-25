@@ -8,6 +8,7 @@
     "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
     "dev": "tsx watch --env-file=.env.dev src/main.ts",
     "cli": "tsx --env-file=.env.dev src/cli/index.ts",
+    "inline-entrypoint": "node scripts/inline-entrypoint.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

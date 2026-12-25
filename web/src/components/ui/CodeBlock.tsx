@@ -3,7 +3,7 @@ import { CopyButton } from './CopyButton';
 interface CodeBlockProps {
   /** The exact text to show and copy. It may span several lines. */
   code: string;
-  /** Names the block for screen readers, e.g. "deploy/.env lines". */
+  /** Names the block for screen readers, e.g. "Environment lines". */
   label?: string;
 }
 

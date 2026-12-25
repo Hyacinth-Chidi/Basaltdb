@@ -118,7 +118,7 @@ describe('startServer', () => {
     const lines: string[] = [];
     try {
       await meta.query("insert into setting (key, value) values ('dr_in_progress', '{}'::jsonb) on conflict (key) do nothing");
-      // Waiting keeps the process (and its container) up, so `docker compose exec … restore-from-storage` still works.
+      // Waiting keeps the process (and its container) up, so `docker exec … restore-from-storage` still works.
       const starting = startWhenRecovered({ ...config, httpPort: 0 }, { logger: false, pollMs: 200, log: (l) => lines.push(l) });
       let settled = false;
       starting.then(() => { settled = true; }, () => { settled = true; });

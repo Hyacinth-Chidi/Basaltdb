@@ -12,14 +12,16 @@ export interface DrArgs {
 
 /** The one place a storage secret comes from the environment: this command rebuilds the database that holds it. */
 export const SECRET_ENV = 'BASALT_RESTORE_SECRET_ACCESS_KEY';
-export const RESTART_LINE = 'Restart the dashboard now: docker compose restart basalt-app';
+/** The dashboard's container, whatever Dokploy or Compose called it. */
+const CONTAINER = '$(docker ps -qf label=com.docker.compose.service=basalt-app)';
+export const RESTART_LINE = `Restart the dashboard now: docker restart ${CONTAINER}`;
 export const DR_USAGE = `Usage: basalt restore-from-storage (--account-id <id> | --endpoint <url> [--region <region>])
          --bucket <bucket> --access-key-id <id> [--prefix <folder/>] [--path-style true|false] [--without-key]
 
 Rebuilds this fresh install from the backups in cloud storage, after the VPS they came from was lost.
 --account-id is Cloudflare R2's (it gives the endpoint); other S3 storage takes --endpoint and --region (default auto).
 The secret access key is read from ${SECRET_ENV}, or else from the first line of stdin:
-  printf '%s\\n' "$S3_SECRET" | docker compose exec -T basalt-app basalt restore-from-storage --account-id … --bucket … --access-key-id …
+  printf '%s\\n' "$S3_SECRET" | docker exec -i ${CONTAINER} basalt restore-from-storage --account-id … --bucket … --access-key-id …
 `;
 
 const VALUE_FLAGS = new Set(['account-id', 'endpoint', 'bucket', 'access-key-id', 'region', 'prefix', 'path-style']);
@@ -121,7 +123,7 @@ export async function readSecret(
   if (fromEnv !== undefined && fromEnv !== '') return fromEnv;
   const missing = {
     error: `Give the storage's secret access key in ${SECRET_ENV}, or on stdin:\n`
-      + `  printf '%s\\n' "$S3_SECRET" | docker compose exec -T basalt-app basalt restore-from-storage …`,
+      + `  printf '%s\\n' "$S3_SECRET" | docker exec -i ${CONTAINER} basalt restore-from-storage …`,
   };
   if (stdin.isTTY === true) return missing;
   waiting();

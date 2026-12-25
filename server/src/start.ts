@@ -48,7 +48,7 @@ export interface RunningServer { app: FastifyInstance; url: string; close(): Pro
 
 /**
  * startServer, except that while a disaster recovery is partway it waits (trying again every `pollMs`) instead of
- * failing: exiting would put the container into a restart loop, where `docker compose exec … restore-from-storage`,
+ * failing: exiting would put the container into a restart loop, where `docker exec … restore-from-storage`,
  * the only way to finish the recovery, can't reach it (final review I5). Resolves null when `signal` aborts first.
  */
 export async function startWhenRecovered(

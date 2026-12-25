@@ -112,8 +112,8 @@ export class ConnectedServers {
     const found = await this.lookup(hostName).catch(() => []); // the connection itself reports a name that leads nowhere
     const most = Math.max(0, ...[4, 6].map((family) => new Set(found.filter((a) => a.family === family).map((a) => a.address)).size));
     if (most > 1) {
-      throw new AppError(409, 'ambiguous_host', `${hostName} leads to ${most} containers on Basaltdb’s network, so it could reach the wrong one. `
-        + 'Use this container’s own name (docker ps shows it).');
+      throw new AppError(409, 'ambiguous_host', `${hostName} leads to ${most} containers, so it could reach the wrong one. `
+        + 'Use this one’s own name (docker ps shows it).');
     }
   }
 
@@ -312,7 +312,7 @@ function refusal(e: unknown, where: string): AppError {
   const codes = [err.code, ...(err.errors ?? []).map((x) => x.code)].filter((c): c is string => typeof c === 'string');
   const message = typeof err.message === 'string' ? err.message : String(e);
   if (codes.some((c) => NETWORK_CODES.has(c)) || /timeout/i.test(message)) {
-    return new AppError(400, 'unreachable', `Can’t reach ${where}. Check that the container is running and has joined Basaltdb’s network (the install guide shows how).`);
+    return new AppError(400, 'unreachable', `Can’t reach ${where}. Check the host, and that the database is running. A container not made in Dokploy has to join dokploy-network first (the install guide shows how).`);
   }
   if (codes.some((c) => AUTH_SQLSTATES.has(c))) return new AppError(400, 'login_refused', `${where} answered, but refused that user name or password.`);
   if (codes.includes('3D000')) return new AppError(400, 'no_postgres_db', `${where} has no database named postgres, which Basaltdb connects to.`);

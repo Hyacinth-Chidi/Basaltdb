@@ -1,99 +1,118 @@
 # Installing Basaltdb
 
-Basaltdb is a self-hosted Postgres dashboard. Its commands, containers, folders and settings are called `basalt`. This guide covers milestones M1 to M6: the dashboard, one Postgres container per enabled major version, Caddy for HTTPS, projects (a database and user per app) with their access rules and an audit log, backups with restore and disaster recovery, the SQL editor, connecting the Postgres containers you already run, a tables browser and monitoring.
+Basaltdb is a self-hosted Postgres dashboard that runs on your VPS as a Docker Compose service in [Dokploy](https://dokploy.com). Its commands, containers, folders and settings are called `basalt`. This guide covers milestones M1 to M6: the dashboard, one Postgres container per enabled major version, projects (a database and user per app) with their access rules and an audit log, backups with restore and disaster recovery, the SQL editor, connecting the Postgres servers you already run, a tables browser and monitoring.
 
 ## What you need
 
-- A VPS with Docker and the Docker Compose plugin.
-- A domain whose DNS **A record** points at the VPS, with ports 80 and 443 open (Caddy gets the certificate on its own).
-  - Add an A record only, **no AAAA record**: Caddy is published on IPv4 only, because IPv6 connections would all look like one client to the login throttle.
-  - Don't put a proxying CDN in front of the domain: every visitor would look like the CDN, and one throttle would cover them all.
-  - Docker must be the normal (rootful) install. Rootless Docker's port forwarding hides client addresses.
+- A VPS with [Dokploy installed](https://docs.dokploy.com/docs/core/installation), and 2 GB of RAM or more: building the dashboard needs it. With 2 GB, add swap as Dokploy's page shows.
+- A domain for the dashboard whose DNS **A record** points at the VPS.
+  - Add an A record only, **no AAAA record**: IPv6 connections would all look like one visitor to the login throttle.
+  - Don't put a proxying CDN in front of it (in Cloudflare, set the record to "DNS only"): every visitor would look like the CDN, and one throttle would cover them all.
+- This repo on GitHub, and a copy of it on your computer.
 
 ## Install
 
-1. Clone the repo on the VPS, for example into `/opt/basalt`, and `cd /opt/basalt/deploy`.
-2. Run `bash init.sh`. It creates `deploy/.env` from `.env.example`, fills the three empty secrets (`BASALT_SECRET_KEY`, `BASALT_PG_ADMIN_PASSWORD`, `BASALT_SETUP_TOKEN`), creates the Docker network `basalt_net`, records its subnet and gateway in `.env`, and prints the setup token. It never overwrites a value that is already set, so you can run it again safely.
-3. Edit `deploy/.env`: set `BASALT_DOMAIN` and `BASALT_PUBLIC_ORIGIN` (`https://` plus the same domain, no trailing slash). Check the Postgres versions (see below).
-4. Run `docker compose up -d --build`. The first build takes a few minutes.
-5. Open `https://<your domain>`. Enter the setup token, then create the admin account (a password of at least 12 characters) and enrol 2FA by scanning the QR code with an authenticator app.
-6. Save the **recovery kit** (next section), tick "I saved it", and finish setup.
+1. **Let Dokploy read the repo.** In Dokploy, **Settings → Git → Add provider → GitHub**, create the app, then **Install GitHub App** and choose this repo.
+2. **Make the settings.** On your computer, in this repo's folder, with your VPS's address and your domain:
 
-Already running Postgres in other containers? See "Connecting the Postgres you already run" once you're set up.
+   ```
+   ssh root@<VPS address> mkdir -p /root/basaltdb
+   scp deploy/init.sh root@<VPS address>:/root/basaltdb/
+   ssh root@<VPS address> bash /root/basaltdb/init.sh db.example.com
+   ```
 
-## First install on your VPS (checklist)
+   It makes the passwords and keys, reads the addresses of Dokploy's network, and prints a block of settings. It also installs a small service that starts Basaltdb's databases after a reboot (see "After a reboot"). You can run it again safely: it keeps every value it made, in `/root/basaltdb/.env`.
+3. **Create the service.** In a Dokploy project, add a **Docker Compose** service (not Stack). In its **Settings → Source**, choose GitHub, this repo and the branch `main`, set the **Compose Path** to `./deploy/docker-compose.yml`, and turn **Autodeploy** off, so a push doesn't change a running install by itself.
+4. **Paste the settings** into the **Environment** tab and save. Leave **Create .env file** on. Before the first deploy, choose your Postgres versions (see "Choose Postgres versions").
+5. **Add the domain** under **Settings → Networking → Domains**: service `basalt-app`, your domain, port `8080`, HTTPS on with a Let's Encrypt certificate. It must be the domain you gave `init.sh`.
+6. Click **Deploy**. The first build takes a few minutes.
+7. Open `https://<your domain>`. Enter the setup token (`BASALT_SETUP_TOKEN` in the Environment tab), then create the admin account (a password of at least 12 characters) and enrol 2FA by scanning the QR code with an authenticator app.
+8. Save the **recovery kit** (next section), tick "I saved it", and finish setup.
+
+Already running Postgres, in Dokploy or in other containers? See "Connecting the Postgres you already run" once you're set up.
+
+## Before your live apps depend on it
 
 Work through this once, in order. Live apps move onto Basaltdb only at the end, after a backup has left the VPS.
 
-1. Clone the repo on the VPS: `git clone <your repo URL> /opt/basalt`, then `cd /opt/basalt/deploy`.
-2. Point the dashboard's domain at the VPS with a DNS **A record only** (no AAAA).
-3. Make sure nothing else uses ports 80 and 443. If a reverse proxy (nginx, Traefik, another Caddy) already holds them, stop it or move it first: Basaltdb's Caddy needs both ports to get its certificate.
-4. In `deploy/.env`, set `BASALT_PG_VERSIONS`, `BASALT_PG_PRIMARY_VERSION` and `COMPOSE_PROFILES` (see "Choose Postgres versions"), and `TZ`. Each enabled version uses roughly 100–150 MB of RAM at rest, so match the list to your VPS's memory.
-5. Run `bash init.sh`, then `docker compose up -d --build`.
-6. Open `https://<your domain>` and finish first-run setup. Save the recovery kit and the recovery codes.
-7. In **Settings → Backups**, set up **Cloudflare R2** (see "Backups" below): **Test connection**, then **Save**.
-8. Create a throwaway project, put a row in it, click **Back up now**, then **Restore as new** from that backup and check the row is there. Delete both projects afterwards.
-9. Wait for the first nightly run after saving R2 (03:00 in your `TZ`). That run writes Basaltdb's own data and the recovery list to the bucket, and `restore-from-storage` needs both to rebuild a lost VPS: until then the bucket holds only project backups. The next morning, check that **Settings → Backups** shows last night's run with the recovery list ✓.
-10. Only now move live apps onto Basaltdb.
+1. In **Settings → Backups**, set up **Cloudflare R2** (see "Backups" below): **Test connection**, then **Save**.
+2. Create a throwaway project, put a row in it, click **Back up now**, then **Restore as new** from that backup and check the row is there. Delete both projects afterwards.
+3. **Reboot the VPS once** (`reboot`). Two minutes later, the dashboard must open and **Server health** must show every server online. If not, see "After a reboot".
+4. Wait for the first nightly run after saving R2 (03:00 in your `TZ`). That run writes Basaltdb's own data and the recovery list to the bucket, and `restore-from-storage` needs both to rebuild a lost VPS: until then the bucket holds only project backups. The next morning, check that **Settings → Backups** shows last night's run with the recovery list ✓.
+5. Only now move live apps onto Basaltdb.
+
+## What to leave alone in Dokploy
+
+- **Cleaning up volumes** deletes every volume that no container uses. A Postgres version you turned off keeps its data in such a volume. The other cleanups (images, build cache, stopped containers) are fine.
+- **Deleting the service** with its volumes deletes every database in it.
+- **Pull latest images on deploy** (Settings → Deploy): leave it off, or a deploy can restart your databases.
+- **Networks** (Settings → Networking): Basaltdb's containers need the ones they have. Don't detach them from `dokploy-network`.
 
 ## Save the recovery kit
 
 The kit is `BASALT_SECRET_KEY`. Setup shows it with a copy button and will not finish until you confirm you saved it.
 
 - Put it **off the VPS**, for example in a password manager.
-- It also lives in `deploy/.env`, but a lost VPS takes that copy with it.
+- It is also in Dokploy's Environment tab and in `/root/basaltdb/.env`, but a lost VPS takes both with it.
 - Without it, the stored 2FA secrets and project passwords cannot be decrypted. Every secret would have to be reset from the dashboard.
 - Also store the 10 one-time recovery codes the setup page shows. Each works once, in place of a 6-digit code.
 
 ## Choose Postgres versions
 
-`deploy/.env` has three lines that work together:
+Three lines on Basaltdb's **Environment** tab in Dokploy work together. `init.sh` turns on Postgres 18 alone:
 
 ```
-BASALT_PG_VERSIONS=17,18
+BASALT_PG_VERSIONS=18
 BASALT_PG_PRIMARY_VERSION=18
-COMPOSE_PROFILES=pg17,pg18
+COMPOSE_PROFILES=pg18
 ```
+
+Each version uses roughly 100–150 MB of RAM at rest, so match the list to your VPS.
 
 - `BASALT_PG_VERSIONS`: the majors Basaltdb manages. Compose defines 17, 18 and 19.
 - `BASALT_PG_PRIMARY_VERSION`: the server that holds Basaltdb's own `basalt` database. Pick it at install and keep it.
 - `COMPOSE_PROFILES`: which containers Compose starts. It **must list `pg<major>` for every version in `BASALT_PG_VERSIONS`**, or Basaltdb waits for a server that never starts.
 
-To turn on another version, add it to both `BASALT_PG_VERSIONS` and `COMPOSE_PROFILES` (for example `18,19` and `pg18,pg19`), then run `docker compose up -d`. Settings → Postgres versions prints the exact lines. The dashboard never starts containers itself.
+To turn on another version, add it to both `BASALT_PG_VERSIONS` and `COMPOSE_PROFILES` (for example `17,18` and `pg17,pg18`), save, and click **Deploy**. Settings → Postgres versions prints the exact lines. The versions already on keep running.
 
-Each version has its own volume (`pg<major>_data`). Removing a version from `COMPOSE_PROFILES` does not stop a container that is already running. To turn one off, run `docker compose stop basalt-pg<major>`; the data stays in the volume.
+Each version has its own volume (`pg<major>_data`). Removing a version from `COMPOSE_PROFILES` does not stop a container that is already running. To turn one off, also stop its container on the service's **Containers** tab; the data stays in the volume.
 
-**Turn a version off only when it has no projects.** Its projects' apps lose their database the moment the container stops. Delete the version's projects in the dashboard first (Settings → Postgres versions shows each version’s project count), then remove it from both `BASALT_PG_VERSIONS` and `COMPOSE_PROFILES`, run `docker compose up -d`, and stop its container. If `BASALT_PG_VERSIONS` leaves out a version that still has projects, Basaltdb refuses to start and names the version: add it back to `BASALT_PG_VERSIONS` (and `pg<major>` to `COMPOSE_PROFILES`), then run `docker compose up -d`.
+**Turn a version off only when it has no projects.** Its projects' apps lose their database the moment the container stops. Delete the version's projects in the dashboard first (Settings → Postgres versions shows each version’s project count), then remove it from both `BASALT_PG_VERSIONS` and `COMPOSE_PROFILES`, deploy, and stop its container. If `BASALT_PG_VERSIONS` leaves out a version that still has projects, Basaltdb refuses to start and names the version: add it back to `BASALT_PG_VERSIONS` (and `pg<major>` to `COMPOSE_PROFILES`), then deploy.
 
 ## Networking
 
-- The dashboard is reachable **only through Caddy**. `basalt-app` sits on two project networks: `internal` (shared with the Postgres containers) and `edge` (shared with Caddy). It is deliberately not on `basalt_net`, so your own app containers cannot reach port 8080 directly. They could otherwise spoof `X-Forwarded-For` and get around the login throttle. Basaltdb trusts exactly one proxy hop: Caddy.
-- The Postgres containers sit on `internal` and `basalt_net`. Ports and who may connect are covered under "Ports and the firewall" and "Connecting apps" below.
+- **Dokploy's Traefik serves the dashboard**, with the domain and certificate you set in Dokploy. The dashboard publishes no port of its own.
+- **Everything in Dokploy shares one network**, `dokploy-network`, and so do the dashboard and its Postgres servers. That's how your apps reach their databases. It also means any app of yours can open the dashboard's port without going through Traefik, so Basaltdb believes only Traefik about who a visitor is. Anybody else counts as their own container, and can't get around the login throttle by making up addresses.
+- **The dashboard manages Postgres over a private network** that only Basaltdb's own containers are on. Postgres refuses the admin user from anywhere else.
 
-## Settings in `.env`
+## Settings
 
-`bash init.sh` fills these, and `.env.example` has a comment on every key. The ones M2 added:
+`init.sh` makes these, and `deploy/.env.example` has a comment on every key. They live on Basaltdb's **Environment** tab in Dokploy; **Deploy** applies a change.
 
 | Key | What it is for |
 | --- | --- |
+| `BASALT_PUBLIC_ORIGIN` | `https://` and the dashboard's domain, exactly as you open it. If you change the domain in Dokploy, change it here too, or every login is refused. |
 | `BASALT_PG_PORT_17`, `_18`, `_19` | The host port each Postgres server is published on (default 5417, 5418, 5419), IPv4 only. This is how apps hosted elsewhere reach a project. |
-| `BASALT_INTERNAL_SUBNET`, `BASALT_APP_INTERNAL_IP` | The private network between the dashboard and the Postgres containers, and the dashboard's fixed address in it. `basalt_admin` may log in only from that address; a project's own user may log in from it only into its own database (or a temporary `basalt_restore_<id>` copy during a restore). Change them only if Compose says "Pool overlaps" (see below). |
-| `BASALT_NET_SUBNET`, `BASALT_NET_GATEWAY` | The subnet and gateway of `basalt_net`. `init.sh` reads them from Docker; don't edit them by hand. |
-| `TZ` | Your VPS time zone, for example `Europe/Berlin` (M3). Nightly backups run at this zone's 03:00. |
+| `BASALT_INTERNAL_SUBNET`, `BASALT_APP_INTERNAL_IP` | The private network between the dashboard and the Postgres containers, and the dashboard's fixed address in it. `basalt_admin` may log in only from that address; a project's own user may log in from it only into its own database (or a temporary `basalt_restore_<id>` copy during a restore). Change them only if the deploy says "Pool overlaps" (see below). |
+| `BASALT_NET_SUBNET`, `BASALT_NET_GATEWAY` | The subnet and gateway of `dokploy-network`. `init.sh` reads them from Docker; don't edit them by hand. |
+| `BASALT_TRUST_PROXY` | The container name of the proxy in front. You need it only if yours isn't Dokploy's `dokploy-traefik`. |
+| `TZ` | Your time zone, for example `Africa/Lagos`. Nightly backups run at this zone's 03:00. `init.sh` takes the VPS's own. |
 
 ## Ports and the firewall
 
 - Each Postgres server is published on the VPS (`0.0.0.0:5417`, `:5418`, `:5419` by default), whether or not any project needs it.
 - Postgres itself decides who gets in. A project whose **internet access is off** is refused from the internet: its connection attempt fails with `pg_hba.conf rejects connection`. Turn internet access on for a project and Postgres lets that one project's user in, over TLS only, with its password.
 - Docker's published ports bypass UFW (Docker writes its own iptables rules ahead of it), so **don't rely on UFW to close them**. If you want the ports closed at the network edge, use your VPS provider's firewall.
-- At the provider's firewall, allow 5417–5419 only from the addresses of the hosts your outside apps run on. While no project has internet access on, you can close those ports there entirely: Docker apps on this VPS reach Postgres over `basalt_net` and don't use them.
+- At the provider's firewall, allow 5417–5419 only from the addresses of the hosts your outside apps run on. While no project has internet access on, you can close those ports there entirely: apps on this VPS reach Postgres over `dokploy-network` and don't use them.
 - Basaltdb never mounts the Docker socket.
 
 ## Connecting apps
 
 Each project has a connection URL and ready-made snippets (`.env`, Prisma, Drizzle, Node, psql) on its Overview page. Pick the case that matches where your app runs.
 
-**Docker apps on this VPS.** Join the external network `basalt_net` and use the "App on this VPS" URL (host `basalt-pg<major>`, port 5432). Internet access can stay off:
+**Apps in Dokploy on this VPS.** Copy the "App on this VPS" URL (host `basalt-pg<major>`, port 5432) into the app's Environment tab as `DATABASE_URL`, and deploy it. Internet access can stay off. In a Docker Compose service, Dokploy puts only the services with a domain on `dokploy-network`; add it to another one that needs the database, as below.
+
+**Other containers on this VPS.** Let them join `dokploy-network`:
 
 ```yaml
 services:
@@ -101,10 +120,11 @@ services:
     image: my-app
     environment:
       DATABASE_URL: postgresql://<user>:<password>@basalt-pg18:5432/<database>
-    networks: [basalt_net]
+    networks: [default, dokploy-network]
+    labels: { basalt.stack: "1" }   # so it is started after a reboot too (see "After a reboot")
 
 networks:
-  basalt_net:
+  dokploy-network:
     external: true
 ```
 
@@ -126,31 +146,32 @@ Turning internet access off takes effect at once: Postgres drops that project's 
 
 ## Connecting the Postgres you already run
 
-Basaltdb can manage databases in Postgres containers you already have on this VPS (Postgres 13 to 19). You get backups, restores, the SQL editor and health for them, and your apps keep the URL they use now. Connecting a server changes nothing on it.
+Basaltdb can manage databases in Postgres servers you already have on this VPS (Postgres 13 to 19). You get backups, restores, the SQL editor and health for them, and your apps keep the URL they use now. Connecting a server changes nothing on it.
 
-**1. Let the container join Basaltdb's private network.** In that container's own Compose file, add `basalt_internal` next to the networks it already has:
+**1. Make sure Basaltdb can reach it.**
 
-```yaml
-services:
-  old-db:
-    image: postgres:16
-    networks: [default, basalt_internal]   # keep what was there; "default" if there was no networks: line
+- **A database you made in Dokploy** is ready as it is. Open it in Dokploy and look at **Internal connection**.
+- **Any other container** has to join `dokploy-network` first. In its own Compose file, next to the networks it already has:
 
-networks:
-  basalt_internal:
-    external: true
-```
+  ```yaml
+  services:
+    old-db:
+      image: postgres:16
+      networks: [default, dokploy-network]   # keep what was there; "default" if there was no networks: line
+      labels: { basalt.stack: "1" }          # so it is started after a reboot too (see "After a reboot")
 
-Run `docker compose up -d` there. That recreates the container, so its apps lose their connection for a few seconds: pick a quiet time. **Check first that its data is in a volume**, because recreating a container without one loses the data. Its Compose file needs a `volumes:` line that ends in `/var/lib/postgresql/data` for Postgres 17 and older, or `/var/lib/postgresql` for 18 and newer.
+  networks:
+    dokploy-network:
+      external: true
+  ```
 
-For a container you started with `docker run`, use `docker network connect basalt_internal <container>`. That needs no restart, but you have to do it again if you ever recreate the container.
-
-It's this way round on purpose. If the dashboard joined your apps' network instead, every app there could reach its port without going through Caddy.
+  Run `docker compose up -d` there. That recreates the container, so its apps lose their connection for a few seconds: pick a quiet time. **Check first that its data is in a volume**, because recreating a container without one loses the data. Its Compose file needs a `volumes:` line that ends in `/var/lib/postgresql/data` for Postgres 17 and older, or `/var/lib/postgresql` for 18 and newer.
 
 **2. Connect it.** Open **Server health → Connect existing server**:
 
-- **Host:** the container's own name, as `docker ps` shows it (`myapp-db-1`, for example), not its service name in Compose. Two Compose files can both have a service called `db`, and that name would then lead to either of them. Basaltdb refuses a name that leads to more than one. **Port:** 5432, even if it's published under another number.
-- **Superuser and password:** the container's `POSTGRES_USER` (`postgres` if you never set it) and `POSTGRES_PASSWORD`. Basaltdb needs a superuser so a restore can put every owner and permission back. The login is stored encrypted, like your project passwords.
+- **Host:** for a database in Dokploy, the **Host** under Internal connection. For another container, its own name, as `docker ps` shows it (`myapp-db-1`, for example), not its service name in Compose. Two Compose files can both have a service called `db`, and that name would then lead to either of them. Basaltdb refuses a name that leads to more than one.
+- **Port:** 5432, even if it's published under another number.
+- **Superuser and password:** for a database in Dokploy, its **User** and **Password**. Otherwise the container's `POSTGRES_USER` (`postgres` if you never set it) and `POSTGRES_PASSWORD`. Basaltdb needs a superuser so a restore can put every owner and permission back. The login is stored encrypted, like your project passwords.
 
 **3. Pick databases.** The list shows each database with its size and owner. **Add** the ones to manage, and check **User your app connects as**: it's the user name in the app's `DATABASE_URL`. The database keeps its own name; only the project's name in Basaltdb follows Basaltdb's rules. The one called `postgres` isn't offered. If your app keeps its tables there, create a database for it and move them first.
 
@@ -166,8 +187,6 @@ What is different for these projects:
 - **Remove from Basaltdb** forgets the project. The database, its users and its data stay.
 - **If the VPS is lost**, `restore-from-storage` rebuilds Basaltdb's own projects only. These stay in the list, and you can restore their backups as new projects.
 - **The slowest query** shows only if that server already has `pg_stat_statements`. Basaltdb doesn't add it.
-
-The private network is small: about 8 of your own containers fit safely. For more, choose a larger range first (see "If Compose reports “Pool overlaps”" for how), for example `10.213.47.0/26`.
 
 ### Give an app its own login
 
@@ -286,7 +305,7 @@ Every project is backed up every night (03:00 in your `TZ`), and you can click *
 3. Copy the **Account ID**, **Access Key ID** and **Secret Access Key** into the page.
 4. Click **Test connection**, then **Save**.
 
-- The keys are typed only on that page, never into `.env`. Basaltdb keeps them encrypted in its own database and never shows the secret again.
+- The keys are typed only on that page, never into Dokploy. Basaltdb keeps them encrypted in its own database and never shows the secret again.
 - **Also save them in your password manager, next to the recovery kit.** If the VPS is lost, `restore-from-storage` asks for them, because the copy in Basaltdb's database is gone with the VPS.
 - Other S3-compatible services go under **Other S3**:
   - Backblaze B2: `https://s3.<region>.backblazeb2.com`, with the region as B2 shows it.
@@ -310,7 +329,7 @@ Restores log in as the project's own user, so nothing inside a backup can act wi
 
 ## Time zone and schedule
 
-`TZ` in `deploy/.env` sets the zone for the nightly run (for example `TZ=Europe/Berlin`) and is applied with `docker compose up -d`. You can change the time, switch nightly backups off for the whole server, or turn them off for one project (its Backups page). "Off" stops only the nightly run: **Back up now** and the automatic backups before a delete or a replace still happen. If Basaltdb was down at the scheduled time, it catches up when it starts.
+`TZ` on the Environment tab sets the zone for the nightly run (for example `TZ=Africa/Lagos`); **Deploy** applies it. You can change the time, switch nightly backups off for the whole server, or turn them off for one project (its Backups page). "Off" stops only the nightly run: **Back up now** and the automatic backups before a delete or a replace still happen. If Basaltdb was down at the scheduled time, it catches up when it starts.
 
 ## If the VPS is lost
 
@@ -318,8 +337,8 @@ Disaster recovery needs **cloud storage**: backups that were only on the VPS are
 
 On a new VPS:
 
-1. Install Basaltdb as in "Install". Before you run `init.sh`, create `deploy/.env` from `.env.example` and put the recovery-kit value in `BASALT_SECRET_KEY` (`init.sh` keeps a key that is already set). Set the same `BASALT_PG_VERSIONS`, `BASALT_PG_PRIMARY_VERSION`, `COMPOSE_PROFILES` and `TZ` as before.
-2. Run `bash init.sh`, then `docker compose up -d --build`.
+1. Install Dokploy, then follow "Install" up to step 5. On the Environment tab, **before the first deploy**, replace the value of `BASALT_SECRET_KEY` with the one from your recovery kit (and in `/root/basaltdb/.env`, so both agree). Set `BASALT_PG_VERSIONS`, `BASALT_PG_PRIMARY_VERSION`, `COMPOSE_PROFILES` and `TZ` as they were.
+2. Click **Deploy**, and open a terminal on the VPS (`ssh root@<VPS address>`) for the rest.
 3. **Don't open the setup page.** Recovery brings back your old admin account.
 4. Type the storage secret without it showing on screen or landing in your shell history:
 
@@ -330,12 +349,12 @@ On a new VPS:
 5. Run the recovery. For Cloudflare R2:
 
    ```
-   printf '%s\n' "$S3_SECRET" | docker compose exec -T basalt-app basalt restore-from-storage \
+   printf '%s\n' "$S3_SECRET" | docker exec -i $(docker ps -qf label=com.docker.compose.service=basalt-app) basalt restore-from-storage \
      --account-id <account id> --bucket <bucket> --access-key-id <access key id>
    ```
 
    For other S3 services, use `--endpoint <https://…>` and `--region <region>` instead of `--account-id`. Add `--prefix <folder/>` if you set a folder.
-6. `docker compose restart basalt-app`.
+6. Restart the dashboard: `docker restart $(docker ps -qf label=com.docker.compose.service=basalt-app)`.
 7. Sign in with your old password and authenticator.
 8. Point your apps (or their DNS) at the new VPS. Projects keep their names, users and passwords, so only the host changes.
 
@@ -343,13 +362,13 @@ What to expect:
 
 - The command refuses to run on an install that already has an account or projects, and it never overwrites a project database or user it finds already on a server.
 - If a project's Postgres version isn't turned on, it stops before changing anything and tells you which version to add.
-- If it stops partway (for example your SSH session drops), run the same command again, with the same storage and folder. It continues where it stopped and keeps the projects it already finished. Until it has finished, the dashboard waits instead of starting and says so in its log (`docker compose logs basalt-app`). The container stays up, so the same `docker compose exec` command still works, even after a reboot. Restart `basalt-app` only once the command prints “Restart the dashboard now”.
+- If it stops partway (for example your SSH session drops), run the same command again, with the same storage and folder. It continues where it stopped and keeps the projects it already finished. Until it has finished, the dashboard waits instead of starting and says so in its log (the service's **Logs** tab). The container stays up, so the same `docker exec` command still works, even after a reboot. Restart `basalt-app` only once the command prints “Restart the dashboard now”.
 
 **Lost the recovery kit too?** Add `--without-key`:
 
 - The recovery list's signature can't be checked then, so use it only with a bucket you control.
 - Projects get **new passwords**: copy each new URL from the dashboard into its app.
-- There is no admin account afterwards: open the setup page with the setup token from `deploy/.env` and set one up.
+- There is no admin account afterwards: open the setup page with the setup token from the Environment tab and set one up.
 
 **By hand, without Basaltdb.** Each backup is a standard `pg_dump` custom-format file. Download one from the dashboard (or the bucket) and restore it into an empty database as that database's own user:
 
@@ -357,90 +376,39 @@ What to expect:
 pg_restore --no-owner --no-acl --single-transaction --exit-on-error -d "<connection URL>" <file>.dump
 ```
 
-## If `basalt_net` is recreated
+## After a reboot
 
-Postgres's access rules are built from `basalt_net`'s real subnet and gateway. If you ever delete and recreate the network, run `bash init.sh` again (it records the new values), then `docker compose up -d`.
+Dokploy's network comes back a moment after Docker does. Docker tries to start each container only once, so the ones on that network, Basaltdb's databases included, can fail and stay down. Dokploy handles that for its own Traefik. For Basaltdb, `init.sh` installs a service that looks every minute for containers labelled `basalt.stack` that Docker failed to start, and starts them. A container you stopped yourself stays stopped.
 
-## If Compose reports "Pool overlaps"
+To see whether it's there and what it did:
 
-The private network uses a fixed subnet (`10.213.47.0/28`). If another network on the VPS already uses that range, change `BASALT_INTERNAL_SUBNET` and `BASALT_APP_INTERNAL_IP` in `deploy/.env` to a free `/28` and an address inside it, then run `docker compose up -d`.
+```
+systemctl list-timers basaltdb-boot.timer
+journalctl -u basaltdb-boot.service -b
+```
+
+If it isn't, run `bash /root/basaltdb/init.sh` as root again.
+
+## If `dokploy-network` is recreated
+
+Postgres's access rules are built from that network's real subnet and gateway. If you ever delete and recreate it, or reinstall Dokploy, run `bash /root/basaltdb/init.sh` again, copy the new `BASALT_NET_SUBNET` and `BASALT_NET_GATEWAY` lines into the Environment tab, and deploy. Until then your apps are refused.
+
+## If a deploy says "Pool overlaps"
+
+The private network uses a fixed subnet (`10.213.47.0/28`). If another network on the VPS already uses that range, change `BASALT_INTERNAL_SUBNET` and `BASALT_APP_INTERNAL_IP` on the Environment tab to a free `/28` and an address inside it, then deploy.
 
 ## Locked out?
 
-Lost your password or authenticator? `reset-admin` removes the admin account so first-run setup can be repeated (you enter the setup token from `deploy/.env` again and enrol a new password and 2FA):
+Lost your password or authenticator? `reset-admin` removes the admin account so first-run setup can be repeated (you enter the setup token from the Environment tab again and enrol a new password and 2FA). On the service's **Containers** tab in Dokploy, open a **Terminal** on `basalt-app` and run:
 
 ```
-docker compose exec basalt-app basalt reset-admin
+basalt reset-admin
 ```
 
-Locked out by too many wrong attempts? The login throttle lives in memory, so `docker compose restart basalt-app` clears it.
+Locked out by too many wrong attempts? The login throttle lives in memory, so **Restart** on `basalt-app`, in the same place, clears it.
 
-## Upgrading from M4
+## Updating
 
-Run these in `deploy/`:
+Push the new version to GitHub, then click **Deploy** in Dokploy. Database migrations run on start.
 
-```
-git pull
-docker compose up -d --build basalt-app
-```
-
-Only the dashboard restarts. There is nothing to change in `.env`. For what's new, see "Connecting the Postgres you already run", "Looking through tables" and "Monitoring".
-
-## Upgrading from M3
-
-Run these in `deploy/`:
-
-```
-git pull
-docker compose up -d --build basalt-app
-```
-
-Only the dashboard restarts, so your apps keep their connections. There is nothing to change in `.env`, and the Postgres servers don't need a restart. For what's new, see "Using the SQL editor", "Connecting the Postgres you already run", "Looking through tables" and "Monitoring".
-
-Coming from M2? Follow "Upgrading from M2" instead: it brings you to the newest version in one go.
-
-## Upgrading from M2
-
-Run these in `deploy/`:
-
-```
-git pull
-bash init.sh
-docker compose up -d --build
-```
-
-`init.sh` creates no new secrets. `up -d --build` also creates the new `backups` volume. No `down` is needed.
-
-Then restart each Postgres server once, so it picks up M3's access rules (restores log in as the project's own user). Without this, every restore is refused. Each restart drops that version's connections for a few seconds, so do it at a quiet time, one version at a time:
-
-```
-docker compose restart basalt-pg18
-docker compose restart basalt-pg17
-```
-
-Restart only the versions you run (the `pg…` names in `COMPOSE_PROFILES`). Then add `TZ=<your zone>` to `.env` (without it, nightly backups run at 03:00 UTC) and run `docker compose up -d` again, and set up backup storage (see "Backups").
-
-## Upgrading from M1
-
-Do this at a quiet time: `docker compose down` stops every database, so your apps lose their connections until `up` finishes. Run these in `deploy/`:
-
-```
-git pull
-bash init.sh
-docker compose down
-docker compose up -d --build
-```
-
-- `git pull` comes first: the old `init.sh` knows nothing about the new `basalt_net` values, and the old code would be rebuilt for nothing.
-- `init.sh` adds the new `basalt_net` values to `.env` and keeps everything already there.
-- The `down` is needed because the private network now has a fixed subnet, and Compose can't change a network that is in use. **Never add `-v`**: the volumes hold your data. A plain `down` keeps them.
-- After the upgrade the Postgres ports are published on all interfaces of the VPS (`0.0.0.0:5417` and so on). Postgres refuses projects whose internet access is off, but read "Ports and the firewall" above before you go on.
-
-## Upgrade
-
-```
-git pull
-docker compose up -d --build
-```
-
-Database migrations run on start. Minor Postgres releases arrive by bumping the pinned image tags in `deploy/docker-compose.yml`. Moving data to a newer Postgres major is a backup followed by a restore into that version's server.
+The dashboard restarts. Your databases keep running, and so do your apps' connections, unless the update changes the Postgres servers themselves (a newer minor release, say): then each restarts once, which takes a few seconds. Moving data to a newer Postgres major is a backup followed by a restore into that version's server.

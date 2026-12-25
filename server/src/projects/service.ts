@@ -389,7 +389,7 @@ export class ProjectService {
     return row;
   }
 
-  /** Ends the project's sessions from outside basalt_net. Runs only where the network is known (not in dev). */
+  /** Ends the project's sessions from outside dokploy-network. Runs only where the network is known (not in dev). */
   private async cutOff(project: ProjectRow): Promise<void> {
     const { pools, config } = this.o;
     if (!config.netSubnet || !config.netGateway) return;

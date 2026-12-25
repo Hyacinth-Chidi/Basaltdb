@@ -10,7 +10,7 @@ const HBA_REJECTS = /pg_hba\.conf rejects connection/;
 // The pg_hba.conf written by deploy/pg/entrypoint.sh, exercised from both sides: the test process connects
 // through the published port, so Postgres sees it arriving from the Docker gateway (it plays the dashboard
 // for rule 1 and an outside client for every other rule), and runPsql connects from a container inside the
-// same Docker network (it plays an app container on basalt_net).
+// same Docker network (it plays an app container on dokploy-network).
 describe('Postgres access rules (deploy/pg/entrypoint.sh)', () => {
   let managed: ManagedPg;
   const passwords = { app_a: generateProjectPassword(), app_b: generateProjectPassword() };
@@ -56,7 +56,7 @@ describe('Postgres access rules (deploy/pg/entrypoint.sh)', () => {
 
   it('rejects basalt_admin from another container', async () => {
     // The image creates a database named after POSTGRES_USER, so without the basalt_admin reject rule the
-    // sameuser rule would let any basalt_net container that knows the password in as the superuser.
+    // sameuser rule would let any dokploy-network container that knows the password in as the superuser.
     for (const db of ['postgres', 'basalt_admin']) {
       const r = await managed.runPsql(innerUrl('basalt_admin', managed.adminPassword, db), 'select 1');
       expect(r.exitCode, db).not.toBe(0);
@@ -72,13 +72,13 @@ describe('Postgres access rules (deploy/pg/entrypoint.sh)', () => {
     });
   });
 
-  it('lets a project role into its own database from inside basalt_net', async () => {
+  it('lets a project role into its own database from inside dokploy-network', async () => {
     const r = await managed.runPsql(innerUrl('app_a', passwords.app_a, 'app_a'), 'select current_user');
     expect(r).toMatchObject({ exitCode: 0, output: expect.stringContaining('app_a') });
   });
 
   it('asks for the password on the rules that let someone in (scram-sha-256, never trust)', async () => {
-    // The sameuser rule, from inside basalt_net.
+    // The sameuser rule, from inside dokploy-network.
     const r = await managed.runPsql(innerUrl('app_a', 'not-the-password', 'app_a'), 'select 1');
     expect(r.exitCode).not.toBe(0);
     expect(r.output).toMatch(/password authentication failed for user "app_a"/);

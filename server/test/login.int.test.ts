@@ -157,12 +157,33 @@ describe('login', () => {
     expect((await send('203.0.113.2', await freshCode(proxied, proxiedSecret))).statusCode).toBe(200);
   });
 
+  it('believes only the named proxy: another container on its network can’t make up addresses', async () => {
+    const named = await makeTestApp({ trustProxy: ['dokploy-traefik'], proxyLookup: async () => [{ address: '10.0.1.5' }] });
+    try {
+      await completeSetup(named);
+      const send = (from: string, xff: string) => named.app.inject({
+        method: 'POST', url: '/api/auth/login', remoteAddress: from, headers: { 'x-forwarded-for': xff },
+        payload: { username: 'owner', password: 'not the password', code: '000000' },
+      });
+      // An app: a new address every time, but one throttle.
+      const codes: number[] = [];
+      for (let i = 0; i < 6; i++) codes.push((await send('10.0.1.77', `203.0.113.${i}`)).statusCode);
+      expect(codes.at(-1)).toBe(429);
+      // Traefik: each visitor has their own.
+      for (let i = 0; i < 5; i++) await send('10.0.1.5', '203.0.113.50');
+      expect((await send('10.0.1.5', '203.0.113.50')).statusCode).toBe(429);
+      expect((await send('10.0.1.5', '203.0.113.51')).statusCode).toBe(401);
+    } finally {
+      await named.close();
+    }
+  });
+
   it('trusts exactly one proxy hop: a spoofed leftmost X-Forwarded-For entry does not escape the throttle', async () => {
     const send = (xff: string, code: string) => proxied.app.inject({
       method: 'POST', url: '/api/auth/login', remoteAddress: '172.18.0.5', headers: { 'x-forwarded-for': xff },
       payload: { username: 'owner', password: PW, code },
     });
-    // Caddy appends the real client IP (rightmost); whatever the client put to its left is attacker-controlled.
+    // The proxy appends the real client IP (rightmost); whatever the client put to its left is attacker-controlled.
     for (let i = 0; i < 5; i++) await send(`spoof${i}.a.a.a, 203.0.113.9`, '000000');
     expect((await send('b.b.b.b, 203.0.113.9', await freshCode(proxied, proxiedSecret))).statusCode).toBe(429);
     expect((await send('b.b.b.b, 203.0.113.10', await freshCode(proxied, proxiedSecret))).statusCode).toBe(200);

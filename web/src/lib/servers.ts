@@ -20,7 +20,7 @@ export function enabledManagedServers(servers: ServerView[]): ServerView[] {
 }
 
 /**
- * The two deploy/.env lines that turn on the lowest version that isn't on yet, given the versions that are.
+ * The two settings that turn on the lowest version that isn't on yet, given the versions that are.
  * Null when every version the Compose file defines is already on.
  */
 export function turnOnVersionLines(enabled: number[]): { major: number; env: string } | null {

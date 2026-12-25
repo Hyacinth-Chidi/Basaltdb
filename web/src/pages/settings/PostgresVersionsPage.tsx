@@ -3,7 +3,7 @@ import { ServerStatus } from '../../components/servers/ServerStatus';
 import { Badge, CodeBlock, PageHeader } from '../../components/ui';
 import { plural } from '../../lib/format';
 import { COMPOSE_PG_VERSIONS, enabledManagedServers, turnOnVersionLines } from '../../lib/servers';
-import { Code, Row, Section } from './parts';
+import { Row, Section } from './parts';
 
 function StepNumber({ n }: { n: number }) {
   return (
@@ -28,25 +28,24 @@ function TurnOnVersionHelp({ enabled }: { enabled: number[] }) {
       ) : (
         <>
           <p className="mt-1 text-md text-muted">
-            Versions are turned on in the config file, not from the browser, and a version can be turned off only when it has no projects. For example, Postgres {lines.major}:
+            Versions are turned on in Dokploy, not here, and a version can be turned off only when it has no projects. For example, Postgres {lines.major}:
           </p>
           <ol className="mt-3 flex flex-col gap-3">
             <li className="flex gap-2.5">
               <StepNumber n={1} />
               <div className="flex min-w-0 flex-1 flex-col gap-2">
                 <p>
-                  Add it to <Code>BASALT_PG_VERSIONS</Code> and <Code>COMPOSE_PROFILES</Code> in <Code>deploy/.env</Code>.
+                  In Dokploy, open Basaltdb’s <strong className="font-semibold text-strong">Environment</strong> tab and change these two lines.
                 </p>
-                <CodeBlock code={lines.env} label="deploy/.env lines" />
+                <CodeBlock code={lines.env} label="Environment lines" />
               </div>
             </li>
             <li className="flex gap-2.5">
               <StepNumber n={2} />
               <div className="flex min-w-0 flex-1 flex-col gap-2">
                 <p>
-                  Run <Code>docker compose up -d</Code> in <Code>deploy/</Code>.
+                  Save, then click <strong className="font-semibold text-strong">Deploy</strong>. The versions that are already on keep running.
                 </p>
-                <CodeBlock code="docker compose up -d" label="Command" />
               </div>
             </li>
           </ol>

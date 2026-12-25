@@ -88,7 +88,7 @@ export interface TestApp {
  * `await app.ready()`. `storeFor`: how BackupService reaches cloud storage (default: a real ObjectStore).
  */
 export async function makeTestApp(
-  opts: { staticDir?: string; trustProxy?: boolean; storeFor?: (c: RemoteConfig) => ObjectStore; adoptedDb?: AdoptedDb;
+  opts: { staticDir?: string; trustProxy?: Config['trustProxy']; proxyLookup?: AppDeps['proxyLookup']; storeFor?: (c: RemoteConfig) => ObjectStore; adoptedDb?: AdoptedDb;
     /** Where a connected server's host name leads (ConnectedServersOptions.lookup). */
     lookup?: ConnectedServersOptions['lookup'] } = {},
 ): Promise<TestApp> {
@@ -161,6 +161,7 @@ export async function makeTestApp(
       scheduler, backupSettings, sql,
       clock: () => clock.now(),
       logger: false,
+      ...(opts.proxyLookup ? { proxyLookup: opts.proxyLookup } : {}),
     };
     const app = await buildApp(deps);
     const p = pool;

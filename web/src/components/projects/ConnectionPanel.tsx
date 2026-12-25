@@ -160,7 +160,7 @@ export function ConnectionPanel({ info: infoProp, password, projectName, adopted
           {unknown ? 'Basaltdb doesn’t know this password yet. ' : ''}This is how Basaltdb reaches the database. Your app keeps the URL it already has.
         </p>
       ) : (
-        mode === 'vps' && <p className="text-xs text-muted">Your app’s container must join the basalt_net network.</p>
+        mode === 'vps' && <p className="text-xs text-muted">Works as it is for apps in Dokploy. Any other container has to join the dokploy-network network.</p>
       )}
       {mode === 'elsewhere' && display !== null && (
         <p className="text-xs text-muted">
