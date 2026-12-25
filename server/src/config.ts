@@ -8,6 +8,8 @@ export interface Config {
   pgPublishedPorts: Record<number, number>; hbaDir: string | null; netSubnet: string | null; netGateway: string | null;
   metaDatabase: string; staticDir: string | null; diskPath: string; procRoot: string;
   localBackupDir: string;
+  /** Where the Postgres 16 client is (pg-tools.ts, usesOldClient). Null: the one on the PATH serves every version. */
+  oldPgToolsDir: string | null;
 }
 
 export class ConfigError extends Error {
@@ -168,5 +170,6 @@ export function loadConfig(
     diskPath: optional('BASALT_DISK_PATH') ?? '/',
     procRoot: optional('BASALT_PROC_ROOT') ?? '/proc',
     localBackupDir: optional('BASALT_LOCAL_BACKUP_DIR') ?? '/var/lib/basalt/backups',
+    oldPgToolsDir: optional('BASALT_OLD_PG_TOOLS_DIR') ?? null,
   };
 }

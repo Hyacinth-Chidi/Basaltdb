@@ -154,7 +154,7 @@ function faultyPools(fails: (sql: string, via: Via) => boolean | 'after'): Admin
       return typeof v === 'function' ? v.bind(t) : v;
     },
   });
-  return { get: (major: number) => guard(pools.get(major), 'pool') } as unknown as AdminPools;
+  return { get: (major: number) => guard(pools.get(major), 'pool'), verify: async () => {} } as unknown as AdminPools;
 }
 
 const RENAME_RESTORED = /^ALTER DATABASE "basalt_restore_\d+" RENAME TO/;

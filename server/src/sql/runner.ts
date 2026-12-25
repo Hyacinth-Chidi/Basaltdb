@@ -47,7 +47,7 @@ export async function signalSession(pool: pg.Pool, s: RunSession, how: keyof typ
   const { rows } = await pool.query<{ ok: boolean | null }>(
     `select pg_catalog.${SIGNALS[how]}(a.pid) as ok from pg_catalog.pg_stat_activity a
      where a.pid operator(pg_catalog.=) $1 and a.usename operator(pg_catalog.=) $2
-       and pg_catalog.extract('epoch', a.backend_start) operator(pg_catalog.=) $3::pg_catalog.numeric`,
+       and extract(epoch from a.backend_start) operator(pg_catalog.=) $3::pg_catalog.numeric`,
     [s.pid, s.role, s.startedAt],
   );
   return rows.some((r) => r.ok === true);
@@ -205,7 +205,7 @@ export class SqlRunner {
     });
     try {
       const [me] = await extendedQuery(client,
-        `select pg_catalog.pg_backend_pid()::pg_catalog.text, pg_catalog.extract('epoch', a.backend_start)::pg_catalog.text
+        `select pg_catalog.pg_backend_pid()::pg_catalog.text, extract(epoch from a.backend_start)::pg_catalog.text
          from pg_catalog.pg_stat_activity a where a.pid operator(pg_catalog.=) pg_catalog.pg_backend_pid()`).catch(() => []);
       if (me?.[0] && me[1]) run.session = { pid: Number(me[0]), startedAt: me[1], role: target.login.user };
       const out = await this.execute(client, stmts, input, run);

@@ -8,7 +8,7 @@ import { NATIVE_PG_HOME, nativeTemplate, nativeTool, TEMPLATE_PASSWORD } from '.
 /** Vitest global setup without Docker: initdb runs once per version, and each test server starts from a copy of its result. */
 export default async function setup(): Promise<void> {
   if (!NATIVE_PG_HOME) return;
-  await Promise.all([17, 18, 19].map(async (major) => {
+  await Promise.all([13, 16, 17, 18, 19].map(async (major) => {
     const dir = nativeTemplate(major);
     if (existsSync(dir)) return;
     const partial = `${dir}.partial`;

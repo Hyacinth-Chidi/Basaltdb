@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { COMPOSE_PG_VERSIONS } from '../../web/src/lib/servers.js';
+import { OLD_CLIENT } from '../src/backups/pg-tools.js';
 import { MINIO_IMAGE, PG_IMAGES } from './helpers/images.js';
 import { MANAGED_PG_COMMAND } from './helpers/managed-pg.js';
 
@@ -164,6 +165,13 @@ describe('Dockerfile drift guard', () => {
     const newest = Math.max(...COMPOSE_PG_VERSIONS);
     const runtimeStage = dockerfile.slice(dockerfile.lastIndexOf('\nFROM '));
     expect(runtimeStage).toMatch(new RegExp(`apt-get install [^&]*\\bpostgresql-client-${newest}\\b`));
+  });
+
+  it('installs the old client too, where the app looks for it, and puts the newest one first on the PATH', () => {
+    const newest = Math.max(...COMPOSE_PG_VERSIONS);
+    const runtimeStage = dockerfile.slice(dockerfile.lastIndexOf('\nFROM '));
+    expect(runtimeStage).toMatch(new RegExp(`apt-get install [^&]*\\bpostgresql-client-${OLD_CLIENT}\\b`));
+    expect(runtimeStage).toContain(`ENV PATH=/usr/lib/postgresql/${newest}/bin:$PATH BASALT_OLD_PG_TOOLS_DIR=/usr/lib/postgresql/${OLD_CLIENT}/bin`);
   });
 
   it('creates the backups folder owned by the app user before switching to it, so a new volume starts writable', () => {

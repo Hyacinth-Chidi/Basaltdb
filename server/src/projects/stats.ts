@@ -76,12 +76,25 @@ async function timeboxed<T>(client: pg.ClientBase, fn: () => Promise<T>): Promis
   }
 }
 
-export async function timeboxedOnPool<T>(pool: pg.Pool, fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
+/** A server that stopped answering without closing the connection can't time anything out itself: given up on after this long. */
+const NO_ANSWER_MS = 10_000;
+
+export async function timeboxedOnPool<T>(pool: pg.Pool, fn: (c: pg.PoolClient) => Promise<T>, noAnswerMs = NO_ANSWER_MS): Promise<T> {
   const client = await pool.connect();
+  let timer: NodeJS.Timeout | undefined;
+  let silent: Error | undefined;
+  const work = timeboxed(client, () => fn(client));
+  work.catch(() => {}); // once given up on, its error has nobody to go to
   try {
-    return await timeboxed(client, () => fn(client));
+    return await Promise.race([work, new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        silent = new Error(`no answer within ${noAnswerMs / 1000} s`);
+        reject(silent);
+      }, noAnswerMs);
+    })]);
   } finally {
-    client.release();
+    clearTimeout(timer);
+    client.release(silent); // with an error, the pool closes the connection
   }
 }
 

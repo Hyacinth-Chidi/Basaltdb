@@ -6,7 +6,7 @@ import { quoteIdent } from '../db/meta.js';
  * are the owner's, so the replacement copies them; and since its login may be a superuser, which no connection limit
  * stops, its app is paused by moving the database out of the way instead.
  */
-const TEMP_RE = /^basalt_(restore|old)_[0-9]+$/;
+const TEMP_RE = /^basalt_(restore|old|hold)_[0-9]+$/;
 
 function temp(name: string): string {
   if (!TEMP_RE.test(name)) throw new Error(`invalid temporary database name: ${name}`);
@@ -116,37 +116,109 @@ const endSessions = (client: pg.ClientBase | pg.Pool, db: string): Promise<unkno
 );
 
 /**
- * Pauses the app: `live` stops taking connections, its sessions are ended, and it is renamed to `old`, where Basalt can
- * still read it. A failure can leave it under either name (putBackAdopted).
+ * The names a replace moves databases between. `hold`: an empty database that keeps the live name taken while the live
+ * one is away, because an app that finds its database missing may make a new one (`prisma migrate deploy` does), and
+ * that one would then be taken for the real one. `found`: where such a database goes if there is one all the same.
  */
-export async function moveAway(pool: pg.Pool, p: { live: string; old: string }): Promise<void> {
-  const live = quoteIdent(p.live);
-  const old = temp(p.old);
-  await pool.query(`ALTER DATABASE ${live} WITH ALLOW_CONNECTIONS false`);
-  await endSessions(pool, p.live);
-  // The rename waits up to 5 s for those sessions to go, then fails.
-  await pool.query(`ALTER DATABASE ${live} RENAME TO ${old}`);
-  await pool.query(`ALTER DATABASE ${old} WITH ALLOW_CONNECTIONS true`);
+export interface SwapNames { live: string; temp: string; old: string; hold: string; found: string }
+/** Which database is which, by the ids Postgres gave them: names change hands here, ids don't. */
+export interface SwapOids { live: number; temp: number; hold: number }
+
+async function oidOf(on: pg.ClientBase | pg.Pool, name: string): Promise<number | null> {
+  const { rows } = await on.query<{ oid: number }>('select oid from pg_database where datname = $1', [name]);
+  return rows[0]?.oid ?? null;
 }
 
-/** `incoming` takes the live name. */
-export async function moveIn(pool: pg.Pool, p: { incoming: string; live: string }): Promise<void> {
-  await endSessions(pool, p.incoming);
-  await pool.query(`ALTER DATABASE ${temp(p.incoming)} RENAME TO ${quoteIdent(p.live)}`);
-}
-
-/** Undoes moveAway, however far it got: the live database under its own name, taking connections. */
-export async function putBackAdopted(pool: pg.Pool, p: { live: string; old: string }): Promise<void> {
-  const { rows } = await pool.query<{ datname: string }>('select datname::text from pg_database where datname in ($1, $2)', [p.live, p.old]);
-  const there = new Set(rows.map((r) => r.datname));
-  if (!there.has(p.live)) {
-    if (!there.has(p.old)) throw new Error(`neither ${p.live} nor ${p.old} exists`);
-    await endSessions(pool, p.old);
-    await pool.query(`ALTER DATABASE ${temp(p.old)} RENAME TO ${quoteIdent(p.live)}`);
+async function transaction(pool: pg.Pool, fn: (c: pg.PoolClient) => Promise<void>): Promise<void> {
+  const client = await pool.connect();
+  let broken: Error | undefined;
+  try {
+    await client.query('BEGIN');
+    try {
+      await fn(client);
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK').catch((re: Error) => { broken = re; });
+      throw e;
+    }
+  } finally {
+    client.release(broken);
   }
-  await pool.query(`ALTER DATABASE ${quoteIdent(p.live)} WITH ALLOW_CONNECTIONS true`);
+}
+
+/** Inside the transaction that renames: each name now belongs to the database it should, or nothing is renamed. */
+async function expectAt(c: pg.ClientBase, at: Array<[name: string, oid: number]>): Promise<void> {
+  for (const [name, oid] of at) {
+    if (await oidOf(c, name) !== oid) throw new Error(`another database has taken the name ${name}`);
+  }
+}
+
+/** Makes `hold`, while the app keeps running, and notes which database is which. */
+export async function prepareSwap(pool: pg.Pool, n: SwapNames): Promise<SwapOids> {
+  await pool.query(`CREATE DATABASE ${temp(n.hold)} TEMPLATE template0 ALLOW_CONNECTIONS false`);
+  const [live, incoming, hold] = await Promise.all([oidOf(pool, n.live), oidOf(pool, n.temp), oidOf(pool, n.hold)]);
+  if (live === null || incoming === null || hold === null) throw new Error(`${n.live}, ${n.temp} or ${n.hold} isn't there any more`);
+  return { live, temp: incoming, hold };
+}
+
+/**
+ * Pauses the app: `live` stops taking connections, its sessions are ended, and in one step it becomes `old`, where
+ * Basalt can still read it, and `hold`, which takes no connections, takes its name. Undone by putBackAdopted.
+ */
+export async function moveAway(pool: pg.Pool, n: SwapNames, oids: SwapOids): Promise<void> {
+  await pool.query(`ALTER DATABASE ${quoteIdent(n.live)} WITH ALLOW_CONNECTIONS false`);
+  await endSessions(pool, n.live);
+  await transaction(pool, async (c) => {
+    // A rename waits up to 5 s for the database's sessions to go, then fails.
+    await c.query(`ALTER DATABASE ${quoteIdent(n.live)} RENAME TO ${temp(n.old)}`);
+    await c.query(`ALTER DATABASE ${temp(n.hold)} RENAME TO ${quoteIdent(n.live)}`);
+    await c.query(`ALTER DATABASE ${temp(n.old)} WITH ALLOW_CONNECTIONS true`);
+    await expectAt(c, [[n.old, oids.live], [n.live, oids.hold]]);
+  });
+}
+
+/** `temp` takes the live name from `hold`, in one step. */
+export async function moveIn(pool: pg.Pool, n: SwapNames, oids: SwapOids): Promise<void> {
+  await endSessions(pool, n.temp);
+  await transaction(pool, async (c) => {
+    await c.query(`ALTER DATABASE ${quoteIdent(n.live)} RENAME TO ${temp(n.hold)}`);
+    await c.query(`ALTER DATABASE ${temp(n.temp)} RENAME TO ${quoteIdent(n.live)}`);
+    await expectAt(c, [[n.hold, oids.hold], [n.live, oids.temp]]);
+  });
+}
+
+/** Whether moveIn went through, whatever it reported. */
+export async function movedIn(pool: pg.Pool, n: SwapNames, oids: SwapOids): Promise<boolean> {
+  return await oidOf(pool, n.live) === oids.temp;
+}
+
+/**
+ * Undoes moveAway, however far it got: the live database under its own name, taking connections. True when somebody
+ * else's database had the name: it is kept, as `found`.
+ */
+export async function putBackAdopted(pool: pg.Pool, n: SwapNames, oids: SwapOids): Promise<boolean> {
+  const { rows: [real] } = await pool.query<{ name: string }>('select datname::text as name from pg_database where oid = $1', [oids.live]);
+  if (!real) throw new Error(`the database that was ${n.live} isn't on the server any more`);
+  let found = false;
+  if (real.name !== n.live) {
+    const holder = await oidOf(pool, n.live);
+    found = holder !== null && holder !== oids.hold;
+    if (found) {
+      await pool.query(`ALTER DATABASE ${quoteIdent(n.live)} WITH ALLOW_CONNECTIONS false`);
+      await endSessions(pool, n.live);
+    }
+    await endSessions(pool, real.name);
+    await transaction(pool, async (c) => {
+      if (holder !== null) await c.query(`ALTER DATABASE ${quoteIdent(n.live)} RENAME TO ${quoteIdent(found ? n.found : n.hold)}`);
+      if (found) await c.query(`ALTER DATABASE ${quoteIdent(n.found)} WITH ALLOW_CONNECTIONS true`);
+      await c.query(`ALTER DATABASE ${quoteIdent(real.name)} RENAME TO ${quoteIdent(n.live)}`);
+      await expectAt(c, [[n.live, oids.live], ...(holder === null ? [] : [[found ? n.found : n.hold, holder] as [string, number]])]);
+    });
+  }
+  await pool.query(`ALTER DATABASE ${quoteIdent(n.live)} WITH ALLOW_CONNECTIONS true`);
+  return found;
 }
 
 /** Injectable so tests can fail a single step. */
-export const adoptedDb = { createLike, dressLike, moveAway, moveIn, putBackAdopted };
+export const adoptedDb = { createLike, dressLike, prepareSwap, moveAway, moveIn, movedIn, putBackAdopted };
 export type AdoptedDb = typeof adoptedDb;

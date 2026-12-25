@@ -9,6 +9,8 @@ import { csrfToken, deleteProjects, expectStatus, setUpAndSignIn, test, watchCon
  */
 const EXISTING = process.env.E2E_EXISTING_SERVER;
 const [HOST = '', PORT = '', SUPERUSER = '', SUPERUSER_PASSWORD = ''] = (EXISTING ?? '').split(':');
+/** Another server with the same superuser, login and database as EXISTING, as if they had been moved there. */
+const MOVED = process.env.E2E_MOVED_SERVER;
 const RUN = Date.now().toString(36);
 const SERVER = `old-${RUN}`;
 const NAME = `e2e-m5-${RUN}`;
@@ -103,6 +105,25 @@ test.describe.serial('M5: a Postgres you already run', () => {
     await page.getByRole('navigation', { name: 'Project' }).getByRole('link', { name: 'Settings' }).click();
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     await shot('settings');
+  });
+
+  test('moving to another server asks for the password, then to confirm', async () => {
+    test.skip(!MOVED, 'needs E2E_MOVED_SERVER');
+    const [host = '', port = '', , password = ''] = MOVED!.split(':');
+    await page.getByRole('navigation', { name: 'Server' }).getByRole('link', { name: 'Server health' }).click();
+    await page.getByRole('button', { name: 'Edit connection' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Edit connection' });
+    await dialog.getByLabel('Host').fill(host);
+    await dialog.getByLabel('Port').fill(port);
+    await expect(dialog.getByText('Enter it again to change the host or port.')).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+    await dialog.getByLabel('Password').fill(password);
+    expectStatus(page, 409);
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(dialog.getByRole('alert')).toContainText('a different Postgres server');
+    await shot('moved');
+    await dialog.getByRole('button', { name: 'My databases moved there' }).click();
+    await expect(dialog).toBeHidden();
   });
 
   test('disconnects the server once its projects are removed; its database stays', async () => {

@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import type { Config, PgEndpoint } from '../config.js';
 import { PINNED_SEARCH_PATH } from '../servers/admin-pools.js';
@@ -242,7 +243,15 @@ export class StoppablePgTools implements PgTools {
   }
 }
 
-/** Runs the tools installed in this container (postgresql-client-<newest>) against config.pgEndpoints[major]. */
+/**
+ * Which client's tools a server gets: the newest, except that a server older than 17 needs the 16 ones, because
+ * pg_restore from 17 on always sends a setting (transaction_timeout) that older servers refuse. Only connected servers
+ * are that old. One client makes and restores a server's backups, since pg_restore can't read a newer pg_dump's archive.
+ */
+export const OLD_CLIENT = 16;
+export const usesOldClient = (major: number): boolean => major <= OLD_CLIENT;
+
+/** Runs the tools installed in this container (the newest postgresql-client, and postgresql-client-16) against config.pgEndpoints[major]. */
 export class LocalPgTools implements PgTools {
   constructor(private readonly config: Config) {}
 
@@ -251,6 +260,7 @@ export class LocalPgTools implements PgTools {
     if (!endpoint) throw new Error(`No Postgres endpoint configured for version ${target.major}`);
     const login = target.login ?? { user: this.config.pgAdminUser, password: this.config.pgAdminPassword };
     const env = toolEnv(endpoint, login.user, login.password, target.database);
-    return spawnTool(tool, tool, toolArgs(target, args), env);
+    const dir = usesOldClient(target.major) ? this.config.oldPgToolsDir : null;
+    return spawnTool(tool, dir === null ? tool : path.join(dir, tool), toolArgs(target, args), env);
   }
 }

@@ -23,6 +23,11 @@ describe('loadConfig', () => {
     expect(c.secretKey.length).toBe(32);
     expect(c.staticDir).toBeNull();
   });
+  it('oldPgToolsDir is only what BASALT_OLD_PG_TOOLS_DIR says', () => {
+    expect(loadConfig(base).oldPgToolsDir).toBeNull();
+    expect(loadConfig({ ...base, BASALT_OLD_PG_TOOLS_DIR: '/usr/lib/postgresql/16/bin' }).oldPgToolsDir).toBe('/usr/lib/postgresql/16/bin');
+  });
+
   it('localBackupDir defaults to /var/lib/basalt/backups and follows BASALT_LOCAL_BACKUP_DIR', () => {
     expect(loadConfig(base).localBackupDir).toBe('/var/lib/basalt/backups');
     expect(loadConfig({ ...base, BASALT_LOCAL_BACKUP_DIR: '/data/b' }).localBackupDir).toBe('/data/b');

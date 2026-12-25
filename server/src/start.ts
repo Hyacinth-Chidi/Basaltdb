@@ -94,7 +94,7 @@ export async function startServer(
   let projects: ProjectService | undefined;
   let runner: SqlRunner | undefined;
   let metrics: MetricsSampler | undefined;
-  const connected: ConnectedServers = new ConnectedServers({ meta, config, pools: () => pools });
+  const connected: ConnectedServers = new ConnectedServers({ meta, config, pools: () => pools, busy: (name) => queue.busy(name) });
   const pools: AdminPools = new AdminPools(config, connected);
   // Stopped at shutdown: a running pg_dump or pg_restore is killed and no job starts after it.
   const tools = new StoppablePgTools(opts.tools ?? new LocalPgTools(config));

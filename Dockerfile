@@ -10,13 +10,14 @@ RUN npm ci \
 FROM node:26.15-bookworm-slim
 ENV NODE_ENV=production
 # pg_dump and pg_restore for backups: the newest client (server/test/compose.test.ts keeps it at the newest version
-# Compose runs) reads and writes every older server. The PGDG key comes over HTTPS; apt then checks every package list
+# Compose runs), and the 16 one for servers up to 16 that the owner connects: newer pg_restores send them a setting they
+# refuse (server/src/backups/pg-tools.ts, usesOldClient). The PGDG key comes over HTTPS; apt then checks every package list
 # against it, so the repository itself can be plain http like Debian's own, and no download tools are installed.
 ADD --chmod=644 https://www.postgresql.org/media/keys/ACCC4CF8.asc /usr/share/keyrings/apt.postgresql.org.asc
 RUN echo 'deb [signed-by=/usr/share/keyrings/apt.postgresql.org.asc] http://apt.postgresql.org/pub/repos/apt bookworm-pgdg main' \
       > /etc/apt/sources.list.d/pgdg.list \
  && apt-get update \
- && apt-get install -y --no-install-recommends postgresql-client-19 \
+ && apt-get install -y --no-install-recommends postgresql-client-19 postgresql-client-16 \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
@@ -25,6 +26,8 @@ COPY --from=build /app/server/package.json ./server/package.json
 COPY --from=build /app/shared ./shared
 COPY --from=build /app/web/dist ./web/dist
 ENV BASALT_STATIC_DIR=/app/web/dist
+# Straight to the 19 tools, whatever else is installed.
+ENV PATH=/usr/lib/postgresql/19/bin:$PATH BASALT_OLD_PG_TOOLS_DIR=/usr/lib/postgresql/16/bin
 RUN printf '#!/bin/sh\nexec node /app/server/dist/cli/index.js "$@"\n' > /usr/local/bin/basalt \
  && chmod +x /usr/local/bin/basalt \
  && mkdir -p /var/lib/basalt/backups \

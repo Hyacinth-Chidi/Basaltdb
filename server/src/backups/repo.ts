@@ -1,5 +1,6 @@
 import type pg from 'pg';
 import type { BackupKind, BackupStatus, RestoreStep } from '@basalt/shared';
+import type { SwapOids } from '../projects/adopted-db.js';
 
 export interface BackupRow {
   id: number; projectId: number | null; projectName: string | null; dbName: string; roleName: string | null;
@@ -183,21 +184,25 @@ export interface RestoreJobRow {
   id: number; backupId: number; mode: RestoreMode; sourceProjectId: number | null; targetProjectId: number | null;
   targetName: string; status: BackupStatus; step: RestoreStep; tempDb: string | null; oldDb: string | null;
   preBackupId: number | null; error: string | null; startedAt: Date; finishedAt: Date | null;
+  /** A replace over an adopted database: recorded before that is moved. */
+  oids: SwapOids | null;
 }
 export interface NewRestoreJob {
   backupId: number; mode: RestoreMode; sourceProjectId: number | null; targetProjectId: number | null; targetName: string;
 }
-export interface RestoreStepExtra { tempDb?: string; oldDb?: string; preBackupId?: number; targetProjectId?: number }
+export interface RestoreStepExtra { tempDb?: string; oldDb?: string; preBackupId?: number; targetProjectId?: number; oids?: SwapOids }
 
 interface RawJob {
   id: number; backup_id: number; mode: RestoreMode; source_project_id: number | null; target_project_id: number | null;
   target_name: string; status: BackupStatus; step: RestoreStep; temp_db: string | null; old_db: string | null;
   pre_backup_id: number | null; error: string | null; started_at: Date; finished_at: Date | null;
+  live_oid: number | null; temp_oid: number | null; hold_oid: number | null;
 }
 const toJob = (r: RawJob): RestoreJobRow => ({
   id: r.id, backupId: r.backup_id, mode: r.mode, sourceProjectId: r.source_project_id, targetProjectId: r.target_project_id,
   targetName: r.target_name, status: r.status, step: r.step, tempDb: r.temp_db, oldDb: r.old_db,
   preBackupId: r.pre_backup_id, error: r.error, startedAt: r.started_at, finishedAt: r.finished_at,
+  oids: r.live_oid === null || r.temp_oid === null || r.hold_oid === null ? null : { live: r.live_oid, temp: r.temp_oid, hold: r.hold_oid },
 });
 
 export class RestoreJobRepo {
@@ -220,9 +225,13 @@ export class RestoreJobRepo {
   setStep(id: number, step: RestoreStep, extra: RestoreStepExtra = {}): Promise<RestoreJobRow> {
     return this.one(
       `update restore_job set step = $2, temp_db = coalesce($3, temp_db), old_db = coalesce($4, old_db),
-                              pre_backup_id = coalesce($5, pre_backup_id), target_project_id = coalesce($6, target_project_id)
+                              pre_backup_id = coalesce($5, pre_backup_id), target_project_id = coalesce($6, target_project_id),
+                              live_oid = coalesce($7, live_oid), temp_oid = coalesce($8, temp_oid), hold_oid = coalesce($9, hold_oid)
        where id = $1 returning *`,
-      [id, step, extra.tempDb ?? null, extra.oldDb ?? null, extra.preBackupId ?? null, extra.targetProjectId ?? null],
+      [
+        id, step, extra.tempDb ?? null, extra.oldDb ?? null, extra.preBackupId ?? null, extra.targetProjectId ?? null,
+        extra.oids?.live ?? null, extra.oids?.temp ?? null, extra.oids?.hold ?? null,
+      ],
     );
   }
 

@@ -2,17 +2,22 @@ import type pg from 'pg';
 import type { LimitedReason } from '@basalt/shared';
 
 /** A restore's temporary databases (pg-admin.ts): never the owner's. */
-const NOT_TEMP = "!~ '^basalt_(restore|old)_[0-9]+$'";
+const NOT_TEMP = "!~ '^basalt_(restore|old|hold)_[0-9]+$'";
+/** The restore job a database's temporary name belongs to, or null for any other name. */
+export function restoreJobOf(database: string): number | null {
+  const m = /^basalt_(?:restore|old|hold)_([0-9]+)$/.exec(database);
+  return m ? Number(m[1]) : null;
+}
 
 export interface FoundDatabase { name: string; owner: string; ownerCanLogin: boolean; sizeBytes: number }
 export interface LoginRole { name: string; connectionLimit: number }
 
-/** The server's databases, without `postgres`, the templates and a restore's temporary ones. */
+/** The server's databases, without `postgres` and the templates. A restore's temporary ones are among them (restoreJobOf). */
 export async function listDatabases(pool: pg.Pool): Promise<FoundDatabase[]> {
   const { rows } = await pool.query<{ name: string; owner: string; can_login: boolean; size: string }>(
     `select d.datname::text as name, r.rolname::text as owner, r.rolcanlogin as can_login, pg_database_size(d.oid) as size
      from pg_database d join pg_roles r on r.oid = d.datdba
-     where not d.datistemplate and d.datallowconn and d.datname <> 'postgres' and d.datname ${NOT_TEMP}
+     where not d.datistemplate and d.datallowconn and d.datname <> 'postgres'
      order by d.datname`,
   );
   return rows.map((r) => ({ name: r.name, owner: r.owner, ownerCanLogin: r.can_login, sizeBytes: Number(r.size) }));

@@ -10,7 +10,7 @@ import { AppError } from '../errors.js';
 import type { HbaLogger } from '../hba/manager.js';
 import type { VpsSource } from '../http/app.js';
 import { passwordRefusedMessage, type LoginSubject } from '../projects/login-errors.js';
-import { adoptedDb as realAdoptedDb, type AdoptedDb } from '../projects/adopted-db.js';
+import { adoptedDb as realAdoptedDb, type AdoptedDb, type SwapNames, type SwapOids } from '../projects/adopted-db.js';
 import { restoreProjectName, validateProjectName } from '../projects/names.js';
 import { pgAdmin as realPgAdmin, type PgAdmin } from '../projects/pg-admin.js';
 import type { ProjectRepo, ProjectRow } from '../projects/repo.js';
@@ -56,6 +56,12 @@ const RETRY_BACKOFF_MS = 500;
 const reason = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const tempDbName = (jobId: number): string => `basalt_restore_${jobId}`;
 const oldDbName = (jobId: number): string => `basalt_old_${jobId}`;
+const swapNames = (jobId: number, live: string): SwapNames => ({
+  live, temp: tempDbName(jobId), old: oldDbName(jobId), hold: `basalt_hold_${jobId}`, found: `basalt_found_${jobId}`,
+});
+/** Follows the error of a restore that found somebody else's database under the live name (putBackAdopted). */
+const foundNote = (n: SwapNames): string =>
+  ` While it was paused, another database named ${n.live} was made on that server, probably by the app itself. It is kept as ${n.found}: look at it, then drop it by hand.`;
 /** Where a cloud backup is downloaded to in the backup folder (`.restore-<job>.partial` while it is written). */
 const stagingKey = (jobId: number): string => `.restore-${jobId}`;
 
@@ -324,16 +330,16 @@ export class RestoreService {
    */
   private async settleLeftover(job: RestoreJobRow, failMessage: string, when: string): Promise<void> {
     const detail = { mode: job.mode, backupId: job.backupId, target: job.targetName };
-    const succeeded = job.mode === 'replace' ? await this.recoverReplace(job) : await this.recoverNew(job);
+    const { succeeded, note } = job.mode === 'replace' ? await this.recoverReplace(job) : { succeeded: await this.recoverNew(job), note: '' };
     await this.local.delete(stagingKey(job.id));
     if (succeeded) {
       await this.finish(job.id);
       await audit(this.o.meta, { action: 'restore.succeeded', target: job.targetName, detail });
       this.logger.info(`Restore ${job.id} of ${job.targetName} had gone through ${when}; it is now marked succeeded`);
     } else {
-      await this.o.jobs.fail(job.id, failMessage);
+      await this.o.jobs.fail(job.id, note === '' ? failMessage : `${failMessage}.${note}`);
       await audit(this.o.meta, { action: 'restore.failed', target: job.targetName, detail });
-      this.logger.warn(`Restore ${job.id} of ${job.targetName} didn't go through (${failMessage}) and is now marked failed`);
+      this.logger.warn(`Restore ${job.id} of ${job.targetName} didn't go through (${failMessage}) and is now marked failed.${note}`);
     }
   }
 
@@ -389,6 +395,7 @@ export class RestoreService {
     if (this.o.queue.busy(project.name)) throw new BackupBusy(project.name);
     this.refuseWhileRepairing(project.name);
     const pool = await this.online(project.server, serverLabel(project));
+    await this.o.pools.verify(project.server);
     // The live database may have shrunk since the backup (a mass DELETE, say): the load needs room for what it holds.
     const live = await this.admin.databaseSize(pool, project.dbName);
     this.ensureRestoreRoom(Math.max(live, backup.dbSizeBytes ?? 0), `over ${project.name}`);
@@ -595,72 +602,112 @@ export class RestoreService {
   /**
    * replace, over an adopted project. creating: basalt_restore_<job>, like the live database → loading, as the server's
    * superuser → checking, then the live database's grants and settings go on it, all while the app keeps running →
-   * pre-backup: the live database is renamed to basalt_old_<job>, which is what pauses the app, and the "Before
-   * restore" backup is taken of it there → swapping: the loaded one takes the live name → done, the old one dropped.
-   * After any failure the live database is back under its name; if that fails, the job is left for recovery.
+   * pre-backup: the live database becomes basalt_old_<job>, which is what pauses the app, with an empty one holding its
+   * name (SwapNames.hold), and the "Before restore" backup is taken of it there → swapping: the loaded one takes the
+   * live name → done, the old one dropped. After any failure the live database is back under its name; if that fails,
+   * the job is left for recovery.
    */
   private async replaceAdopted(job: RestoreJobRow, plan: Plan, project: ProjectRow): Promise<void> {
-    const tempDb = tempDbName(job.id);
-    const oldDb = oldDbName(job.id);
+    const names = swapNames(job.id, project.dbName);
     const label = serverLabel(project);
     const pool = this.o.pools.get(project.server);
-    await this.o.jobs.setStep(job.id, 'creating', { tempDb });
-    let away = false;
+    await this.sameServer(project);
+    await this.o.jobs.setStep(job.id, 'creating', { tempDb: names.temp });
+    /** Set once the live database may have moved. */
+    let oids: SwapOids | null = null;
     let swapping = false;
     try {
-      await this.adopted.createLike(pool, { temp: tempDb, like: project.dbName });
+      await this.adopted.createLike(pool, { temp: names.temp, like: names.live });
       await this.o.jobs.setStep(job.id, 'loading');
       const source = await this.verified(job, plan);
       const loaded = await loadArchive(
-        this.o.tools, source.from, this.o.pools.toolTarget(project.server, project.majorVersion, tempDb), [...ADOPTED_RESTORE_ARGS],
+        this.o.tools, source.from, this.o.pools.toolTarget(project.server, project.majorVersion, names.temp), [...ADOPTED_RESTORE_ARGS],
         { every: this.o.diskCheckMs ?? DISK_CHECK_MS, stopIf: () => this.diskLow() },
       );
       await this.o.jobs.setStep(job.id, 'checking');
       this.check(plan.backup, source.verified, loaded);
       try {
-        await this.adopted.dressLike(pool, { temp: tempDb, like: project.dbName });
+        await this.adopted.dressLike(pool, { temp: names.temp, like: names.live });
       } catch (e) {
-        throw new RestoreFailed(`Couldn't copy ${project.dbName}'s grants and settings to the restored database, so nothing was changed: ${reason(e)}`);
+        throw new RestoreFailed(`Couldn't copy ${names.live}'s grants and settings to the restored database, so nothing was changed: ${reason(e)}`);
       }
 
-      // Recorded first: recovery then knows the live database may be under oldDb.
-      await this.o.jobs.setStep(job.id, 'pre-backup', { oldDb });
-      away = true;
+      await this.sameServer(project);
+      const ids = await this.adopted.prepareSwap(pool, names);
+      // Recorded first: recovery then knows the live database may be away, and which one it is.
+      await this.o.jobs.setStep(job.id, 'pre-backup', { oldDb: names.old, oids: ids });
+      oids = ids;
       try {
-        await this.adopted.moveAway(pool, { live: project.dbName, old: oldDb });
+        await this.adopted.moveAway(pool, names, ids);
       } catch (e) {
         throw new RestoreFailed(`Couldn't pause ${project.name} for the backup before the restore, so nothing was changed: ${reason(e)}`);
       }
       let pre: BackupRow;
       try {
-        pre = await this.o.backups.backupProject(project, 'pre-restore', { inQueue: true, database: oldDb });
+        pre = await this.o.backups.backupProject(project, 'pre-restore', { inQueue: true, database: names.old });
       } catch (e) {
         throw new RestoreFailed(`The backup before the restore failed, so nothing was changed: ${reason(e)}`);
       }
       await this.o.jobs.setStep(job.id, 'swapping', { preBackupId: pre.id });
       swapping = true;
-      await this.adopted.moveIn(pool, { incoming: tempDb, live: project.dbName });
+      await this.adopted.moveIn(pool, names, ids);
     } catch (e) {
-      if (!away || !(await this.landedAfterError(job, project, pool, e))) {
-        await this.admin.dropTempDatabase(pool, tempDb).catch((de: unknown) => {
-          this.logger.warn(`Restore ${job.id}: couldn't drop ${tempDb} on ${label}; drop it by hand: ${reason(de)}`);
-        });
-        throw swapping ? new RestoreFailed(`Couldn't swap in the restored database, so ${project.name} was left as it was: ${reason(e)}`) : e;
+      const after = oids === null ? { landed: false, found: false } : await this.adoptedAfterError(job, project, pool, names, oids, e);
+      if (!after.landed) {
+        await this.dropTemps(job, pool, label, [names.temp, names.hold]);
+        const note = after.found ? `.${foundNote(names)}` : '';
+        if (swapping) throw new RestoreFailed(`Couldn't swap in the restored database, so ${project.name} was left as it was: ${reason(e)}${note}`);
+        throw note === '' ? e : new RestoreFailed(`${jobError(e)}${note}`);
       }
     } finally {
       await this.unstage(job.id);
     }
     await this.o.jobs.setStep(job.id, 'done').catch((e: unknown) => {
-      this.logger.warn(`Restore ${job.id}: couldn't record that ${project.dbName} is restored: ${reason(e)}`);
+      this.logger.warn(`Restore ${job.id}: couldn't record that ${names.live} is restored: ${reason(e)}`);
     });
-    await this.admin.dropTempDatabase(pool, oldDb).catch((e: unknown) => {
-      this.logger.warn(`Restore ${job.id}: ${project.dbName} is restored, but the old copy ${oldDb} on ${label} couldn't be dropped; drop it by hand: ${reason(e)}`);
-    });
+    await this.dropTemps(job, pool, label, [names.hold, names.old]);
+  }
+
+  /** The project's server, if it is one the owner connected, is still the one that was connected; else nothing starts. */
+  private async sameServer(project: ProjectRow): Promise<void> {
+    try {
+      await this.o.pools.verify(project.server);
+    } catch (e) {
+      throw new RestoreFailed(`Nothing was changed: ${reason(e)}`);
+    }
+  }
+
+  private async dropTemps(job: RestoreJobRow, pool: pg.Pool, label: string, databases: string[]): Promise<void> {
+    for (const db of databases) {
+      await this.admin.dropTempDatabase(pool, db).catch((e: unknown) => {
+        this.logger.warn(`Restore ${job.id}: couldn't drop ${db} on ${label}; drop it by hand: ${reason(e)}`);
+      });
+    }
   }
 
   /**
-   * After swapDatabase, or a step of an adopted database's, reported an error (`e`). True when its last rename landed all the same (the reply was lost,
-   * say). Otherwise the live database gets its name back and takes connections again, and it is false. Throws
+   * After a step reported an error (`e`) with the live database possibly away. `landed`: the swap had gone through all
+   * the same. Otherwise the live database is back under its name; `found`: somebody else's had it (putBackAdopted).
+   * Throws LeftForRecovery when neither can be done.
+   */
+  private async adoptedAfterError(
+    job: RestoreJobRow, project: ProjectRow, pool: pg.Pool, names: SwapNames, oids: SwapOids, e: unknown,
+  ): Promise<{ landed: boolean; found: boolean }> {
+    try {
+      if (await this.adopted.movedIn(pool, names, oids)) {
+        this.logger.warn(`Restore ${job.id}: the swap of ${names.live} on ${serverLabel(project)} reported an error after it had gone through, `
+          + `so the restored database is live: ${reason(e)}`);
+        return { landed: true, found: false };
+      }
+      return { landed: false, found: await this.adopted.putBackAdopted(pool, names, oids) };
+    } catch (pe) {
+      throw new LeftForRecovery(`Restore ${job.id}: the restore over ${names.live} on ${serverLabel(project)} failed (${reason(e)}) and checking `
+        + `or putting it back failed too (${reason(pe)}); it is tried again until it works`);
+    }
+  }
+
+  /**
+   * After swapDatabase reported an error (`e`). True when its last rename landed all the same (the reply was lost, say). Otherwise the live database gets its name back and takes connections again, and it is false. Throws
    * LeftForRecovery when neither can be done.
    */
   private async landedAfterError(job: RestoreJobRow, project: ProjectRow, pool: pg.Pool, e: unknown): Promise<boolean> {
@@ -671,16 +718,12 @@ export class RestoreService {
           + `after its last rename had landed, so the restored database is live: ${reason(e)}`);
         return true;
       }
-      await this.putLiveBack(pool, project, names);
+      await putBack(this.admin, pool, names.live, names.old);
       return false;
     } catch (pe) {
       throw new LeftForRecovery(`Restore ${job.id}: the swap of ${project.dbName} on ${serverLabel(project)} failed `
         + `(${reason(e)}) and checking or putting it back failed too (${reason(pe)}); startup recovery will put it back`);
     }
-  }
-
-  private putLiveBack(pool: pg.Pool, project: ProjectRow | null, names: { live: string; old: string }): Promise<void> {
-    return project?.source === 'adopted' ? this.adopted.putBackAdopted(pool, names) : putBack(this.admin, pool, names.live, names.old);
   }
 
   /**
@@ -823,20 +866,19 @@ export class RestoreService {
     });
   }
 
-  /** Cleans up after an interrupted replace; true when the restore had in fact gone through. */
-  private async recoverReplace(job: RestoreJobRow): Promise<boolean> {
+  /** Cleans up after an interrupted replace. `succeeded`: the restore had in fact gone through. `note` follows the error. */
+  private async recoverReplace(job: RestoreJobRow): Promise<{ succeeded: boolean; note: string }> {
     // Nothing is made on the server before `creating` is recorded.
-    if (job.step === 'starting') return false;
+    if (job.step === 'starting') return { succeeded: false, note: '' };
     const { server, label, db, project } = await this.liveOf(job);
     const pool = this.o.pools.get(server);
-    const adopted = project?.source === 'adopted';
+    if (project?.source === 'adopted') return this.recoverAdopted(job, project, pool);
     const names = { live: db, old: oldDbName(job.id), temp: tempDbName(job.id) };
     let succeeded = job.step === 'done';
-    // An adopted database is already away while the "Before restore" backup is taken.
-    if (job.step === 'swapping' || (adopted && job.step === 'pre-backup')) {
-      succeeded = job.step === 'swapping' && await swapLanded(this.admin, pool, names);
+    if (job.step === 'swapping') {
+      succeeded = await swapLanded(this.admin, pool, names);
       if (!succeeded) {
-        await this.putLiveBack(pool, project, names);
+        await putBack(this.admin, pool, names.live, names.old);
         if (await this.admin.databaseExists(pool, names.old)) {
           this.logger.warn(`Restore ${job.id}: ${names.old} on ${label} is not the database the restore replaced `
             + `(${names.temp} was still there); it is left as it is: look at it, then drop it by hand`);
@@ -846,8 +888,26 @@ export class RestoreService {
     // Nothing has written to the replaced copy since the "Before restore" backup (the app was paused).
     if (succeeded) await this.admin.dropTempDatabase(pool, names.old);
     await this.admin.dropTempDatabase(pool, names.temp);
-    if (project && !adopted) await this.admin.setConnectionLimit(pool, { role: project.roleName, limit: project.connectionLimit });
-    return succeeded;
+    if (project) await this.admin.setConnectionLimit(pool, { role: project.roleName, limit: project.connectionLimit });
+    return { succeeded, note: '' };
+  }
+
+  /** recoverReplace, over an adopted database: which database is the live one is decided by its id, never by a name. */
+  private async recoverAdopted(job: RestoreJobRow, project: ProjectRow, pool: pg.Pool): Promise<{ succeeded: boolean; note: string }> {
+    await this.o.pools.verify(project.server);
+    const names = swapNames(job.id, project.dbName);
+    let succeeded = job.step === 'done';
+    let found = false;
+    // The live database is already away while the "Before restore" backup is taken.
+    if (job.step === 'swapping' || job.step === 'pre-backup') {
+      if (job.oids === null) throw new Error('which database was live was not recorded');
+      succeeded = await this.adopted.movedIn(pool, names, job.oids);
+      if (!succeeded) found = await this.adopted.putBackAdopted(pool, names, job.oids);
+    }
+    if (succeeded) await this.admin.dropTempDatabase(pool, names.old);
+    await this.admin.dropTempDatabase(pool, names.temp);
+    await this.admin.dropTempDatabase(pool, names.hold);
+    return { succeeded, note: found ? foundNote(names) : '' };
   }
 
   /** Cleans up after an interrupted restore into new; true when the project had loaded and only finishing was left. */

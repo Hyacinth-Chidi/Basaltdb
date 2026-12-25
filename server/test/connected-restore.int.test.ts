@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { BackupView, RestoreJobView } from '@basalt/shared';
-import { adoptedDb, type AdoptedDb } from '../src/projects/adopted-db.js';
+import { adoptedDb, type AdoptedDb, type SwapNames } from '../src/projects/adopted-db.js';
 import { startConnectedTest, type ConnectedTest } from './helpers/connected.js';
 
 let c: ConnectedTest;
@@ -9,12 +9,13 @@ let id: number;
 let steps: Partial<AdoptedDb> = {};
 const app = { user: 'Shop App', password: 'app-pw' };
 const call = <K extends keyof AdoptedDb>(k: K): AdoptedDb[K] => ((...args: Parameters<AdoptedDb[K]>) =>
-  ((steps[k] ?? adoptedDb[k]) as (...a: Parameters<AdoptedDb[K]>) => Promise<void>)(...args)) as AdoptedDb[K];
+  ((steps[k] ?? adoptedDb[k]) as (...a: Parameters<AdoptedDb[K]>) => Promise<unknown>)(...args)) as AdoptedDb[K];
 
 beforeAll(async () => {
   c = await startConnectedTest({
     adoptedDb: {
-      createLike: call('createLike'), dressLike: call('dressLike'), moveAway: call('moveAway'), moveIn: call('moveIn'), putBackAdopted: call('putBackAdopted'),
+      createLike: call('createLike'), dressLike: call('dressLike'), prepareSwap: call('prepareSwap'), moveAway: call('moveAway'), moveIn: call('moveIn'),
+      movedIn: call('movedIn'), putBackAdopted: call('putBackAdopted'),
     },
   });
   await c.sql('postgres', "create role \"Shop App\" login password 'app-pw'");
@@ -115,21 +116,120 @@ describe('restoring over an adopted database', () => {
     expect(await databases()).toEqual(['Shop-DB', 'postgres']);
   });
 
-  it.each(['pre-backup', 'swapping'])('a restart at %s puts the live database back', async (step) => {
+  it('while it is paused the live name is never free: an app that makes its missing database can’t', async () => {
+    const tries: string[] = [];
+    const attempt = (what: string): Promise<void> => c.sql('postgres', 'create database "Shop-DB"').then(() => void tries.push(`${what}: made`), (e: Error) => void tries.push(`${what}: ${e.message}`));
+    const { local } = c.t.deps.backups;
+    const put = local.put.bind(local);
+    local.put = async (key, ...rest) => {
+      if (key.includes('pre-restore')) {
+        await attempt('during the backup');
+        await c.sql('Shop-DB', 'select 1', app).catch((e: Error) => void tries.push(`connecting: ${e.message}`));
+      }
+      return put(key, ...rest);
+    };
+    try {
+      expect(await c.restore(good.id, { mode: 'replace', confirmName: 'shop' })).toMatchObject({ status: 'succeeded', error: null });
+    } finally {
+      local.put = put;
+    }
+    expect(tries).toEqual([
+      'during the backup: database "Shop-DB" already exists', 'connecting: database "Shop-DB" is not currently accepting connections',
+    ]);
+    expect(await databases()).toEqual(['Shop-DB', 'postgres']);
+    expect(await shape()).toEqual(before);
+  });
+
+  /** What an app with a superuser login could still do: replace the placeholder by a database of its own. */
+  const usurp = async (): Promise<void> => {
+    await c.sql('postgres', 'drop database "Shop-DB"');
+    await c.sql('postgres', 'create database "Shop-DB"');
+    await c.sql('Shop-DB', 'create table theirs (x int)');
+  };
+
+  it('somebody else’s database under the live name is kept aside, and the live one put back', async () => {
+    await c.sql('Shop-DB', "insert into app.orders values (9, 'live')", app);
+    let jobId = 0;
+    steps = { moveIn: async (pool, names, oids) => { jobId = Number(/\d+$/.exec(names.old)![0]); await usurp(); return adoptedDb.moveIn(pool, names, oids); } };
+    const job = await c.restore(good.id, { mode: 'replace', confirmName: 'shop' });
+    expect(job).toMatchObject({ status: 'failed', error: expect.stringMatching(/shop was left as it was.*another database has taken the name.*kept as basalt_found_\d+: look at it/) });
+    expect(await notes()).toEqual(['first', 'live']);
+    expect(await databases()).toEqual(['Shop-DB', `basalt_found_${jobId}`, 'postgres']);
+    // Not hidden, and still in use by whoever made it.
+    expect((await c.databases(id)).databases.map((d) => d.name)).toContain(`basalt_found_${jobId}`);
+    expect(await c.sql(`basalt_found_${jobId}`, 'select count(*)::int as n from theirs')).toEqual([{ n: 0 }]);
+    await c.sql('postgres', `drop database basalt_found_${jobId}`);
+    await c.sql('Shop-DB', 'delete from app.orders where id = 9', app);
+    expect(await shape()).toEqual(before);
+  });
+
+  /** A job as a stopped Basalt leaves it at `step`, with its databases where they then are. */
+  async function interrupted(step: string): Promise<{ id: number; names: SwapNames }> {
     const { rows: [p] } = await c.t.deps.meta.query<{ id: number }>("select id from project where name = 'shop'");
     const { rows: [job] } = await c.t.deps.meta.query<{ id: number }>(
-      "insert into restore_job (backup_id, mode, source_project_id, target_project_id, target_name, step) values ($1, 'replace', $2, $2, 'shop', $3) returning id",
-      [good.id, p!.id, step],
+      "insert into restore_job (backup_id, mode, source_project_id, target_project_id, target_name, step) values ($1, 'replace', $2, $2, 'shop', 'creating') returning id",
+      [good.id, p!.id],
     );
-    await c.sql('postgres', `create database basalt_restore_${job!.id}`);
-    await c.sql('postgres', `alter database "Shop-DB" rename to basalt_old_${job!.id}`);
+    const n = { live: 'Shop-DB', temp: `basalt_restore_${job!.id}`, old: `basalt_old_${job!.id}`, hold: `basalt_hold_${job!.id}`, found: `basalt_found_${job!.id}` };
+    const pool = c.t.pools.get({ connectedId: id });
+    await c.sql('postgres', `create database ${n.temp}`);
+    const oids = await adoptedDb.prepareSwap(pool, n);
+    await c.t.deps.restores.jobs.setStep(job!.id, step as 'swapping', { oldDb: n.old, oids });
+    await adoptedDb.moveAway(pool, n, oids);
+    return { id: job!.id, names: n };
+  }
+  const outcome = async (jobId: number): Promise<RestoreJobView> => (await c.call('GET', `/api/restores/${jobId}`)).json();
+
+  it.each(['pre-backup', 'swapping'])('a restart at %s puts the live database back', async (step) => {
+    const job = await interrupted(step);
     // Its project is the only thing that leads back to the database.
     expect((await c.call('DELETE', '/api/projects/shop', { confirmName: 'shop' })).json().error).toBe('busy');
 
     await c.t.deps.restores.service.recoverInterrupted();
     expect(await databases()).toEqual(['Shop-DB', 'postgres']);
     expect(await notes()).toEqual(['first']);
-    expect((await c.call('GET', `/api/restores/${job!.id}`)).json<RestoreJobView>()).toMatchObject({ status: 'failed', error: 'Interrupted by a restart' });
+    expect(await outcome(job.id)).toMatchObject({ status: 'failed', error: 'Interrupted by a restart' });
+  });
+
+  it('a restart before the live database was moved leaves it alone', async () => {
+    const job = await interrupted('pre-backup');
+    await adoptedDb.putBackAdopted(c.t.pools.get({ connectedId: id }), job.names, (await c.t.deps.restores.jobs.get(job.id))!.oids!);
+    await c.t.deps.restores.service.recoverInterrupted();
+    expect(await databases()).toEqual(['Shop-DB', 'postgres']);
+    expect(await shape()).toEqual(before);
+  });
+
+  it.each([['with', true], ['without', false]])('a restart, somebody else’s database there, %s the loaded one: the live one is never dropped', async (_what, loaded) => {
+    const job = await interrupted('swapping');
+    await usurp();
+    if (!loaded) await c.sql('postgres', `drop database ${job.names.temp}`);
+    await c.t.deps.restores.service.recoverInterrupted();
+    expect(await notes()).toEqual(['first']);
+    expect(await databases()).toEqual(['Shop-DB', job.names.found, 'postgres']);
+    expect((await outcome(job.id)).error).toMatch(new RegExp(`^Interrupted by a restart\\. While it was paused, another database named Shop-DB .* kept as ${job.names.found}`));
+    await c.sql('postgres', `drop database ${job.names.found}`);
+  });
+
+  it('a restart after the swap finishes the restore', async () => {
+    const job = await interrupted('swapping');
+    const pool = c.t.pools.get({ connectedId: id });
+    await c.sql(job.names.temp, 'create table restored (x int)');
+    await adoptedDb.moveIn(pool, job.names, (await c.t.deps.restores.jobs.get(job.id))!.oids!);
+    await c.t.deps.restores.service.recoverInterrupted();
+    expect(await outcome(job.id)).toMatchObject({ status: 'succeeded' });
+    expect(await databases()).toEqual(['Shop-DB', 'postgres']);
+    expect(await c.sql('Shop-DB', 'select count(*)::int as n from restored')).toEqual([{ n: 0 }]);
+    // Back to the shop for the tests that follow.
+    expect(await c.restore(good.id, { mode: 'replace', confirmName: 'shop' })).toMatchObject({ status: 'succeeded' });
+  });
+
+  it('a copy a restore couldn’t remove shows up, with what to do about it, but can’t be added', async () => {
+    await c.sql('postgres', 'create database basalt_old_999999');
+    const left = (await c.databases(id)).databases.find((d) => d.name === 'basalt_old_999999');
+    expect(left?.problem).toMatch(/left over from a restore/);
+    const res = await c.call('POST', `/api/servers/${id}/adopt`, { dbName: 'basalt_old_999999', name: 'left', roleName: 'Shop App' });
+    expect(res.statusCode).toBe(404);
+    await c.sql('postgres', 'drop database basalt_old_999999');
   });
 
   it('restores as new onto Basalt’s own server, as the new project’s own user', async () => {

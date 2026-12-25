@@ -8,8 +8,8 @@ import { Client } from 'pg';
 import type { PgEndpoint } from '../../src/config.js';
 
 /**
- * Postgres for the integration tests on a machine without Docker: BASALT_TEST_PG_HOME names a folder holding 17/, 18/
- * and 19/, each a Postgres install (bin, lib, share) of the version Compose pins. Tests that need a Linux container
+ * Postgres for the integration tests on a machine without Docker: BASALT_TEST_PG_HOME names a folder holding 13/, 16/,
+ * 17/, 18/ and 19/, each a Postgres install (bin, lib, share) of the version images.ts names. Tests that need a Linux container
  * (the entrypoint, init.sh) still need Docker. native-setup.ts makes the template each server is copied from, so servers
  * of one version share a system identifier.
  */

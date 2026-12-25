@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BackupStatus } from '@basalt/shared';
-import { backupHealth, projectHealth, type BackupHealth } from '../src/projects/stats.js';
+import type pg from 'pg';
+import { backupHealth, projectHealth, timeboxedOnPool, type BackupHealth } from '../src/projects/stats.js';
 
 const HOUR = 3_600_000;
 const NOW = new Date('2026-12-22T12:00:00Z');
@@ -58,5 +59,15 @@ describe('backup-aware health', () => {
     expect(projectHealth(33, 40, 'online', disk, fine)).toBe('warning');
     expect(projectHealth(1, 40, 'online', { diskTotalBytes: 100, diskUsedBytes: 86 }, fine)).toBe('warning');
     expect(projectHealth(1, 40, 'online', disk, fine)).toBe('healthy');
+  });
+});
+
+describe('timeboxedOnPool', () => {
+  it('gives up on a server that never answers, and closes that connection', async () => {
+    const released: unknown[] = [];
+    const client = { query: () => new Promise(() => {}), release: (e?: Error) => void released.push(e?.message) };
+    const pool = { connect: async () => client } as unknown as pg.Pool;
+    await expect(timeboxedOnPool(pool, async () => 1, 50)).rejects.toThrow('no answer within 0.05 s');
+    expect(released).toEqual(['no answer within 0.05 s']);
   });
 });

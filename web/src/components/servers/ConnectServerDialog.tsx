@@ -23,16 +23,20 @@ export function ConnectServerDialog({ server, onClose, onConnected }: ConnectSer
   const [busy, setBusy] = useState<'test' | 'save' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tested, setTested] = useState<ServerTestResult | null>(null);
+  /** The address leads to another server: the owner can say its databases moved there. */
+  const [elsewhere, setElsewhere] = useState(false);
   const port = parsePort(form.port);
   const changes = server ? connectionChanges(server, form) : null;
   const reachable = form.host.trim() !== '' && port !== null;
   const complete = changes ? reachable && form.name.trim() !== '' && Object.keys(changes).length > 0
     : reachable && form.name.trim() !== '' && form.user !== '' && form.password !== '';
+  const needsPassword = changes !== null && (changes.host !== undefined || changes.port !== undefined) && form.password === '';
 
   const set = (patch: Partial<typeof form>): void => {
     setForm((f) => ({ ...f, ...patch }));
     setTested(null);
     setError(null);
+    setElsewhere(false);
   };
 
   async function run(what: 'test' | 'save', fn: () => Promise<void>): Promise<void> {
@@ -44,6 +48,7 @@ export function ConnectServerDialog({ server, onClose, onConnected }: ConnectSer
       await fn();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : FALLBACK);
+      setElsewhere(e instanceof ApiError && e.code === 'different_server');
     } finally {
       setBusy(null);
     }
@@ -54,9 +59,9 @@ export function ConnectServerDialog({ server, onClose, onConnected }: ConnectSer
     setTested(await api<ServerTestResult>('/api/servers/test', { method: 'POST', body }));
   });
 
-  const save = () => run('save', async () => {
+  const save = (moved = false) => run('save', async () => {
     if (server) {
-      await api<void>(`/api/servers/${server.id}`, { method: 'PATCH', body: changes });
+      await api<void>(`/api/servers/${server.id}`, { method: 'PATCH', body: moved ? { ...changes, moved } : changes });
       toast('Saved');
     } else {
       const { id } = await api<ConnectServerResponse>('/api/servers', { method: 'POST', body: { ...form, port } });
@@ -84,7 +89,7 @@ export function ConnectServerDialog({ server, onClose, onConnected }: ConnectSer
               Test connection
             </Button>
           )}
-          <Button variant="primary" onClick={() => void save()} loading={busy === 'save'} disabled={!complete || busy !== null}>
+          <Button variant="primary" onClick={() => void save()} loading={busy === 'save'} disabled={!complete || needsPassword || busy !== null}>
             {server ? 'Save' : 'Connect'}
           </Button>
         </>
@@ -94,7 +99,7 @@ export function ConnectServerDialog({ server, onClose, onConnected }: ConnectSer
         className="flex flex-col gap-3.5"
         onSubmit={(e: FormEvent) => {
           e.preventDefault();
-          if (complete) void save();
+          if (complete && !needsPassword) void save();
         }}
       >
         {!server && (
@@ -107,7 +112,7 @@ export function ConnectServerDialog({ server, onClose, onConnected }: ConnectSer
           <Input data-autofocus value={form.name} maxLength={40} placeholder="old-app" onChange={(e) => set({ name: e.target.value })} />
         </Field>
         <div className="grid grid-cols-[1fr_110px] gap-3">
-          <Field label="Host" hint="The container’s name.">
+          <Field label="Host" hint="The container’s own name, as docker ps shows it.">
             <Input mono autoComplete="off" spellCheck={false} value={form.host} onChange={(e) => set({ host: e.target.value })} />
           </Field>
           <Field label="Port" error={port === null && form.port !== '' ? '1–65535' : undefined}>
@@ -118,11 +123,22 @@ export function ConnectServerDialog({ server, onClose, onConnected }: ConnectSer
           <Field label="Superuser" hint={server ? 'Leave blank to keep the saved one.' : 'POSTGRES_USER, or postgres.'}>
             <Input mono autoComplete="off" spellCheck={false} value={form.user} onChange={(e) => set({ user: e.target.value })} />
           </Field>
-          <Field label="Password" hint={server ? 'Leave blank to keep the saved one.' : 'Kept encrypted.'}>
+          <Field label="Password" hint={needsPassword ? 'Enter it again to change the host or port.' : server ? 'Leave blank to keep the saved one.' : 'Kept encrypted.'}>
             <Input type="password" autoComplete="off" value={form.password} onChange={(e) => set({ password: e.target.value })} />
           </Field>
         </div>
-        {error !== null && <Notice tone="danger">{error}</Notice>}
+        {error !== null && (
+          <Notice tone="danger">
+            {error}
+            {elsewhere && (
+              <div className="mt-2.5">
+                <Button variant="secondary" onClick={() => void save(true)} disabled={busy !== null}>
+                  My databases moved there
+                </Button>
+              </div>
+            )}
+          </Notice>
+        )}
         {tested !== null && <Notice tone={tested.ok ? 'ok' : 'danger'}>{tested.message}</Notice>}
         <button type="submit" className="hidden" aria-hidden="true" tabIndex={-1} />
       </form>

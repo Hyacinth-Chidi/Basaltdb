@@ -2,8 +2,10 @@ import { randomBytes } from 'node:crypto';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
 import type { StartedNetwork } from 'testcontainers';
 import type { PgEndpoint } from '../../src/config.js';
-import { PG_IMAGES } from './images.js';
+import { OLD_PG_IMAGES, PG_IMAGES } from './images.js';
 import { NATIVE_PG_HOME, startNativePg } from './native-pg.js';
+
+export type TestMajor = 13 | 16 | 17 | 18 | 19;
 
 export interface TestPg {
   endpoint: PgEndpoint;
@@ -22,7 +24,7 @@ export function aliasAt(ep: PgEndpoint): string {
 
 /** `opts.network` and `opts.alias` let containers on that network (DockerPgTools) reach the server as `<alias>:5432`. */
 export async function startPg(
-  major: 17 | 18 | 19,
+  major: TestMajor,
   password: string = randomBytes(18).toString('hex'),
   opts: { network?: StartedNetwork; alias?: string } = {},
 ): Promise<TestPg> {
@@ -30,7 +32,7 @@ export async function startPg(
     const name = opts.network && opts.alias !== undefined ? { network: opts.network.getName(), alias: opts.alias } : undefined;
     return { ...(await startNativePg(major, password, name)), user: 'basalt_admin', password };
   }
-  const container = new PostgreSqlContainer(PG_IMAGES[major])
+  const container = new PostgreSqlContainer({ ...PG_IMAGES, ...OLD_PG_IMAGES }[major])
     .withUsername('basalt_admin')
     .withPassword(password)
     .withEnvironment({ PGDATA: `/var/lib/postgresql/${major}/docker` })

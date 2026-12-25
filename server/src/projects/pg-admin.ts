@@ -155,8 +155,11 @@ export async function terminateOutsideSessions(
   return Number(rows[0]!.n);
 }
 
-/** A restore's temporary database: `basalt_restore_<job>` (loading) or `basalt_old_<job>` (the database it replaced). */
-const TEMP_DB_RE = /^basalt_(restore|old)_[0-9]+$/;
+/**
+ * A restore's temporary database: `basalt_restore_<job>` (loading), `basalt_old_<job>` (the database it replaced) or
+ * `basalt_hold_<job>` (keeps an adopted database's name while that is away).
+ */
+const TEMP_DB_RE = /^basalt_(restore|old|hold)_[0-9]+$/;
 
 function tempIdent(name: string): string {
   if (!TEMP_DB_RE.test(name)) throw new Error(`invalid temporary database name: ${name}`);

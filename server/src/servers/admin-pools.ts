@@ -9,7 +9,7 @@ const CONNECT_TIMEOUT_MS = 5000;
 export const PINNED_SEARCH_PATH = '-c search_path=pg_catalog,pg_temp';
 
 /** The connected servers' logins (ConnectedServers); throws for one that isn't known or can't be opened. */
-export interface ConnectedLogins { login(id: number): AdminLogin }
+export interface ConnectedLogins { login(id: number): AdminLogin; verify(id: number): Promise<void> }
 
 /**
  * Per-server connections for the server's superuser (basalt_admin on Basalt's own, the owner's on a connected one): a
@@ -29,6 +29,14 @@ export class AdminPools {
     const endpoint = this.config.pgEndpoints[ref];
     if (!endpoint) throw new Error(`No Postgres endpoint configured for version ${ref}`);
     return { endpoint, user: this.config.pgAdminUser, password: this.config.pgAdminPassword };
+  }
+
+  /**
+   * Before a backup of, or a restore on, a connected server: its address must still lead to the server that was
+   * connected, and to no other (ConnectedServers.verify). Basalt's own are always themselves.
+   */
+  async verify(ref: ServerRef): Promise<void> {
+    if (!isManaged(ref)) await this.connected?.verify(ref.connectedId);
   }
 
   /** pg_dump's and pg_restore's target when they log in as the server's superuser. */

@@ -5,7 +5,7 @@ import type { BackupSettings } from '../backups/settings.js';
 import { AppError } from '../errors.js';
 import type { AdminPools } from '../servers/admin-pools.js';
 import type { ConnectedServers } from '../servers/connected.js';
-import { limitedReason, listDatabases, listLogins } from '../servers/inspect.js';
+import { limitedReason, listDatabases, listLogins, restoreJobOf } from '../servers/inspect.js';
 import { isManaged } from '../servers/ref.js';
 import type { SettingsRepo } from '../settings/settings-repo.js';
 import { projectLoginMessage } from './login-errors.js';
@@ -29,19 +29,24 @@ export class Adoption {
   async list(serverId: number): Promise<AdoptableDatabases> {
     const pool = await this.pool(serverId);
     const { user } = this.o.pools.login({ connectedId: serverId });
-    const [found, logins, adopted, projects] = await Promise.all([
+    const [found, logins, adopted, projects, restoring] = await Promise.all([
       listDatabases(pool), listLogins(pool), this.o.repo.onServer(serverId), this.o.repo.names(),
+      this.o.meta.query<{ id: number }>("select id from restore_job where status = 'running'"),
     ]);
+    const running = new Set(restoring.rows.map((r) => r.id));
     const taken = new Set(projects);
     const databases: AdoptableDatabase[] = [];
     for (const d of found) {
+      const job = restoreJobOf(d.name);
+      if (job !== null && running.has(job)) continue;
       const project = adopted.find((p) => p.dbName === d.name)?.name ?? null;
       const suggestedName = suggestProjectName(d.name, taken);
       if (project === null) taken.add(suggestedName);
       databases.push({
         name: d.name, owner: d.owner, ownerCanLogin: d.ownerCanLogin, sizeBytes: d.sizeBytes, project, suggestedName,
         limitedReason: await limitedReason(pool, { db: d.name, role: d.owner, adminUser: user }),
-        problem: unsupportedName(d.name) ? 'Basaltdb can’t back up a database whose name contains “=” or looks like a URL. Rename it first.' : null,
+        problem: job !== null ? 'A copy left over from a restore that couldn’t remove it. Look at it, then drop it by hand.'
+          : unsupportedName(d.name) ? 'Basaltdb can’t back up a database whose name contains “=” or looks like a URL. Rename it first.' : null,
       });
     }
     return { databases, logins: logins.map((l) => l.name) };
@@ -53,7 +58,7 @@ export class Adoption {
     const pool = await this.pool(serverId);
     const { user } = this.o.pools.login({ connectedId: serverId });
     const [found, logins] = await Promise.all([listDatabases(pool), listLogins(pool)]);
-    if (!found.some((d) => d.name === req.dbName)) throw new AppError(404, 'not_found', `There’s no database named ${req.dbName} on that server.`);
+    if (restoreJobOf(req.dbName) !== null || !found.some((d) => d.name === req.dbName)) throw new AppError(404, 'not_found', `There’s no database named ${req.dbName} on that server.`);
     if (unsupportedName(req.dbName)) throw new AppError(400, 'db_name_unsupported', 'Basaltdb can’t back up a database whose name contains “=” or looks like a URL.');
     const login = logins.find((l) => l.name === req.roleName);
     if (!login) throw new AppError(400, 'role_invalid', `${req.roleName} can’t log in on that server. Pick the user your app connects as.`);

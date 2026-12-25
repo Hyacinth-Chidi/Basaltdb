@@ -238,6 +238,7 @@ export class BackupService {
         if (!(await this.o.registry.inUse(project.server))) throw new ServerOff(`${label} is turned off`);
         const pool = this.o.pools.get(project.server);
         await pool.query('select 1');
+        await this.o.pools.verify(project.server);
         return pool;
       },
     };
@@ -303,7 +304,7 @@ export class BackupService {
       pool = await source.pool();
     } catch (e) {
       this.logger.warn(`Backup ${row.id}: couldn't reach ${source.label}: ${reason(e)}`);
-      return this.fail(row, serverDown(e)
+      return this.fail(row, e instanceof AppError ? e.message : serverDown(e)
         ? `${source.label} isn't running`
         : `Couldn't connect to ${source.label}: ${reason(e)}`);
     }

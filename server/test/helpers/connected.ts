@@ -2,11 +2,11 @@ import pg from 'pg';
 import type { AdoptableDatabases, BackupView, ProjectDetail, RestoreJobView } from '@basalt/shared';
 import { expect } from 'vitest';
 import { makeTestApp, type AdminSession, type TestApp } from './app.js';
-import { startPg, type TestPg } from './pg.js';
+import { startPg, type TestMajor, type TestPg } from './pg.js';
 
 export type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 
-/** A test app and a Postgres of the owner's own (17, so its identity differs from the managed 18). */
+/** A test app and a Postgres of the owner's own (never 18, so its identity differs from the managed one). */
 export interface ConnectedTest {
   t: TestApp; s: AdminSession; ext: TestPg;
   call(method: Method, url: string, payload?: unknown): ReturnType<TestApp['app']['inject']>;
@@ -20,11 +20,11 @@ export interface ConnectedTest {
   close(): Promise<void>;
 }
 
-export async function startConnectedTest(opts: Parameters<typeof makeTestApp>[0] = {}): Promise<ConnectedTest> {
+export async function startConnectedTest(opts: Parameters<typeof makeTestApp>[0] = {}, major: TestMajor = 17): Promise<ConnectedTest> {
   const t = await makeTestApp(opts);
   let ext: TestPg;
   try {
-    ext = await startPg(17, undefined, { network: t.network, alias: 'old-app' });
+    ext = await startPg(major, undefined, { network: t.network, alias: 'old-app' });
   } catch (e) {
     await t.close();
     throw e;

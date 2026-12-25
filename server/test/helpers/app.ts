@@ -29,7 +29,7 @@ import { ProjectStats } from '../../src/projects/stats.js';
 import { SampleRepo } from '../../src/monitoring/repo.js';
 import { MonitoringService } from '../../src/monitoring/service.js';
 import { AdminPools } from '../../src/servers/admin-pools.js';
-import { ConnectedServers } from '../../src/servers/connected.js';
+import { ConnectedServers, type ConnectedServersOptions } from '../../src/servers/connected.js';
 import { ServerRegistry } from '../../src/servers/registry.js';
 import { SettingsRepo } from '../../src/settings/settings-repo.js';
 import { QueryHistoryRepo, SavedQueryRepo } from '../../src/sql/repo.js';
@@ -72,7 +72,7 @@ export const TEST_DISK = { freeBytes: 500 * GiB, totalBytes: 1000 * GiB };
 export interface TestApp {
   app: FastifyInstance; deps: AppDeps; pg: TestPg; clock: TestClock;
   /** The real registry, project service and stats, wired to the test container as the managed server for version 18. */
-  registry: ServerRegistry; projects: ProjectService;
+  registry: ServerRegistry; projects: ProjectService; pools: AdminPools;
   /** The backup folder (config.localBackupDir), a fresh temporary folder. */
   localDir: string;
   /** The app's network, for another server its tools must reach. */
@@ -88,7 +88,9 @@ export interface TestApp {
  * `await app.ready()`. `storeFor`: how BackupService reaches cloud storage (default: a real ObjectStore).
  */
 export async function makeTestApp(
-  opts: { staticDir?: string; trustProxy?: boolean; storeFor?: (c: RemoteConfig) => ObjectStore; adoptedDb?: AdoptedDb } = {},
+  opts: { staticDir?: string; trustProxy?: boolean; storeFor?: (c: RemoteConfig) => ObjectStore; adoptedDb?: AdoptedDb;
+    /** Where a connected server's host name leads (ConnectedServersOptions.lookup). */
+    lookup?: ConnectedServersOptions['lookup'] } = {},
 ): Promise<TestApp> {
   const network: StartedNetwork = await new Network().start();
   let container: TestPg | undefined;
@@ -108,7 +110,9 @@ export async function makeTestApp(
     const clock: TestClock = { now: () => t, advance: (ms) => { t += ms; } };
     const sessions = new SessionStore(pool, () => new Date(clock.now()));
     const vps = { latest: () => ({ cpuPercent: null, memTotalBytes: null, memUsedBytes: null, diskTotalBytes: null, diskUsedBytes: null, sampledAt: new Date(0).toISOString() }) };
-    const connected: ConnectedServers = new ConnectedServers({ meta: pool, config, pools: () => pools });
+    const connected: ConnectedServers = new ConnectedServers({
+      meta: pool, config, pools: () => pools, busy: (name) => queue.busy(name), ...(opts.lookup ? { lookup: opts.lookup } : {}),
+    });
     const pools: AdminPools = new AdminPools(config, connected);
     const repo = new ProjectRepo(pool, config.secretKey);
     const registry = new ServerRegistry(pool, config, { connected });
@@ -163,7 +167,7 @@ export async function makeTestApp(
     const c = container;
     const dir = localDir;
     return {
-      app, deps, pg: container, clock, registry, projects, localDir, network,
+      app, deps, pg: container, clock, registry, projects, pools, localDir, network,
       adminSession: async () => {
         const { token, session } = await sessions.create('admin', { ip: '127.0.0.1', userAgent: 'test' });
         const cookie = `basalt_session=${token}`;
