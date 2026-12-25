@@ -1,6 +1,6 @@
-# Installing Basalt
+# Installing Basaltdb
 
-Basalt is a self-hosted Postgres dashboard. This guide covers milestones M1 to M3: the dashboard, one Postgres container per enabled major version, Caddy for HTTPS, projects (a database and user per app) with their access rules and an audit log, and backups with restore and disaster recovery.
+Basaltdb is a self-hosted Postgres dashboard. Its commands, containers, folders and settings are called `basalt`. This guide covers milestones M1 to M6: the dashboard, one Postgres container per enabled major version, Caddy for HTTPS, projects (a database and user per app) with their access rules and an audit log, backups with restore and disaster recovery, the SQL editor, connecting the Postgres containers you already run, a tables browser and monitoring.
 
 ## What you need
 
@@ -19,22 +19,22 @@ Basalt is a self-hosted Postgres dashboard. This guide covers milestones M1 to M
 5. Open `https://<your domain>`. Enter the setup token, then create the admin account (a password of at least 12 characters) and enrol 2FA by scanning the QR code with an authenticator app.
 6. Save the **recovery kit** (next section), tick "I saved it", and finish setup.
 
-A later milestone adds connecting existing Postgres servers.
+Already running Postgres in other containers? See "Connecting the Postgres you already run" once you're set up.
 
 ## First install on your VPS (checklist)
 
-Work through this once, in order. Live apps move onto Basalt only at the end, after a backup has left the VPS.
+Work through this once, in order. Live apps move onto Basaltdb only at the end, after a backup has left the VPS.
 
 1. Clone the repo on the VPS: `git clone <your repo URL> /opt/basalt`, then `cd /opt/basalt/deploy`.
 2. Point the dashboard's domain at the VPS with a DNS **A record only** (no AAAA).
-3. Make sure nothing else uses ports 80 and 443. If a reverse proxy (nginx, Traefik, another Caddy) already holds them, stop it or move it first: Basalt's Caddy needs both ports to get its certificate.
+3. Make sure nothing else uses ports 80 and 443. If a reverse proxy (nginx, Traefik, another Caddy) already holds them, stop it or move it first: Basaltdb's Caddy needs both ports to get its certificate.
 4. In `deploy/.env`, set `BASALT_PG_VERSIONS`, `BASALT_PG_PRIMARY_VERSION` and `COMPOSE_PROFILES` (see "Choose Postgres versions"), and `TZ`. Each enabled version uses roughly 100–150 MB of RAM at rest, so match the list to your VPS's memory.
 5. Run `bash init.sh`, then `docker compose up -d --build`.
 6. Open `https://<your domain>` and finish first-run setup. Save the recovery kit and the recovery codes.
 7. In **Settings → Backups**, set up **Cloudflare R2** (see "Backups" below): **Test connection**, then **Save**.
 8. Create a throwaway project, put a row in it, click **Back up now**, then **Restore as new** from that backup and check the row is there. Delete both projects afterwards.
-9. Wait for the first nightly run after saving R2 (03:00 in your `TZ`). That run writes Basalt's own data and the recovery list to the bucket, and `restore-from-storage` needs both to rebuild a lost VPS: until then the bucket holds only project backups. The next morning, check that **Settings → Backups** shows last night's run with the recovery list ✓.
-10. Only now move live apps onto Basalt.
+9. Wait for the first nightly run after saving R2 (03:00 in your `TZ`). That run writes Basaltdb's own data and the recovery list to the bucket, and `restore-from-storage` needs both to rebuild a lost VPS: until then the bucket holds only project backups. The next morning, check that **Settings → Backups** shows last night's run with the recovery list ✓.
+10. Only now move live apps onto Basaltdb.
 
 ## Save the recovery kit
 
@@ -55,19 +55,19 @@ BASALT_PG_PRIMARY_VERSION=18
 COMPOSE_PROFILES=pg17,pg18
 ```
 
-- `BASALT_PG_VERSIONS`: the majors Basalt manages. Compose defines 17, 18 and 19.
-- `BASALT_PG_PRIMARY_VERSION`: the server that holds Basalt's own `basalt` database. Pick it at install and keep it.
-- `COMPOSE_PROFILES`: which containers Compose starts. It **must list `pg<major>` for every version in `BASALT_PG_VERSIONS`**, or Basalt waits for a server that never starts.
+- `BASALT_PG_VERSIONS`: the majors Basaltdb manages. Compose defines 17, 18 and 19.
+- `BASALT_PG_PRIMARY_VERSION`: the server that holds Basaltdb's own `basalt` database. Pick it at install and keep it.
+- `COMPOSE_PROFILES`: which containers Compose starts. It **must list `pg<major>` for every version in `BASALT_PG_VERSIONS`**, or Basaltdb waits for a server that never starts.
 
 To turn on another version, add it to both `BASALT_PG_VERSIONS` and `COMPOSE_PROFILES` (for example `18,19` and `pg18,pg19`), then run `docker compose up -d`. Settings → Postgres versions prints the exact lines. The dashboard never starts containers itself.
 
 Each version has its own volume (`pg<major>_data`). Removing a version from `COMPOSE_PROFILES` does not stop a container that is already running. To turn one off, run `docker compose stop basalt-pg<major>`; the data stays in the volume.
 
-**Turn a version off only when it has no projects.** Its projects' apps lose their database the moment the container stops. Delete the version's projects in the dashboard first (Settings → Postgres versions shows each version’s project count), then remove it from both `BASALT_PG_VERSIONS` and `COMPOSE_PROFILES`, run `docker compose up -d`, and stop its container. If `BASALT_PG_VERSIONS` leaves out a version that still has projects, Basalt refuses to start and names the version: add it back to `BASALT_PG_VERSIONS` (and `pg<major>` to `COMPOSE_PROFILES`), then run `docker compose up -d`.
+**Turn a version off only when it has no projects.** Its projects' apps lose their database the moment the container stops. Delete the version's projects in the dashboard first (Settings → Postgres versions shows each version’s project count), then remove it from both `BASALT_PG_VERSIONS` and `COMPOSE_PROFILES`, run `docker compose up -d`, and stop its container. If `BASALT_PG_VERSIONS` leaves out a version that still has projects, Basaltdb refuses to start and names the version: add it back to `BASALT_PG_VERSIONS` (and `pg<major>` to `COMPOSE_PROFILES`), then run `docker compose up -d`.
 
 ## Networking
 
-- The dashboard is reachable **only through Caddy**. `basalt-app` sits on two project networks: `internal` (shared with the Postgres containers) and `edge` (shared with Caddy). It is deliberately not on `basalt_net`, so your own app containers cannot reach port 8080 directly. They could otherwise spoof `X-Forwarded-For` and get around the login throttle. Basalt trusts exactly one proxy hop: Caddy.
+- The dashboard is reachable **only through Caddy**. `basalt-app` sits on two project networks: `internal` (shared with the Postgres containers) and `edge` (shared with Caddy). It is deliberately not on `basalt_net`, so your own app containers cannot reach port 8080 directly. They could otherwise spoof `X-Forwarded-For` and get around the login throttle. Basaltdb trusts exactly one proxy hop: Caddy.
 - The Postgres containers sit on `internal` and `basalt_net`. Ports and who may connect are covered under "Ports and the firewall" and "Connecting apps" below.
 
 ## Settings in `.env`
@@ -87,7 +87,7 @@ Each version has its own volume (`pg<major>_data`). Removing a version from `COM
 - Postgres itself decides who gets in. A project whose **internet access is off** is refused from the internet: its connection attempt fails with `pg_hba.conf rejects connection`. Turn internet access on for a project and Postgres lets that one project's user in, over TLS only, with its password.
 - Docker's published ports bypass UFW (Docker writes its own iptables rules ahead of it), so **don't rely on UFW to close them**. If you want the ports closed at the network edge, use your VPS provider's firewall.
 - At the provider's firewall, allow 5417–5419 only from the addresses of the hosts your outside apps run on. While no project has internet access on, you can close those ports there entirely: Docker apps on this VPS reach Postgres over `basalt_net` and don't use them.
-- Basalt never mounts the Docker socket.
+- Basaltdb never mounts the Docker socket.
 
 ## Connecting apps
 
@@ -124,6 +124,85 @@ The Node, Drizzle and Prisma snippets in the dashboard already include it.
 
 Turning internet access off takes effect at once: Postgres drops that project's open connections from the internet and refuses new ones.
 
+## Connecting the Postgres you already run
+
+Basaltdb can manage databases in Postgres containers you already have on this VPS (Postgres 13 to 19). You get backups, restores, the SQL editor and health for them, and your apps keep the URL they use now. Connecting a server changes nothing on it.
+
+**1. Let the container join Basaltdb's private network.** In that container's own Compose file, add `basalt_internal` next to the networks it already has:
+
+```yaml
+services:
+  old-db:
+    image: postgres:16
+    networks: [default, basalt_internal]   # keep what was there; "default" if there was no networks: line
+
+networks:
+  basalt_internal:
+    external: true
+```
+
+Run `docker compose up -d` there. That recreates the container, so its apps lose their connection for a few seconds: pick a quiet time. **Check first that its data is in a volume**, because recreating a container without one loses the data. Its Compose file needs a `volumes:` line that ends in `/var/lib/postgresql/data` for Postgres 17 and older, or `/var/lib/postgresql` for 18 and newer.
+
+For a container you started with `docker run`, use `docker network connect basalt_internal <container>`. That needs no restart, but you have to do it again if you ever recreate the container.
+
+It's this way round on purpose. If the dashboard joined your apps' network instead, every app there could reach its port without going through Caddy.
+
+**2. Connect it.** Open **Server health → Connect existing server**:
+
+- **Host:** the container's own name, as `docker ps` shows it (`myapp-db-1`, for example), not its service name in Compose. Two Compose files can both have a service called `db`, and that name would then lead to either of them. Basaltdb refuses a name that leads to more than one. **Port:** 5432, even if it's published under another number.
+- **Superuser and password:** the container's `POSTGRES_USER` (`postgres` if you never set it) and `POSTGRES_PASSWORD`. Basaltdb needs a superuser so a restore can put every owner and permission back. The login is stored encrypted, like your project passwords.
+
+**3. Pick databases.** The list shows each database with its size and owner. **Add** the ones to manage, and check **User your app connects as**: it's the user name in the app's `DATABASE_URL`. The database keeps its own name; only the project's name in Basaltdb follows Basaltdb's rules. The one called `postgres` isn't offered. If your app keeps its tables there, create a database for it and move them first.
+
+**4. Enter the password** your app uses (on the project's Overview). Basaltdb checks it with Postgres before saving it. The SQL editor needs it; backups don't.
+
+What is different for these projects:
+
+- **No internet switch.** Who may connect is up to that server.
+- **Backups keep every owner and permission**, because more than one user may own things in there.
+- **Replace the current database** pauses the app by moving its database out of the way. Until the restore finishes, the app sees "database is not currently accepting connections". Everything about the database comes back: encoding, settings, permissions, connection limit.
+- **Restore as new** makes an ordinary project on one of Basaltdb's own servers, with its own user. It fails if the database uses an extension Basaltdb's servers don't have (PostGIS, for example), or row security policies written for users of the old server. The message says which.
+- **Moving the server** to a new Postgres (an upgrade by dump and restore, say): point **Server health → Edit connection** at it. Basaltdb notices it's a different server, checks that it has your databases, and asks you to confirm.
+- **Remove from Basaltdb** forgets the project. The database, its users and its data stay.
+- **If the VPS is lost**, `restore-from-storage` rebuilds Basaltdb's own projects only. These stay in the list, and you can restore their backups as new projects.
+- **The slowest query** shows only if that server already has `pg_stat_statements`. Basaltdb doesn't add it.
+
+The private network is small: about 8 of your own containers fit safely. For more, choose a larger range first (see "If Compose reports “Pool overlaps”" for how), for example `10.213.47.0/26`.
+
+### Give an app its own login
+
+If a project says **Shared login**, its user is a superuser, or is used for other databases too. Changing its password would lock those out as well, so Basaltdb won't. It also opens SQL tabs read-only, because a query there could reach the other databases.
+
+To separate them, give the app a user of its own. Take a backup first, and pick a quiet time: the app has to switch to the new user right after.
+
+1. In `psql`, as the superuser and **connected to the app's database** (`\c shop`), create the user. Use your own names and a long password:
+
+   ```sql
+   create role shop_app login password '<long random password>';
+   alter database shop owner to shop_app;
+   grant all on schema public to shop_app;
+   ```
+
+2. Hand over the tables, views, sequences and types. This prints one `alter` line for each. Check the list, then run it (in `psql`, type `\gexec` instead of the last `;` to print and run it in one go):
+
+   ```sql
+   select format('alter table %I.%I owner to shop_app;', n.nspname, c.relname)
+   from pg_class c join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm', 'f', 'S')
+     and not exists (select 1 from pg_depend d where d.classid = 'pg_class'::regclass and d.objid = c.oid
+                     and (d.deptype = 'e' or c.relkind = 'S' and d.deptype in ('a', 'i')))
+   union all
+   select format('alter type %I.%I owner to shop_app;', n.nspname, t.typname)
+   from pg_type t join pg_namespace n on n.oid = t.typnamespace
+   where n.nspname = 'public' and t.typtype in ('e', 'd')
+     and not exists (select 1 from pg_depend d where d.classid = 'pg_type'::regclass and d.objid = t.oid and d.deptype = 'e');
+   ```
+
+   If the app keeps tables in another schema, repeat this with that schema's name, and run `alter schema <name> owner to shop_app;` too. Functions stay with their old owner and keep working.
+
+3. Put the new user and password in the app's `DATABASE_URL`, restart it, and check that it works.
+4. In Basaltdb, remove the project and add the database again with the new user.
+
 ## Using the SQL editor
 
 Open a project and click **SQL Editor** in the sidebar. Type a query and press **Ctrl + Enter** (or **Run**). If you select part of the text, only that part runs.
@@ -135,7 +214,7 @@ Open a project and click **SQL Editor** in the sidebar. Type a query and press *
 - **Time:** a run stops after 60 seconds, counted over all its statements. Change it per project in the project's **Settings → Limits** (1–600 seconds).
 - **Locks:** a statement waits at most 10 seconds for a table that's in use, then gives up. Without that, an `ALTER TABLE` waiting behind a long query would make every query your app sends to that table wait too. If it happens, try again at a quiet time.
 - **At once:** at most 3 runs per project. Leaving the editor page, or closing the browser tab, cancels what is still running in it.
-- **Rows:** the grid shows the first 1,000. **Export CSV** and **Copy as JSON** go up to 100,000 when the run was one plain `SELECT` (Basalt runs it again, read-only); for anything else they give you the rows on screen, and the page says so. A query stops once the grid is full, so a `SELECT` that calls a function on every row (say, one that sends or deletes something) runs it only for about the rows you see. The page says so when that happens.
+- **Rows:** the grid shows the first 1,000. **Export CSV** and **Copy as JSON** go up to 100,000 when the run was one plain `SELECT` (Basaltdb runs it again, read-only); for anything else they give you the rows on screen, and the page says so. A query stops once the grid is full, so a `SELECT` that calls a function on every row (say, one that sends or deletes something) runs it only for about the rows you see. The page says so when that happens.
 - **Exports:** the time limit counts how long Postgres works on the export, not how long you take to download it. One download may take up to 10 minutes.
 - **Size:** one row or value over 64 MB can't be shown or exported. Choose fewer columns, or part of one with `left(column, 1000)`.
 
@@ -145,7 +224,7 @@ Open a project and click **SQL Editor** in the sidebar. Type a query and press *
 
 **Read-only tabs.** Each tab is either **Read & write** or **Read-only**. Postgres itself refuses changes in a read-only tab, so it's the safe choice while you only look around.
 
-**The safety check.** In a Read & write tab, Basalt asks you to type the project name before it runs:
+**The safety check.** In a Read & write tab, Basaltdb asks you to type the project name before it runs:
 
 - a `DELETE` or `UPDATE` with no `WHERE`
 - a `TRUNCATE`
@@ -160,17 +239,43 @@ The dialog shows about how many rows it affects and the newest backup you could 
 
 Before a risky change, click **Back up now** on the project's Backups page.
 
-**Postgres 19 projects.** The check reads Postgres 18's syntax. If it can't read a query on a Postgres 19 project, it asks for the project name to be safe, even if the query is harmless. Run such a statement on its own: Basalt can't split text it can't read, and Postgres refuses several statements sent as one. The same goes, on any version, for a query too deeply nested to check.
+**Postgres 19 projects.** The check reads Postgres 18's syntax. If it can't read a query on a Postgres 19 project, it asks for the project name to be safe, even if the query is harmless. Run such a statement on its own: Basaltdb can't split text it can't read, and Postgres refuses several statements sent as one. The same goes, on any version, for a query too deeply nested to check.
 
 **What is kept, and where:**
 
-- **Saved queries** (up to 200 per project) and **History** (the last 500 runs per project, with each query's first 20,000 characters) are in Basalt's own database, so its nightly backup includes them. Deleting the project deletes them.
+- **Saved queries** (up to 200 per project) and **History** (the last 500 runs per project, with each query's first 20,000 characters) are in Basaltdb's own database, so its nightly backup includes them. Deleting the project deletes them.
 - **Open tabs** stay in your browser, on that computer only. Two windows on the same project share them: what you type, open or close in one shows in the other.
 - **The Activity log** (Settings → Activity log) records every Read & write run as `sql.run` and every confirmed safety check as `sql.guard_override`, with the start of the query. If you type a password into a query, it ends up in History and in the log.
 
+## Looking through tables
+
+Open a project and click **Tables** in the sidebar, then pick a table. You see its rows, 50 to a page.
+
+- **Click a column's name** to sort by it. Click again for the other direction, and once more to go back.
+- **Add filter** takes a column, a comparison and a value. Every filter has to match. "contains" and "starts with" work on any type and ignore upper and lower case.
+- **Open in SQL Editor** opens the same rows as a query, in a read-only tab. To change data, use the SQL editor: this page never can.
+
+It reads as the project's own user, so it shows what your app can see. For a database you connected from an existing server, it needs the app's password first. Long values are cut at 2,000 characters, and pages stop at row 100,000; add a filter to see further.
+
+## Monitoring
+
+**Monitoring** in a project's sidebar shows:
+
+- **Connections** over the last 24 hours, and the project's limit once you get near it
+- **Storage** over the last 30 days
+- **Cache hits**: how much of what the database read came from memory. If it stays below about 95 % on a busy database, the server may need more memory.
+- **Running now**: each query with how long it has been running, and a **Cancel** button. Your app sees "canceling statement due to user request". An "open transaction" has nothing to cancel, but it can hold locks; the app has to end it.
+- **Slowest queries**: the ten with the highest average time. On a server you connected, this needs the `pg_stat_statements` extension.
+
+Basaltdb takes a sample every minute and keeps 30 days. A gap in a chart means nothing could be sampled then: Basaltdb or the server was down.
+
+## Finding your way
+
+**Ctrl + K** (⌘K on a Mac) opens a search that goes to any page or project. Inside a project it finds its tables too.
+
 ## Backups
 
-Every project is backed up every night (03:00 in your `TZ`), and you can click **Back up now** at any time. Basalt also backs a project up on its own before it deletes it and before it replaces it from a backup. Each project keeps its backups for its retention period (Settings → Backups sets the default), and Basalt always keeps the newest 3 good ones.
+Every project is backed up every night (03:00 in your `TZ`), and you can click **Back up now** at any time. Basaltdb also backs a project up on its own before it deletes it and before it replaces it from a backup. Each project keeps its backups for its retention period (Settings → Backups sets the default), and Basaltdb always keeps the newest 3 good ones.
 
 **Out of the box, backups stay on the VPS**, in the `backups` Docker volume. That protects you against mistakes (a bad migration, a wrong `DELETE`), **not against losing the VPS**. Backups to the VPS stop while free disk would drop below 15%, because your live databases share that disk.
 
@@ -181,14 +286,14 @@ Every project is backed up every night (03:00 in your `TZ`), and you can click *
 3. Copy the **Account ID**, **Access Key ID** and **Secret Access Key** into the page.
 4. Click **Test connection**, then **Save**.
 
-- The keys are typed only on that page, never into `.env`. Basalt keeps them encrypted in its own database and never shows the secret again.
-- **Also save them in your password manager, next to the recovery kit.** If the VPS is lost, `restore-from-storage` asks for them, because the copy in Basalt's database is gone with the VPS.
+- The keys are typed only on that page, never into `.env`. Basaltdb keeps them encrypted in its own database and never shows the secret again.
+- **Also save them in your password manager, next to the recovery kit.** If the VPS is lost, `restore-from-storage` asks for them, because the copy in Basaltdb's database is gone with the VPS.
 - Other S3-compatible services go under **Other S3**:
   - Backblaze B2: `https://s3.<region>.backblazeb2.com`, with the region as B2 shows it.
   - AWS S3.
   - Wasabi.
   - R2 buckets in the EU jurisdiction: `https://<account>.eu.r2.cloudflarestorage.com`.
-- Don't add bucket lifecycle rules that delete objects sooner than your retention. Basalt deletes expired backups itself.
+- Don't add bucket lifecycle rules that delete objects sooner than your retention. Basaltdb deletes expired backups itself.
 - The storage key can read every dump, so keep it scoped to this one bucket.
 - Switching storage changes only where **new** backups go. Backups already on the VPS stay listed and restorable until they expire.
 
@@ -196,7 +301,7 @@ Every project is backed up every night (03:00 in your `TZ`), and you can click *
 
 - **Restore as new** creates a separate project from it. Your apps aren't touched.
 - **Replace the current database** works in four steps, and if any of them fails, the live database is left as it was:
-  1. Basalt loads the backup into a fresh copy and checks it while your app keeps running.
+  1. Basaltdb loads the backup into a fresh copy and checks it while your app keeps running.
   2. It **pauses your app's connections** while it takes a "Before restore" backup of the database as it is at that moment. That backup is the undo copy, and it misses no write. The pause lasts as long as that backup takes: seconds for small databases, minutes for large ones.
   3. It swaps the fresh copy in.
   4. Apps reconnect.
@@ -205,7 +310,7 @@ Restores log in as the project's own user, so nothing inside a backup can act wi
 
 ## Time zone and schedule
 
-`TZ` in `deploy/.env` sets the zone for the nightly run (for example `TZ=Europe/Berlin`) and is applied with `docker compose up -d`. You can change the time, switch nightly backups off for the whole server, or turn them off for one project (its Backups page). "Off" stops only the nightly run: **Back up now** and the automatic backups before a delete or a replace still happen. If Basalt was down at the scheduled time, it catches up when it starts.
+`TZ` in `deploy/.env` sets the zone for the nightly run (for example `TZ=Europe/Berlin`) and is applied with `docker compose up -d`. You can change the time, switch nightly backups off for the whole server, or turn them off for one project (its Backups page). "Off" stops only the nightly run: **Back up now** and the automatic backups before a delete or a replace still happen. If Basaltdb was down at the scheduled time, it catches up when it starts.
 
 ## If the VPS is lost
 
@@ -213,7 +318,7 @@ Disaster recovery needs **cloud storage**: backups that were only on the VPS are
 
 On a new VPS:
 
-1. Install Basalt as in "Install". Before you run `init.sh`, create `deploy/.env` from `.env.example` and put the recovery-kit value in `BASALT_SECRET_KEY` (`init.sh` keeps a key that is already set). Set the same `BASALT_PG_VERSIONS`, `BASALT_PG_PRIMARY_VERSION`, `COMPOSE_PROFILES` and `TZ` as before.
+1. Install Basaltdb as in "Install". Before you run `init.sh`, create `deploy/.env` from `.env.example` and put the recovery-kit value in `BASALT_SECRET_KEY` (`init.sh` keeps a key that is already set). Set the same `BASALT_PG_VERSIONS`, `BASALT_PG_PRIMARY_VERSION`, `COMPOSE_PROFILES` and `TZ` as before.
 2. Run `bash init.sh`, then `docker compose up -d --build`.
 3. **Don't open the setup page.** Recovery brings back your old admin account.
 4. Type the storage secret without it showing on screen or landing in your shell history:
@@ -246,7 +351,7 @@ What to expect:
 - Projects get **new passwords**: copy each new URL from the dashboard into its app.
 - There is no admin account afterwards: open the setup page with the setup token from `deploy/.env` and set one up.
 
-**By hand, without Basalt.** Each backup is a standard `pg_dump` custom-format file. Download one from the dashboard (or the bucket) and restore it into an empty database as that database's own user:
+**By hand, without Basaltdb.** Each backup is a standard `pg_dump` custom-format file. Download one from the dashboard (or the bucket) and restore it into an empty database as that database's own user:
 
 ```
 pg_restore --no-owner --no-acl --single-transaction --exit-on-error -d "<connection URL>" <file>.dump
@@ -270,6 +375,17 @@ docker compose exec basalt-app basalt reset-admin
 
 Locked out by too many wrong attempts? The login throttle lives in memory, so `docker compose restart basalt-app` clears it.
 
+## Upgrading from M4
+
+Run these in `deploy/`:
+
+```
+git pull
+docker compose up -d --build basalt-app
+```
+
+Only the dashboard restarts. There is nothing to change in `.env`. For what's new, see "Connecting the Postgres you already run", "Looking through tables" and "Monitoring".
+
 ## Upgrading from M3
 
 Run these in `deploy/`:
@@ -279,7 +395,7 @@ git pull
 docker compose up -d --build basalt-app
 ```
 
-Only the dashboard restarts, so your apps keep their connections. There is nothing to change in `.env`, and the Postgres servers don't need a restart. See "Using the SQL editor" for what's new.
+Only the dashboard restarts, so your apps keep their connections. There is nothing to change in `.env`, and the Postgres servers don't need a restart. For what's new, see "Using the SQL editor", "Connecting the Postgres you already run", "Looking through tables" and "Monitoring".
 
 Coming from M2? Follow "Upgrading from M2" instead: it brings you to the newest version in one go.
 
